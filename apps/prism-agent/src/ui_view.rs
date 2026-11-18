@@ -1,15 +1,16 @@
 //! 声明式纯 GPU 界面构建（严格遵循 ui-aesthetic-baseline 与自适应多行折行原则）
 
-use crate::agent_worker::ChatTurn;
+use crate::agent_worker::{mask_key_preview, ChatTurn};
 use crate::state::{
     AgentAppState, RightTab, ACT_ATTACH_SELECTED, ACT_CLEAR_ATTACHED, ACT_CLEAR_CHAT,
-    ACT_COPY_CODE_BASE, ACT_COPY_PREVIEW, ACT_DISMISS_TOAST, ACT_FILE_ROW_BASE, ACT_OPEN_RICH_REPORT,
-    ACT_OPEN_SETTINGS, ACT_PAGE_NEXT, ACT_PAGE_PREV, ACT_PRESET_CHECK, ACT_PRESET_GIT,
-    ACT_PRESET_LOC, ACT_PRESET_SCAN, ACT_REFRESH_FILES, ACT_RIGHT_TAB_PREVIEW, ACT_RIGHT_TAB_STEPS,
-    ACT_SEND_PROMPT, ACT_SETTINGS_BACKDROP, ACT_SETTINGS_CLEAR_KEY, ACT_SETTINGS_CLOSE,
-    ACT_SETTINGS_PROVIDER_CYCLE, ACT_SETTINGS_SAVE, ACT_TOGGLE_RIGHT_PANEL, ACT_TOGGLE_THEME,
-    ACT_WIN_CLOSE, ACT_WIN_MAX, ACT_WIN_MIN, ID_CFG_API_KEY, ID_CFG_BASE_URL, ID_CFG_MODEL,
-    ID_COMPOSER_INPUT, ID_FILE_VLIST, ID_FILTER_INPUT, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
+    ACT_COPY_CODE_BASE, ACT_COPY_PREVIEW, ACT_DISMISS_TOAST, ACT_FILE_ROW_BASE,
+    ACT_OPEN_RICH_REPORT, ACT_OPEN_SETTINGS, ACT_PAGE_NEXT, ACT_PAGE_PREV, ACT_PRESET_CHECK,
+    ACT_PRESET_GIT, ACT_PRESET_LOC, ACT_PRESET_SCAN, ACT_REFRESH_FILES, ACT_RIGHT_TAB_PREVIEW,
+    ACT_RIGHT_TAB_STEPS, ACT_SELECT_TURN_BASE, ACT_SEND_PROMPT, ACT_SETTINGS_BACKDROP,
+    ACT_SETTINGS_CLEAR_KEY, ACT_SETTINGS_CLOSE, ACT_SETTINGS_PROVIDER_CYCLE, ACT_SETTINGS_SAVE,
+    ACT_TOGGLE_RIGHT_PANEL, ACT_TOGGLE_THEME, ACT_WIN_CLOSE, ACT_WIN_MAX, ACT_WIN_MIN,
+    ID_CFG_API_KEY, ID_CFG_BASE_URL, ID_CFG_MODEL, ID_COMPOSER_INPUT, ID_FILE_VLIST,
+    ID_FILTER_INPUT, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
 };
 use prism_core::{
     col, divider, row, Align, BoxStyle, Div, Element, EngineFrameMetrics, ImageSvg, Justify, Text,
@@ -56,7 +57,7 @@ fn build_titlebar(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePalette
                 .child(ImageSvg::icon(VectorIcon::PrismMark, 15.0, pal.accent_primary)),
         )
         .child(Text::new("Prism Coder").size(14.0).semibold().color(pal.text_primary))
-        .child(Text::new("轻量编程助手").size(12.0).color(pal.text_muted))
+        .child(Text::new("沙箱安全编程助手").size(12.0).color(pal.text_muted))
         .child(status_badge(format!("WS: {}", state.workspace_name), pal.accent_primary, pal.accent_subtle, pal.accent_muted));
 
     let right = row()
@@ -95,7 +96,7 @@ fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePal
             .into()
     }).flex_grow(1.0).chrome(pal.bg_code_block, pal.border_subtle, 8.0, pal.border_subtle.with_alpha(0.35), pal.border_strong);
 
-    let filter_input = styled_input(pal, ID_FILTER_INPUT, 32.0, 12.2, "过滤文件 (theme / main)...");
+    let filter_input = styled_input(pal, ID_FILTER_INPUT, 32.0, 12.2, "过滤文件...");
     let presets = col().gap(5.0)
         .child(Text::new("快捷工程指令").size(11.5).semibold().color(pal.text_muted))
         .child(preset_row(ctx, pal, "preset_scan", ACT_PRESET_SCAN, "扫描项目结构", pal.accent_primary))
@@ -106,7 +107,7 @@ fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePal
     col().width(232.0).flex_shrink(0.0).apply(&BoxStyle::card(pal).padding_all(12.0).gap(10.0).radius(10.0))
         .child(
             row().align(Align::Center).justify(Justify::SpaceBetween)
-                .child(Text::new(format!("工作区源码 ({total})")).size(12.5).semibold().color(pal.text_primary))
+                .child(Text::new(format!("沙箱源码 ({total})")).size(12.5).semibold().color(pal.text_primary))
                 .child(mini_pill(ctx, pal, "btn_refresh_files", ACT_REFRESH_FILES, "刷新")),
         )
         .child(filter_input)
@@ -145,6 +146,10 @@ fn build_center_stream(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePa
                 .child(mini_pill(ctx, pal, "btn_clear_chat", ACT_CLEAR_CHAT, "清空")),
         );
 
+    let mut stream_col = col().flex_grow(1.0).min_width(0.0).gap(8.0).clip();
+    if state.turns.len() > 1 {
+        stream_col = stream_col.child(build_rounds_overview(&state.turns, cur_idx, pal));
+    }
     let turn_area = if let Some(idx) = cur_idx {
         build_turn_cards(&state.turns[idx], idx, pal)
     } else {
@@ -155,68 +160,102 @@ fn build_center_stream(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePa
 
     col().flex_grow(1.0).min_width(0.0).gap(10.0)
         .child(header)
-        .child(col().flex_grow(1.0).min_width(0.0).gap(10.0).clip().child(turn_area))
+        .child(stream_col.child(turn_area))
         .child(build_composer(state, ctx, pal))
+}
+
+fn build_rounds_overview(turns: &[ChatTurn], cur_idx: Option<usize>, pal: &ThemePalette) -> Div {
+    let mut list = col().gap(5.0).padding_xy(10.0, 8.0).radius(10.0).bg(pal.bg_card).border(1.0, pal.border_subtle)
+        .child(Text::new(format!("多轮执行总览 ({} Rounds)", turns.len())).size(11.5).semibold().color(pal.text_muted));
+    let start = turns.len().saturating_sub(4);
+    for (idx, t) in turns.iter().enumerate().skip(start) {
+        let is_cur = cur_idx == Some(idx);
+        let has_block = t.tools.iter().any(|tl| !tl.ok);
+        let dot_c = if has_block { pal.status_danger } else { pal.status_success };
+        let tool_names = if t.tools.is_empty() {
+            "no-tool".to_string()
+        } else {
+            t.tools.iter().map(|tl| format!("{}{}", tl.tool, if tl.ok { "✓" } else { "✕" })).collect::<Vec<_>>().join(" → ")
+        };
+        list = list.child(
+            row().min_height(26.0).padding_xy(8.0, 4.0).gap(8.0).radius(7.0).align(Align::Center).justify(Justify::SpaceBetween)
+                .bg(if is_cur { pal.accent_subtle } else { pal.bg_subtle })
+                .border(1.0, if is_cur { pal.accent_muted } else { pal.border_subtle })
+                .on_click(WidgetId::from_label(&format!("round_sel_{idx}")), ACT_SELECT_TURN_BASE + idx as u32)
+                .child(
+                    row().flex_grow(1.0).min_width(0.0).align(Align::Center).gap(7.0)
+                        .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c))
+                        .child(Text::new(format!("R{}", idx + 1)).size(11.2).mono().semibold().color(if is_cur { pal.accent_primary } else { pal.text_secondary }))
+                        .child(Text::new(t.prompt.as_str()).size(11.5).color(pal.text_primary).ellipsis()),
+                )
+                .child(Text::new(format!("{tool_names} · {}ms", t.duration_ms)).size(10.8).mono().color(if has_block { pal.status_danger } else { pal.text_muted })),
+        );
+    }
+    list
 }
 
 fn build_turn_cards(turn: &ChatTurn, turn_idx: usize, pal: &ThemePalette) -> Div {
     let mut u_head = row().align(Align::Center).gap(8.0)
-        .child(status_badge("YOU", pal.accent_primary, pal.accent_subtle, pal.accent_muted));
+        .child(status_badge(format!("YOU · R{}", turn_idx + 1), pal.accent_primary, pal.accent_subtle, pal.accent_muted));
     if let Some(att) = &turn.attached_file {
         u_head = u_head.child(status_badge(format!("@{att}"), pal.text_secondary, pal.bg_subtle, pal.border_subtle));
     }
-    let user_card = col().min_width(0.0).padding_xy(15.0, 12.0).gap(7.0).radius(10.0)
+    let user_card = col().min_width(0.0).padding_xy(14.0, 10.0).gap(6.0).radius(10.0)
         .bg(pal.bg_elevated).border(1.0, pal.border_subtle)
         .child(u_head)
-        .child(Text::new(turn.prompt.as_str()).size(13.8).color(pal.text_primary).wrap());
+        .child(Text::new(turn.prompt.as_str()).size(13.2).color(pal.text_primary).wrap());
 
-    let mut container = col().min_width(0.0).gap(10.0).child(user_card);
+    let mut container = col().min_width(0.0).gap(8.0).child(user_card);
     if !turn.tools.is_empty() {
-        let mut trow = row().gap(8.0).align(Align::Center);
-        for tl in turn.tools.iter().take(3) {
-            let dc = if tl.ok { pal.status_success } else { pal.status_danger };
-            trow = trow.child(
-                row().align(Align::Center).gap(6.0).padding_xy(10.0, 5.0).radius(999.0)
-                    .bg(pal.bg_card).border(1.0, pal.border_subtle)
-                    .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dc))
-                    .child(Text::new(format!("{} · {} · {}ms", tl.tool, tl.detail, tl.duration_ms)).size(11.3).mono().color(pal.text_secondary)),
-            );
+        let mut pills_col = col().gap(5.0);
+        for chunk in turn.tools.chunks(3) {
+            let mut trow = row().gap(6.0).align(Align::Center);
+            for tl in chunk {
+                let dc = if tl.ok { pal.status_success } else { pal.status_danger };
+                trow = trow.child(
+                    row().align(Align::Center).gap(6.0).padding_xy(9.0, 4.0).radius(999.0)
+                        .bg(pal.bg_card).border(1.0, if tl.ok { pal.border_subtle } else { pal.status_danger })
+                        .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dc))
+                        .child(Text::new(format!("{} · {} · {}ms", tl.tool, tl.detail, tl.duration_ms)).size(11.0).mono().color(if tl.ok { pal.text_secondary } else { pal.status_danger })),
+                );
+            }
+            pills_col = pills_col.child(trow);
         }
-        container = container.child(trow);
+        container = container.child(pills_col);
     }
 
     let meta = if turn.duration_ms > 0 { format!("{} · {}ms · ~{} tok", turn.mode_label, turn.duration_ms, turn.est_tokens) } else { format!("{} · running", turn.mode_label) };
-    let mut reply_card = col().min_width(0.0).padding_xy(16.0, 14.0).gap(10.0).radius(10.0)
+    let mut reply_card = col().min_width(0.0).padding_xy(14.0, 12.0).gap(8.0).radius(10.0)
         .bg(pal.bg_card).border(1.0, pal.border_subtle)
         .child(
             row().align(Align::Center).gap(8.0)
                 .child(Text::new("PRISM CODER").size(12.0).semibold().color(pal.accent_primary))
                 .child(status_badge(&meta, pal.text_muted, pal.bg_subtle, pal.border_subtle)),
         )
-        .child(Text::new(turn.reply.as_str()).size(13.8).color(pal.text_primary).wrap());
+        .child(Text::new(turn.reply.as_str()).size(13.2).color(pal.text_primary).wrap());
 
     if let Some(code) = &turn.code {
         reply_card = reply_card.child(
             col().min_width(0.0).radius(8.0).bg(pal.bg_code_block).border(1.0, pal.border_default)
                 .child(
-                    row().height(30.0).padding_xy(12.0, 0.0).bg(pal.bg_subtle).align(Align::Center).justify(Justify::SpaceBetween)
-                        .child(Text::new(format!("{} · {}", code.lang, code.title)).size(11.4).mono().color(pal.text_secondary))
+                    row().height(28.0).padding_xy(10.0, 0.0).bg(pal.bg_subtle).align(Align::Center).justify(Justify::SpaceBetween)
+                        .child(Text::new(format!("{} · {}", code.lang, code.title)).size(11.2).mono().color(pal.text_secondary))
                         .child(
                             row().padding_xy(8.0, 2.0).radius(5.0).bg(pal.bg_elevated).border(1.0, pal.border_default)
                                 .on_click(WidgetId::from_label(&format!("copy_code_{turn_idx}")), ACT_COPY_CODE_BASE + turn_idx as u32)
                                 .child(Text::new("复制").size(11.0).color(pal.text_primary)),
                         ),
                 )
-                .child(col().min_width(0.0).padding_xy(12.0, 10.0).child(Text::new(code.content.as_str()).size(12.0).mono().color(pal.text_primary).wrap())),
+                .child(col().min_width(0.0).padding_xy(10.0, 8.0).child(Text::new(code.content.as_str()).size(11.5).mono().color(pal.text_primary).wrap())),
         );
     }
     container.child(reply_card)
 }
 
 fn build_composer(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePalette) -> Div {
-    let input = styled_input(pal, ID_COMPOSER_INPUT, 38.0, 13.5, "输入编程指令、搜索词或文件路径（Enter 发送）").flex_grow(1.0);
-    let (dot_c, st_txt) = if state.is_running { (pal.status_warning, "后台工具链执行中...") } else { (pal.status_success, "空闲休眠 · 0.0% CPU") };
-    let mut box_col = col().padding_xy(12.0, 10.0).gap(8.0).radius(12.0).bg(pal.bg_card).border(1.0, pal.border_default);
+    let input = styled_input(pal, ID_COMPOSER_INPUT, 36.0, 13.2, "输入编程指令或沙箱任务（Enter 发送）").flex_grow(1.0);
+    let (dot_c, st_txt) = if state.is_running { (pal.status_warning, "后台工具链执行中...") } else { (pal.status_success, "空闲休眠 · 0.0% CPU · Canonical Path Jail 已启用") };
+    let mut box_col = col().padding_xy(12.0, 9.0).gap(7.0).radius(12.0).bg(pal.bg_card).border(1.0, pal.border_default);
 
     if let Some(att) = &state.attached_file {
         box_col = box_col.child(
@@ -232,8 +271,8 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePalette
         )
         .child(
             row().align(Align::Center).justify(Justify::SpaceBetween)
-                .child(row().align(Align::Center).gap(6.0).child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c)).child(Text::new(st_txt).size(11.2).color(pal.text_muted)))
-                .child(Text::new("Enter 发送 · 支持 IME 中文输入 · F12 透视镜").size(11.0).color(pal.text_muted)),
+                .child(row().align(Align::Center).gap(6.0).child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c)).child(Text::new(st_txt).size(11.0).color(pal.text_muted)))
+                .child(Text::new("Enter 发送 · Key 已脱敏 · F12 透视镜").size(10.8).color(pal.text_muted)),
         )
 }
 
@@ -255,21 +294,26 @@ fn build_right_panel(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePale
                     .child(button(ctx, WidgetId::from_label("btn_copy_prev"), ACT_COPY_PREVIEW, "复制", None, ButtonVariant::Subtle, false)),
             ),
         RightTab::Steps => {
-            let latest = state.turns.last().map(|t| t.tools.as_slice()).unwrap_or(&[]);
-            let mut steps_col = col().gap(6.0);
-            for t in latest {
+            let all_tools: Vec<(usize, &crate::agent_worker::ToolCallLog)> = state.turns.iter().enumerate()
+                .flat_map(|(idx, t)| t.tools.iter().map(move |tl| (idx + 1, tl)))
+                .collect();
+            let blocked_cnt = all_tools.iter().filter(|(_, tl)| !tl.ok).count();
+            let mut steps_col = col().gap(5.0).min_height(0.0).clip();
+            for (r, t) in all_tools.iter().rev().take(6).rev() {
+                let tc = if t.ok { pal.accent_primary } else { pal.status_danger };
                 steps_col = steps_col.child(
-                    col().padding_xy(10.0, 7.0).gap(2.0).radius(7.0).bg(pal.bg_subtle).border(1.0, pal.border_subtle)
-                        .child(Text::new(format!("{} ({}ms)", t.tool, t.duration_ms)).size(11.8).mono().color(pal.accent_primary))
-                        .child(Text::new(t.detail.as_str()).size(11.5).color(pal.text_secondary).wrap()),
+                    col().padding_xy(9.0, 6.0).gap(2.0).radius(7.0).bg(pal.bg_subtle).border(1.0, if t.ok { pal.border_subtle } else { pal.status_danger })
+                        .child(Text::new(format!("[R{r}] {} ({}ms)", t.tool, t.duration_ms)).size(11.2).mono().color(tc))
+                        .child(Text::new(t.detail.as_str()).size(11.0).color(pal.text_secondary).ellipsis()),
                 );
             }
-            col().flex_grow(1.0).min_height(0.0).gap(8.0)
+            col().flex_grow(1.0).min_height(0.0).gap(7.0)
                 .child(stat_row(pal, "对话轮次", format!("{}", state.turns.len())))
+                .child(stat_row(pal, "工具调用 / 拦截", format!("{} / {}", all_tools.len(), blocked_cnt)))
                 .child(stat_row(pal, "最近耗时", format!("{} ms", state.last_duration_ms)))
                 .child(stat_row(pal, "累计 Tokens", format!("~{}", state.total_tokens)))
                 .child(divider(pal.border_subtle, false))
-                .child(Text::new("最近工具轨迹").size(12.0).semibold().color(pal.text_primary))
+                .child(Text::new("工具调用轨迹").size(11.8).semibold().color(pal.text_primary))
                 .child(steps_col)
         }
     };
@@ -279,22 +323,15 @@ fn build_right_panel(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePale
 }
 
 fn compact_rel_label(rel: &str) -> String {
-    let trimmed = rel
-        .trim_start_matches("apps/")
-        .trim_start_matches("crates/")
-        .replace("/src/", "/");
+    let trimmed = rel.trim_start_matches("apps/").trim_start_matches("crates/").replace("/src/", "/");
     let parts: Vec<&str> = trimmed.split('/').collect();
-    if parts.len() >= 2 {
-        format!("{}/{}", parts[0], parts[parts.len() - 1])
-    } else {
-        trimmed
-    }
+    if parts.len() >= 2 { format!("{}/{}", parts[0], parts[parts.len() - 1]) } else { trimmed }
 }
 
 fn stat_row(pal: &ThemePalette, lbl: &str, val: String) -> Div {
-    row().padding_xy(10.0, 6.0).radius(7.0).bg(pal.bg_subtle).align(Align::Center).justify(Justify::SpaceBetween)
-        .child(Text::new(lbl).size(11.8).color(pal.text_secondary))
-        .child(Text::new(val).size(12.0).mono().semibold().color(pal.text_primary))
+    row().padding_xy(10.0, 5.0).radius(7.0).bg(pal.bg_subtle).align(Align::Center).justify(Justify::SpaceBetween)
+        .child(Text::new(lbl).size(11.5).color(pal.text_secondary))
+        .child(Text::new(val).size(11.8).mono().semibold().color(pal.text_primary))
 }
 
 fn mini_pill(ctx: &mut UiContext, pal: &ThemePalette, id: &str, tag: u32, lbl: &str) -> Div {
@@ -320,7 +357,7 @@ fn build_status_bar(state: &AgentAppState, pal: &ThemePalette, metrics: &EngineF
         )
         .child(
             row().gap(14.0).align(Align::Center)
-                .child(Text::new(format!("Mode: {}", state.config.effective_mode_label())).size(11.2).mono().color(pal.accent_primary))
+                .child(Text::new(format!("Mode: {} · Key: {}", state.config.effective_mode_label(), mask_key_preview(&state.config.api_key))).size(11.2).mono().color(pal.accent_primary))
                 .child(Text::new(format!("{} · 0 Resident WV2", metrics.backend_label)).size(11.2).mono().color(pal.text_muted)),
         )
 }
@@ -331,15 +368,16 @@ pub fn build_overlays(state: &AgentAppState, ctx: &mut UiContext, _metrics: &Eng
     let motion = state.modal_motion(ctx.active_theme_id.is_dark());
     if state.settings_open || !motion.is_hidden() {
         let a = motion.content_alpha;
+        let key_lbl = format!("API Key (当前: {}，留空保持不变)", mask_key_preview(&state.config.api_key));
         let body = col().gap(10.0)
             .child(
                 row().align(Align::Center).justify(Justify::SpaceBetween)
                     .child(Text::new("服务提供商").size(12.5).color(pal.text_secondary.with_alpha(a)))
                     .child(button(ctx, WidgetId::from_label("cfg_provider"), ACT_SETTINGS_PROVIDER_CYCLE, state.draft_provider.label(), None, ButtonVariant::Secondary, false)),
             )
-            .child(cfg_field(&pal, a, "Base URL", ID_CFG_BASE_URL, "https://api.openai.com/v1"))
-            .child(cfg_field(&pal, a, "Model", ID_CFG_MODEL, "gpt-4o-mini / gemini-2.5-flash"))
-            .child(cfg_field(&pal, a, "API Key (留空使用本地智能路由)", ID_CFG_API_KEY, "sk-... / AIza..."));
+            .child(cfg_field(&pal, a, "Base URL", ID_CFG_BASE_URL, "https://generativelanguage.googleapis.com/v1beta"))
+            .child(cfg_field(&pal, a, "Model", ID_CFG_MODEL, "gemini-4-neon / gemini-2.5-flash"))
+            .child(cfg_field(&pal, a, &key_lbl, ID_CFG_API_KEY, "输入新 Key 以更新 (AIza**** / AQ.A****)"));
         let footer = row().gap(8.0)
             .child(button(ctx, WidgetId::from_label("cfg_clear"), ACT_SETTINGS_CLEAR_KEY, "清空 Key", None, ButtonVariant::Subtle, false))
             .child(button(ctx, WidgetId::from_label("cfg_cancel"), ACT_SETTINGS_CLOSE, "取消", None, ButtonVariant::Secondary, false))

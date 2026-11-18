@@ -1,8 +1,9 @@
 //! 应用状态模型、Action Tag 常量表、事件/任务调度（零 UI 构建逻辑）
 
 use crate::agent_worker::{
-    build_rich_report_html, read_file_preview, scan_workspace_files, spawn_agent_task, AgentConfig,
-    ApiProvider, ChatTurn, CodeSnippet, ToolCallLog, WorkerUpdate, WorkspaceFile,
+    build_rich_report_html, read_file_preview, run_agent_turn_sync, scan_workspace_files,
+    spawn_agent_task, AgentConfig, ApiProvider, ChatTurn, CodeSnippet, SpawnTaskRequest,
+    ToolCallLog, WorkerUpdate, WorkspaceFile,
 };
 use prism_core::{
     AppCommandSink, AppEvent, DispatchedAction, KeyCode, SystemAction, TextInputState, UiContext,
@@ -13,6 +14,7 @@ use prism_kit::toast::toast_widget_id;
 use prism_kit::{ToastKind, ToastQueue};
 use prism_math::{LogicalPx, Size, Spring};
 use prism_webview_bridge::{open_detached_rich_window, EphemeralWindowReaper, RichContentSource};
+use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -50,6 +52,7 @@ pub const ACT_DISMISS_TOAST: u32 = 60;
 
 pub const ACT_FILE_ROW_BASE: u32 = 10_000;
 pub const ACT_COPY_CODE_BASE: u32 = 20_000;
+pub const ACT_SELECT_TURN_BASE: u32 = 30_000;
 
 pub const ID_FILTER_INPUT: &str = "agent_file_filter";
 pub const ID_COMPOSER_INPUT: &str = "agent_composer_input";
@@ -95,9 +98,12 @@ pub struct AgentAppState {
 }
 
 impl AgentAppState {
-    pub fn new() -> Self {
-        let workspace_root = resolve_workspace_root();
-        let workspace_name = workspace_root.file_name().and_then(|n| n.to_str()).unwrap_or("prism-desk").to_string();
+    #[cfg(test)]
+    pub fn new() -> Self { Self::new_with_workspace(None) }
+
+    pub fn new_with_workspace(workspace_override: Option<PathBuf>) -> Self {
+        let workspace_root = resolve_workspace_root(workspace_override);
+        let workspace_name = workspace_root.file_name().and_then(|n| n.to_str()).unwrap_or("sandbox").to_string();
         let all_files = scan_workspace_files(&workspace_root);
         let selected_file = all_files.iter().find(|f| f.rel_path == "Cargo.toml").or_else(|| all_files.first()).map(|f| f.rel_path.clone());
         let selected_preview = selected_file.as_deref()
@@ -106,7 +112,7 @@ impl AgentAppState {
         let config = AgentConfig::from_env();
         let draft_provider = config.provider;
         let (worker_tx, worker_rx) = mpsc::channel();
-        let seed_turn = build_seed_turn(&all_files, &config);
+        let seed_turn = build_seed_turn(&workspace_name, &all_files, &config);
 
         Self {
             workspace_root, workspace_name, all_files, selected_file, selected_preview,
@@ -117,6 +123,33 @@ impl AgentAppState {
             last_viewport: Size::new(LogicalPx(1280.0), LogicalPx(820.0)),
             worker_tx, worker_rx, wake_handle: None, reaper: EphemeralWindowReaper::default(), toasts: ToastQueue::new(3),
         }
+    }
+
+    pub fn apply_cli_overrides(&mut self, model: Option<String>, base_url: Option<String>) {
+        if let Some(m) = model.filter(|s| !s.trim().is_empty()) { self.config.model = m.trim().to_string(); }
+        if let Some(u) = base_url.filter(|s| !s.trim().is_empty()) { self.config.base_url = u.trim().to_string(); }
+        if let Some(first) = self.turns.first_mut() { first.mode_label = self.config.effective_mode_label(); }
+    }
+
+    pub fn run_batch_prompts_sync(&mut self, prompts: &[String]) {
+        if prompts.is_empty() { return; }
+        self.turns.clear();
+        self.total_tokens = 0;
+        self.next_turn_id = 1;
+        for prompt in prompts {
+            let trimmed = prompt.trim();
+            if trimmed.is_empty() { continue; }
+            let tid = self.next_turn_id;
+            self.next_turn_id = self.next_turn_id.saturating_add(1);
+            let turn = run_agent_turn_sync(&self.workspace_root, &self.config, &self.turns, trimmed, tid);
+            self.total_tokens = self.total_tokens.saturating_add(turn.est_tokens);
+            self.last_duration_ms = turn.duration_ms;
+            self.turns.push(turn);
+        }
+        self.all_files = scan_workspace_files(&self.workspace_root);
+        self.page_from_end = 0;
+        self.right_panel_open = true;
+        self.right_tab = RightTab::Steps;
     }
 
     pub fn filtered_files(&self, ctx: &UiContext) -> Vec<WorkspaceFile> {
@@ -134,7 +167,8 @@ impl AgentAppState {
     pub fn sync_settings_inputs(&self, ctx: &mut UiContext) {
         ctx.text_inputs.insert(WidgetId::from_label(ID_CFG_BASE_URL), TextInputState::new(&self.config.base_url));
         ctx.text_inputs.insert(WidgetId::from_label(ID_CFG_MODEL), TextInputState::new(&self.config.model));
-        ctx.text_inputs.insert(WidgetId::from_label(ID_CFG_API_KEY), TextInputState::new(&self.config.api_key));
+        // 安全红线：不在明文输入框预填充 API Key
+        ctx.text_inputs.insert(WidgetId::from_label(ID_CFG_API_KEY), TextInputState::new(""));
     }
 
     pub fn submit_prompt(&mut self, raw_prompt: &str, ctx: &mut UiContext) {
@@ -145,22 +179,24 @@ impl AgentAppState {
             return;
         }
         if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_COMPOSER_INPUT)) {
-            inp.text.clear();
-            inp.cursor_chars = 0;
-            inp.selection_anchor = None;
+            inp.text.clear(); inp.cursor_chars = 0; inp.selection_anchor = None;
         }
         let turn_id = self.next_turn_id;
         self.next_turn_id = self.next_turn_id.saturating_add(1);
         let attached = self.attached_file.clone();
+        let prior = self.turns.clone();
         self.turns.push(ChatTurn {
             id: turn_id, prompt: prompt.clone(), attached_file: attached.clone(), tools: Vec::new(),
-            reply: "正在后台分析工作区与工具输出，完成后自动刷新...".into(), code: None,
+            reply: "正在后台分析沙箱工作区与工具输出，完成后自动刷新...".into(), code: None,
             duration_ms: 0, est_tokens: 0, mode_label: self.config.effective_mode_label(),
         });
         self.page_from_end = 0;
         self.is_running = true;
         self.active_turn_id = Some(turn_id);
-        spawn_agent_task(self.workspace_root.clone(), self.config.clone(), prompt, attached, turn_id, self.worker_tx.clone(), self.wake_handle);
+        spawn_agent_task(SpawnTaskRequest {
+            root: self.workspace_root.clone(), config: self.config.clone(), prior_turns: prior,
+            prompt, attached_file: attached, turn_id, tx: self.worker_tx.clone(), wake: self.wake_handle,
+        });
     }
 
     pub fn poll_worker(&mut self) {
@@ -177,6 +213,7 @@ impl AgentAppState {
                         turn.reply = reply; turn.code = code; turn.duration_ms = duration_ms;
                         turn.est_tokens = est_tokens; turn.mode_label = mode_label;
                     }
+                    self.all_files = scan_workspace_files(&self.workspace_root);
                     self.total_tokens = self.total_tokens.saturating_add(est_tokens);
                     self.last_duration_ms = duration_ms;
                     if self.active_turn_id == Some(turn_id) { self.is_running = false; self.active_turn_id = None; }
@@ -201,10 +238,7 @@ impl AgentAppState {
                     self.submit_prompt(&txt, ctx);
                 }
             }
-            AppEvent::CloseRequested => {
-                self.reaper.reap_all();
-                sink.window_commands.push(WindowCommand::Close);
-            }
+            AppEvent::CloseRequested => { self.reaper.reap_all(); sink.window_commands.push(WindowCommand::Close); }
             _ => {}
         }
     }
@@ -214,6 +248,11 @@ impl AgentAppState {
     }
 
     fn dispatch_action(&mut self, tag: u32, widget_id: WidgetId, ctx: &mut UiContext, sink: &mut AppCommandSink) {
+        if tag >= ACT_SELECT_TURN_BASE {
+            let idx = (tag - ACT_SELECT_TURN_BASE) as usize;
+            if idx < self.turns.len() { self.page_from_end = self.turns.len() - 1 - idx; }
+            return;
+        }
         if tag >= ACT_COPY_CODE_BASE {
             let idx = (tag - ACT_COPY_CODE_BASE) as usize;
             if let Some(code) = self.turns.get(idx).and_then(|t| t.code.as_ref()) {
@@ -256,10 +295,10 @@ impl AgentAppState {
                 self.all_files = scan_workspace_files(&self.workspace_root);
                 self.toasts.push(ToastKind::Info, format!("已重新索引 {} 个源码文件", self.all_files.len()));
             }
-            ACT_PRESET_SCAN => self.submit_prompt("扫描当前工作区项目结构与 crate 分布", ctx),
+            ACT_PRESET_SCAN => self.submit_prompt("扫描当前工作区项目结构与文件分布", ctx),
             ACT_PRESET_CHECK => self.submit_prompt("运行 cargo check 检查工作区编译健康度", ctx),
             ACT_PRESET_GIT => self.submit_prompt("检查当前 Git 工作区变更与 diff 摘要", ctx),
-            ACT_PRESET_LOC => self.submit_prompt("执行 Rust 源码行数体检并统计模块分布", ctx),
+            ACT_PRESET_LOC => self.submit_prompt("执行源码行数体检并统计文件分布", ctx),
             ACT_SEND_PROMPT => {
                 let txt = ctx.text_inputs.get(&WidgetId::from_label(ID_COMPOSER_INPUT)).map(|s| s.text.clone()).unwrap_or_default();
                 self.submit_prompt(&txt, ctx);
@@ -267,9 +306,7 @@ impl AgentAppState {
             ACT_PAGE_PREV => if self.page_from_end < self.turns.len().saturating_sub(1) { self.page_from_end += 1; },
             ACT_PAGE_NEXT => self.page_from_end = self.page_from_end.saturating_sub(1),
             ACT_CLEAR_CHAT => if !self.is_running {
-                self.turns.clear();
-                self.page_from_end = 0;
-                self.toasts.push(ToastKind::Info, "已清空当前对话流");
+                self.turns.clear(); self.page_from_end = 0; self.toasts.push(ToastKind::Info, "已清空当前对话流");
             },
             ACT_OPEN_SETTINGS => {
                 self.draft_provider = self.config.provider;
@@ -279,17 +316,21 @@ impl AgentAppState {
             }
             ACT_SETTINGS_CLOSE | ACT_SETTINGS_BACKDROP => self.close_settings(),
             ACT_SETTINGS_PROVIDER_CYCLE => self.draft_provider = self.draft_provider.next(),
-            ACT_SETTINGS_CLEAR_KEY => if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) {
-                inp.text.clear(); inp.cursor_chars = 0;
-            },
+            ACT_SETTINGS_CLEAR_KEY => {
+                self.config.api_key.clear();
+                if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) {
+                    inp.text.clear(); inp.cursor_chars = 0;
+                }
+            }
             ACT_SETTINGS_SAVE => {
                 let base_url = input_val(ctx, ID_CFG_BASE_URL, &self.config.base_url);
                 let model = input_val(ctx, ID_CFG_MODEL, &self.config.model);
-                let api_key = input_val(ctx, ID_CFG_API_KEY, "");
+                let entered_key = input_val(ctx, ID_CFG_API_KEY, "");
+                let api_key = if entered_key.is_empty() { self.config.api_key.clone() } else { entered_key };
                 self.config = AgentConfig {
                     provider: self.draft_provider,
-                    base_url: if base_url.is_empty() { "https://api.openai.com/v1".into() } else { base_url },
-                    model: if model.is_empty() { "gpt-4o-mini".into() } else { model },
+                    base_url: if base_url.is_empty() { "https://generativelanguage.googleapis.com/v1beta".into() } else { base_url },
+                    model: if model.is_empty() { "gemini-4-neon".into() } else { model },
                     api_key,
                 };
                 self.close_settings();
@@ -306,9 +347,7 @@ impl AgentAppState {
             ACT_DISMISS_TOAST => {
                 let base = WidgetId::from_label(ID_TOAST_BASE);
                 let tid = self.toasts.visible().find(|t| toast_widget_id(base, t.id) == widget_id).map(|t| t.id);
-                if let Some(tid) = tid {
-                    self.toasts.dismiss(tid);
-                }
+                if let Some(tid) = tid { self.toasts.dismiss(tid); }
             }
             _ => {}
         }
@@ -319,9 +358,7 @@ impl AgentAppState {
         let modal_moving = self.modal_spring.advance(dt_secs);
         if self.toasts.needs_tick() { let _ = self.toasts.tick(dt_secs); }
         self.reaper.poll_cleanup();
-        if modal_moving || self.toasts.needs_tick() {
-            sink.force_continuous_tick = true;
-        }
+        if modal_moving || self.toasts.needs_tick() { sink.force_continuous_tick = true; }
     }
 
     pub fn close_settings(&mut self) { self.settings_open = false; self.modal_spring.set_target(0.0); }
@@ -333,7 +370,8 @@ fn input_val(ctx: &UiContext, label: &str, fallback: &str) -> String {
     ctx.text_inputs.get(&WidgetId::from_label(label)).map(|s| s.text.trim().to_string()).unwrap_or_else(|| fallback.into())
 }
 
-fn resolve_workspace_root() -> PathBuf {
+fn resolve_workspace_root(workspace_override: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = workspace_override.filter(|d| d.is_dir()) { return fs::canonicalize(&dir).unwrap_or(dir); }
     if let Ok(cwd) = std::env::current_dir() {
         if cwd.join("Cargo.toml").is_file() && cwd.join("crates").is_dir() { return cwd; }
     }
@@ -342,22 +380,15 @@ fn resolve_workspace_root() -> PathBuf {
     std::env::current_dir().unwrap_or(fb)
 }
 
-fn build_seed_turn(files: &[WorkspaceFile], config: &AgentConfig) -> ChatTurn {
-    let rs_count = files.iter().filter(|f| f.rel_path.ends_with(".rs")).count();
+fn build_seed_turn(ws_name: &str, files: &[WorkspaceFile], config: &AgentConfig) -> ChatTurn {
+    let preview = files.iter().take(6).map(|f| format!("  {} ({}L)", f.rel_path, f.lines)).collect::<Vec<_>>().join("\n");
     ChatTurn {
         id: 1,
-        prompt: "检查当前 Prism-Desk 工作区结构，确认纯 GPU 核心 crate 与应用入口状态。".into(),
-        attached_file: Some("Cargo.toml".into()),
-        tools: vec![
-            ToolCallLog { tool: "list_dir".into(), detail: format!("crates/ & apps/ · {} files", files.len()), duration_ms: 2, ok: true, output_preview: String::new() },
-            ToolCallLog { tool: "read_file".into(), detail: "Cargo.toml · 70 lines".into(), duration_ms: 1, ok: true, output_preview: String::new() },
-        ],
-        reply: format!("工作区已就绪：共索引 {} 个源码文件（其中 {} 个 Rust 模块）。核心渲染管线由 prism-core、prism-renderer-d3d11 与 prism-platform-win32 组成，空闲时自动进入 WaitMessage 零功耗休眠。\n\n点击左侧源码即可预览结构并附带 @file 上下文，或直接点击快捷指令运行编译检查与 Git Diff 摘要。", files.len(), rs_count),
-        code: Some(CodeSnippet {
-            lang: "toml".into(),
-            title: "Cargo.toml · Workspace Members".into(),
-            content: "[workspace]\nmembers = [\n  \"crates/prism-math\", \"crates/prism-platform-win32\",\n  \"crates/prism-renderer-d3d11\", \"crates/prism-core\",\n  \"crates/prism-webview-bridge\", \"crates/prism-kit\",\n  \"apps/prism-mvp\", \"apps/prism-agent\"\n]".into(),
-        }),
+        prompt: format!("初始化工作区 `{ws_name}` 沙箱锁与源码索引。"),
+        attached_file: files.first().map(|f| f.rel_path.clone()),
+        tools: vec![ToolCallLog { tool: "list_files".into(), detail: format!("{} files (Canonical Jail)", files.len()), duration_ms: 2, ok: true, output_preview: String::new() }],
+        reply: format!("工作区 `{ws_name}` 已锁定在硬性路径沙箱内，共索引 {} 个源码文件。所有读写与命令工具均经 Canonical Path Jail 校验，严禁任何 `..` 或沙箱外路径越界。", files.len()),
+        code: if preview.is_empty() { None } else { Some(CodeSnippet { lang: "text".into(), title: format!("{ws_name} · Indexed Files"), content: preview }) },
         duration_ms: 14, est_tokens: 184, mode_label: config.effective_mode_label(),
     }
 }
