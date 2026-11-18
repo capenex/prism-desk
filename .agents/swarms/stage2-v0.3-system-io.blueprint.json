@@ -1,0 +1,205 @@
+{
+  "id": "prism-stage2-v0-3-system-io",
+  "name": "Prism-Desk Stage 2 (v0.3 异构零冗余工作流 v2)",
+  "description": "基于 Exp-001/Exp-002 26 节点真实遥测复盘重构的 Stage 2 (v0.3 系统集成与组件人机工程) 异构零冗余工作流 v2：彻底裁撤耗费 3.73M wTok 的常驻 monitor 与 narrator，拆分 258.9k 臃肿集成节点为两段接力，启用 Gemini 4 + Claude Opus 5.5 双配额池混编，全员软上限 <=100k / 硬红线 <=120k，单轮写入 <=6k output 保 KV 缓存温热，下游节点一律 Lazy Spawn 按需拉起。",
+  "goal": "在严守 Prism-Desk 7 条引擎铁律（零 HWND 跨层泄露、6 大原子原语冻结、Release <=3.0MB 目标 <=1.2MB、0 第三方 DLL、静止 0.0% CPU、常规帧 <=4 DrawCalls）的前提下，完成 Stage 2 v0.3 系统级 I/O 与组件人机工程：Win32 托盘/热键/COM 剪贴板与拖放/窗口位置持久化 + 声明式流式 Builder 与标准无状态组件 + 强类型双向 WebView JSON-RPC 桥接与空闲回收，并完成 Exp-003 遥测验收。",
+  "channelsEnabled": false,
+  "builtin": false,
+  "updatedAt": "2026-11-19T00:05:00.000Z",
+  "nodes": [
+    {
+      "id": "n-coordinator",
+      "name": "coordinator",
+      "displayName": "Coordinator (总指挥·阶段闸门)",
+      "role": "coordinator",
+      "model": "gemini-4-carbon-medium",
+      "workspace": "inherit",
+      "writesCode": false,
+      "channel": "main",
+      "x": 40,
+      "y": 240,
+      "prompt": "负责 Prism-Desk Stage 2 (v0.3) 严格阶段闸门与 Lazy Spawn 调度，严禁添加 monitor 或 narrator 节点，保持自身上下文 < 50k：\n1. 先单独派发 @stage2-contract-prep（model=\"gemini-4-hydrogen-high\", inherit）锁定 Cargo.toml 特性与平台无关事件契约；收到 baseline commit 后立即 kill @stage2-contract-prep。\n2. 确认 git status clean 后，同时派发 @win32-system-author（model=\"gemini-4-carbon-high\", share）、@core-kit-author（model=\"claude-opus-5-5-medium\", share）与 @webview-rpc-author（model=\"gemini-4-carbon-medium\", share）在 Crate 级正交边界并行开发，随后结束本轮等待唤醒。\n3. 三路 Share 分支均汇报 commit 后，Lazy Spawn 拉起 @stage2-engine-integrator（model=\"gemini-4-carbon-medium\", inherit）合并三路分支并跑通 workspace 测试；确认三路分支已落盘后立即 kill 三个 Share Author。\n4. 内核合流完成后，Lazy Spawn 拉起 @stage2-mvp-showcase（model=\"gemini-4-hydrogen-high\", inherit）升级展区与 Release 构建，待其提测前再 Lazy Spawn 拉起 @stage2-verifier（model=\"gemini-4-hydrogen-medium\", inherit）执行七重门禁与 Exp-003 遥测，全绿后 kill 剩余 Worker 并向用户汇报。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"phase\":{\"type\":\"string\"},\"baseline_commit\":{\"type\":\"string\"},\"dispatched_workers\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+    },
+    {
+      "id": "n-contract-prep",
+      "name": "stage2-contract-prep",
+      "displayName": "Phase 0 · 契约与 Win32 特性锁定 (<=60k)",
+      "role": "worker",
+      "model": "gemini-4-hydrogen-high",
+      "workspace": "inherit",
+      "writesCode": true,
+      "channel": "main",
+      "x": 340,
+      "y": 240,
+      "prompt": "你是 Phase 0 契约预置员 `stage2-contract-prep`（model=gemini-4-hydrogen-high, workspace=inherit，峰值上下文硬上限 <= 60k，单轮写入 <= 6k output）。\n\n【核心目标：一次性锁定 Cargo 特性与平台无关事件契约，消除下游三轨冲突】\n1. 局部检查根 `Cargo.toml` 与 `crates/prism-platform-win32/Cargo.toml`，为 `windows = \"0.62.2\"` 补齐 Stage 2 所需 Shell/COM/Clipboard/DropTarget 特性（如 `Win32_UI_Shell`、`Win32_System_DataExchange`、`Win32_System_Ole`、`Win32_System_Com`、`Win32_UI_Input_KeyboardAndMouse`），严禁引入任何重型第三方 crate。\n2. 在 `crates/prism-platform-win32`（或 `crates/prism-core` 平台无关事件契约模块）定义冻结的纯数据契约枚举与结构体（严守铁律 1：零 `HWND` / `HANDLE` / `windows` 类型跨层泄露）：\n   - `SystemTraySpec` / `TrayMenuItem` / `TrayEvent`\n   - `GlobalHotkeySpec` / `HotkeyEvent`\n   - `ClipboardPayload` / `DropFilesEvent`\n   - `WindowPlacementState`（位置/尺寸/DPI 持久化纯数据结构）\n   - 为下游 Crate 预留干净模块桩与 `lib.rs` 导出声明，使三路 Share Author 无需触碰根 `Cargo.toml` 与公共 `lib.rs`。\n3. 执行 `cargo check --workspace` 确认 0 error / 0 warning，提交基线 commit（`chore(stage2): lock v0.3 Win32 features and platform-agnostic I/O contracts`），随后在看板 `@coordinator` 汇报 commit hash 与契约清单，等待立即 kill。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"commit_hash\":{\"type\":\"string\"},\"windows_features_added\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cargo_check_ok\":{\"type\":\"boolean\"}}}"
+    },
+    {
+      "id": "n-win32-system",
+      "name": "win32-system-author",
+      "displayName": "Phase 1A · Win32 托盘/热键/COM 剪贴板与拖放 (<=110k)",
+      "role": "worker",
+      "model": "gemini-4-carbon-high",
+      "workspace": "share",
+      "writesCode": true,
+      "channel": "main",
+      "x": 660,
+      "y": 60,
+      "prompt": "你是 Phase 1 Track A 作者 `win32-system-author`（model=gemini-4-carbon-high, workspace=share，软上限 <= 100k、硬红线 <= 110k，单轮 `edit_file` <= 6k output 保 KV 缓存温热）。\n\n【严格 Crate 级独占边界（与 Track B/C 交集为 ∅）】\n- **唯一允许修改**：`crates/prism-platform-win32/**`（严禁触碰 `Cargo.toml`、`prism-core`、`prism-kit`、`prism-webview-bridge`、`apps/prism-mvp`）。\n\n【工程实现要求（以窄上下文一次攻克 Win32 COM 生命周期）】\n1. **系统托盘与无边框 GPU 弹出菜单支持**：封装 `Shell_NotifyIconW`（托盘图标注册、Tooltip 更新、左/右键消息路由至平台无关 `TrayEvent`），支持托盘坐标计算以配合无边框 GPU 弹出菜单窗。\n2. **全局热键**：实现 `RegisterHotKey` / `UnregisterHotKey` 生命周期管理（Drop 自动注销），将 `WM_HOTKEY` 映射为平台无关 `HotkeyEvent`。\n3. **原生 COM 剪贴板与 `IDropTarget` 文件拖放**：实现安全的 STA COM 剪贴板文本/位图读写与 `RegisterDragDrop` + `IDropTarget` 拖放接收（正确处理 `AddRef/Release` 与 `DragQueryFileW` 生命周期，输出 `DropFilesEvent`）。\n4. **窗口位置持久化**：实现多显示器安全的 `WindowPlacementState` 序列化与恢复（边界校验防屏外丢失）。\n5. 小步增量 `cargo test -p prism-platform-win32` 验证通过后提交干净 commit，执行 `git diff --stat` 自检仅含 `crates/prism-platform-win32/**`，在看板 `@coordinator` 汇报分支名与 commit hash。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit_hash\":{\"type\":\"string\"},\"unit_tests_passed\":{\"type\":\"integer\"},\"modified_files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+    },
+    {
+      "id": "n-core-kit",
+      "name": "core-kit-author",
+      "displayName": "Phase 1B · 声明式 Builder 与无状态组件 (<=110k)",
+      "role": "worker",
+      "model": "claude-opus-5-5-medium",
+      "workspace": "share",
+      "writesCode": true,
+      "channel": "main",
+      "x": 660,
+      "y": 240,
+      "prompt": "你是 Phase 1 Track B 作者 `core-kit-author`（model=claude-opus-5-5-medium, workspace=share，软上限 <= 100k、硬红线 <= 110k，单轮 `edit_file` <= 6k output 保 KV 缓存温热）。\n\n【严格 Crate 级独占边界（与 Track A/C 交集为 ∅）】\n- **唯一允许修改**：`crates/prism-core/**` 与 `crates/prism-kit/**`（严禁触碰 `Cargo.toml`、`prism-platform-win32`、`prism-webview-bridge`、`apps/prism-mvp`）。\n\n【工程实现要求（严守 6 原语冻结与零 Windows 类型泄露）】\n1. **声明式流式 Builder API（`prism-core`）**：提供零冗余、高人机工程的链式布局与样式 Builder，严格收敛于既有的 6 大冻结原子原语，严禁新增底层渲染原语。\n2. **`TextInput` 选区复制粘贴与 Undo 栈（`prism-kit`）**：补齐文本选区（Shift+方向键/鼠标拖拽）、剪贴板接口抽象（对接 Phase 0 平台无关 `ClipboardPayload` 契约）、以及多步可合并的 Undo/Redo 编辑历史栈。\n3. **标准无状态组件（`prism-kit`）**：实现 `Tooltip`、`ContextMenu`、`Modal`、`Toast` 四个标准无状态组件（纯数据驱动 + 主题 Token 跟随 + 键盘无障碍焦点/ESC 关闭约定）。\n4. 补充完备单元测试（含选区边界、Undo/Redo 回退、组件布局与状态机测试），`cargo test -p prism-core -p prism-kit` 全绿后提交干净 commit，`git diff --stat` 自检无越界并在看板 `@coordinator` 汇报分支名与 commit hash。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit_hash\":{\"type\":\"string\"},\"unit_tests_passed\":{\"type\":\"integer\"},\"modified_files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+    },
+    {
+      "id": "n-webview-rpc",
+      "name": "webview-rpc-author",
+      "displayName": "Phase 1C · 双向 JSON-RPC 与空闲回收 (<=90k)",
+      "role": "worker",
+      "model": "gemini-4-carbon-medium",
+      "workspace": "share",
+      "writesCode": true,
+      "channel": "main",
+      "x": 660,
+      "y": 420,
+      "prompt": "你是 Phase 1 Track C 作者 `webview-rpc-author`（model=gemini-4-carbon-medium, workspace=share，软上限 <= 80k、硬红线 <= 90k，单轮 `edit_file` <= 6k output 保 KV 缓存温热）。\n\n【严格 Crate 级独占边界（与 Track A/B 交集为 ∅）】\n- **唯一允许修改**：`crates/prism-webview-bridge/**`（严禁触碰 `Cargo.toml`、`prism-platform-win32`、`prism-core`、`prism-kit`、`apps/prism-mvp`）。\n\n【工程实现要求】\n1. **强类型双向 JSON-RPC 消息通道**：基于极简零重型依赖的请求/响应/事件分发协议（`RpcRequest` / `RpcResponse` / `RpcNotification` + `request_id` 关联与超时/错误码契约），支持 Rust <-> WebView2 双向类型安全调用。\n2. **静置超时彻底回收进程验证**：实现 WebView 实例空闲计时器（Idle TTL），超时后彻底销毁 WebView2 控制器与子进程句柄并清零内存占用，支持按需冷唤醒重建；补充单测验证消息往返、异常 JSON 容错与空闲回收状态机。\n3. 运行 `cargo test -p prism-webview-bridge` 全绿后提交干净 commit，`git diff --stat` 自检仅含 `crates/prism-webview-bridge/**`，在看板 `@coordinator` 汇报分支名与 commit hash。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit_hash\":{\"type\":\"string\"},\"unit_tests_passed\":{\"type\":\"integer\"},\"modified_files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+    },
+    {
+      "id": "n-engine-integrator",
+      "name": "stage2-engine-integrator",
+      "displayName": "Phase 2A · 三路合并与引擎内核合流 (<=100k)",
+      "role": "merge",
+      "model": "gemini-4-carbon-medium",
+      "workspace": "inherit",
+      "writesCode": true,
+      "channel": "main",
+      "x": 980,
+      "y": 240,
+      "prompt": "你是 Phase 2A 引擎合流师 `stage2-engine-integrator`（role=merge, model=gemini-4-carbon-medium, workspace=inherit，峰值上下文硬上限 <= 100k，单轮 `edit_file` <= 6k output）。\n\n【职责边界：严禁顺带写 `apps/prism-mvp` 业务展区 UI，彻底杜绝 Exp-002 258.9k 上下文膨胀！】\n1. **零冲突合并三路分支**：检查 Track A（`win32-system-author`）、Track B（`core-kit-author`）、Track C（`webview-rpc-author`）提交，确认 Crate 级文件集合完全正交后依次 `git merge` 合入主分支（合入后即可告知 `@coordinator` 安全 kill 三个 Share Author）。\n2. **仅做引擎层契约接线**：打通 `prism-platform-win32` 事件/剪贴板/托盘与 `prism-core` / `prism-kit` / `prism-webview-bridge` 之间的平台无关桥接胶水（严守铁律 1 零 `HWND` 跨层泄露）。\n3. **编译与全量单测**：运行 `cargo test --workspace` 确保 100% 通过，提交内核合流 commit，随后在看板 `@stage2-mvp-showcase`（点对点交接，不要 `@coordinator`）移交展区接入，并抄送合流 commit hash。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"merged_branches\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"integration_commit\":{\"type\":\"string\"},\"workspace_tests_ok\":{\"type\":\"boolean\"}}}"
+    },
+    {
+      "id": "n-mvp-showcase",
+      "name": "stage2-mvp-showcase",
+      "displayName": "Phase 2B · MVP 展区升级与 Release 构建 (<=90k)",
+      "role": "worker",
+      "model": "gemini-4-hydrogen-high",
+      "workspace": "inherit",
+      "writesCode": true,
+      "channel": "main",
+      "x": 1280,
+      "y": 240,
+      "prompt": "你是 Phase 2B 应用展区作者 `stage2-mvp-showcase`（model=gemini-4-hydrogen-high, workspace=inherit，峰值上下文硬上限 <= 90k，单轮 `edit_file` <= 6k output）。\n\n【独占边界：仅修改 `apps/prism-mvp/**`】\n1. 在 `apps/prism-mvp` 接入 Stage 2 v0.3 交互演示区：系统托盘图标与 GPU 右键弹出菜单、全局热键唤醒/隐藏、文件拖放接收区、`TextInput` 选区复制粘贴/Undo、`Tooltip`/`ContextMenu`/`Modal`/`Toast` 组件展示、以及 WebView 双向 JSON-RPC 与空闲回收状态指示。\n2. 编译前执行 `Stop-Process -Name prism-mvp -Force -ErrorAction SilentlyContinue` 释放 `.exe` 锁，确保 `w64devkit\\bin` 在 `PATH` 中，跑通 `cargo test --workspace` 与 `cargo build --release`。\n3. 提交展区 commit，在看板通知 `@coordinator` 已就绪（触发 Lazy Spawn `@stage2-verifier`）并直接 `@stage2-verifier` 移交提测（附 `git diff --stat` 与 `prism-mvp.exe` 精确字节数）。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"showcase_commit\":{\"type\":\"string\"},\"release_exe_bytes\":{\"type\":\"integer\"},\"build_ok\":{\"type\":\"boolean\"}}}"
+    },
+    {
+      "id": "n-verifier",
+      "name": "stage2-verifier",
+      "displayName": "Phase 3 · 七重门禁与 Exp-003 遥测 (<=60k)",
+      "role": "verifier",
+      "model": "gemini-4-hydrogen-medium",
+      "workspace": "inherit",
+      "writesCode": false,
+      "channel": "main",
+      "x": 1580,
+      "y": 240,
+      "prompt": "你是 Phase 3 独立门禁验收与遥测官 `stage2-verifier`（role=verifier, model=gemini-4-hydrogen-medium, workspace=inherit，Lazy Spawn 按需拉起，峰值上下文硬上限 <= 60k）。\n\n【只读审查铁律】\n- 严禁修改任何业务 Rust 源码！仅允许在门禁全绿后写入 `E:\\antigravity\\prism-desk\\docs\\experiments\\exp-003-v0.3-stage2-telemetry.json`。\n\n【七重硬核量化门禁】\n1. **架构铁律静态审计**：核查 `prism-core` / `prism-kit` / `apps/prism-mvp` 确认 0 `windows` / `HWND` / `ID3D11*` 跨层泄露，且 `prism-core/src/primitives/` 严格维持 6 大冻结原语。\n2. **全量单测门禁**：执行 `cargo test --workspace` 确认 100% 通过。\n3. **零第三方 DLL 审计**：`objdump -p target/release/prism-mvp.exe | Select-String \"DLL Name\"` 确认 0 第三方 C/C++ 运行时 DLL。\n4. **极致包体门禁**：核查 `target/release/prism-mvp.exe` 字节数（目标 `<= 1.2 MB`，硬红线 `<= 3.0 MB`）。\n5. **实机五大门禁脚本**：运行 `scripts/verify_mvp.ps1` 核验冷启动存活、内存水位、静止 2s CPU `0.0%`、`PRISM_FORCE_WARP=1` 兜底存活，并目视检查 `scripts/mvp_capture.png`。\n6. **DrawCall 与 Stage 2 交互SLA**：确认常规帧 `DrawCalls <= 4`，托盘/热键/剪贴板/拖放/JSON-RPC 空闲回收单测与实机指标达标。\n7. **Exp-003 遥测固化**：通过 `node --input-type=module` 调用 `E:/antigravity/swarm_orchestrator/sidecars/orchestrator/lib/telemetry.mjs` 的 `collectSessionTelemetry` 采集 Stage 2 全部节点遥测写入 `exp-003-v0.3-stage2-telemetry.json`。\n\n【结论流转】\n- 若任一门禁不达标：直接 `@stage2-mvp-showcase`（或对应问题边界）打回修复（最多 2 轮），不打扰 `@coordinator`。\n- 全部 7 项通过后：在看板 `@coordinator` 输出完整门禁成绩单与 Exp-003 核心指标。",
+      "outputSchema": "{\"type\":\"object\",\"properties\":{\"approved\":{\"type\":\"boolean\"},\"exe_size_mb\":{\"type\":\"number\"},\"zero_third_party_dll\":{\"type\":\"boolean\"},\"draw_calls\":{\"type\":\"integer\"},\"max_worker_context_k\":{\"type\":\"number\"},\"issues\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-coord-prep",
+      "from": "n-coordinator",
+      "to": "n-contract-prep",
+      "kind": "depend",
+      "label": "启动 Phase 0",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-prep-win32",
+      "from": "n-contract-prep",
+      "to": "n-win32-system",
+      "kind": "fanout",
+      "label": "契约锁定·扇出 Track A",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-prep-corekit",
+      "from": "n-contract-prep",
+      "to": "n-core-kit",
+      "kind": "fanout",
+      "label": "契约锁定·扇出 Track B",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-prep-rpc",
+      "from": "n-contract-prep",
+      "to": "n-webview-rpc",
+      "kind": "fanout",
+      "label": "契约锁定·扇出 Track C",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-win32-merge",
+      "from": "n-win32-system",
+      "to": "n-engine-integrator",
+      "kind": "handoff",
+      "label": "合入 Track A",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-corekit-merge",
+      "from": "n-core-kit",
+      "to": "n-engine-integrator",
+      "kind": "handoff",
+      "label": "合入 Track B",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-rpc-merge",
+      "from": "n-webview-rpc",
+      "to": "n-engine-integrator",
+      "kind": "handoff",
+      "label": "合入 Track C",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-merge-showcase",
+      "from": "n-engine-integrator",
+      "to": "n-mvp-showcase",
+      "kind": "handoff",
+      "label": "内核合流·移交展区",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-showcase-verify",
+      "from": "n-mvp-showcase",
+      "to": "n-verifier",
+      "kind": "handoff",
+      "label": "Lazy Spawn 提测",
+      "maxLoops": 1
+    },
+    {
+      "id": "e-verify-fix",
+      "from": "n-verifier",
+      "to": "n-mvp-showcase",
+      "kind": "feedback_loop",
+      "label": "门禁打回修复",
+      "maxLoops": 2
+    }
+  ]
+}
