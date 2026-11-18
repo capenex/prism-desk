@@ -11,4 +11,5 @@ crate-type = ["rlib"]
 [dependencies]
 prism-math.workspace = true
 windows.workspace = true
+windows-core.workspace = true
 bitflags.workspace = true

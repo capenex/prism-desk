@@ -121,6 +121,7 @@ dependencies = [
  "bitflags",
  "prism-math",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

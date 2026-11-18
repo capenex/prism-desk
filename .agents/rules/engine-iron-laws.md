@@ -65,3 +65,14 @@
 
 - **全弹簧速度继承**：交互过渡默认采用二阶阻尼弹簧求解器驱动；动画中途打断、反向切换或高频连点时必须平滑继承当前瞬时速度 `velocity`，严禁坐标跳变。
 - **线性空间混色与克制审美**：Shader 内半透明混合、柔和阴影衰减与颜色插值一律在 **Linear RGB + Premultiplied Alpha** 空间内计算后再输出；界面严格遵循 `ui-aesthetic-baseline`（内置 `nordic-frost` 与 `ink-night` 双主题，优先现代黑体 `Noto Sans SC` / `HarmonyOS Sans SC` / `MiSans`，拒绝强毛玻璃与高饱和霓虹光污染）。
+
+---
+
+## 铁律 8：模块正交、零循环依赖与单文件行数红线
+
+- **零循环依赖（Crate 级与模块级双层 DAG）**：
+  - Crate 间严守单向 DAG：`prism-math` $\rightarrow$ `prism-platform-win32` / `prism-renderer-d3d11` $\rightarrow$ `prism-core` $\rightarrow$ `prism-kit` $\rightarrow$ `apps/*`（`prism-webview-bridge` 作为 L2 独立旁路，仅依赖 `prism-math` 与 `prism-platform-win32`）。
+  - **同 Crate 内子模块同样严守单向分层**：底层纯数据/契约模块 $\rightarrow$ 独立功能叶模块 $\rightarrow$ 顶层 `lib.rs` / `mod.rs` 门面组装；**兄弟叶模块之间严禁相互 `use` 形成网状或循环耦合**。
+- **严禁上帝文件（单文件行数硬红线）**：
+  - 自 Stage 2 起，所有新增或拆分后的 `.rs` 源文件**业务代码目标 `<= 450` 行，含单测总行数硬红线 `<= 650` 行**。
+  - 单一模块职责膨胀时必须按正交子域拆分为独立小文件，严禁堆砌上千行大文件。
