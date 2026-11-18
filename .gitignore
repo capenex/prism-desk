@@ -14,6 +14,7 @@ prism-crash.log
 
 # Temporary verification & live capture artifacts
 scripts/mvp_capture.png
+scripts/lumina_capture.png
 scripts/live_*.png
 scripts/verify_temp_*
 scripts/*.tmp
