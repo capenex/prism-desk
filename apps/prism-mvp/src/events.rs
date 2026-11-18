@@ -139,6 +139,10 @@ impl WorkbenchState {
                     self.hotkey_registered = false;
                     self.hotkey_last_label = "热键注册冲突".to_string();
                 }
+                if err.contains("Shell_NotifyIconW") || err.contains("tray") {
+                    self.tray_enabled = false;
+                    self.tray_last_event = "托盘不可用 (当前会话)".to_string();
+                }
                 self.push_toast(ToastKind::Warn, format!("系统 I/O 提示: {err}"));
             }
             AppEvent::CloseRequested => {
