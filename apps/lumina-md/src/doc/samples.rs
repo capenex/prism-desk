@@ -1,4 +1,4 @@
-//! Track A leaf: Built-in sample documents (showcase, RFC, math notes).
+//! Track A leaf: built-in sample documents (bundled at compile time from `sample_docs/`).
 
 pub struct SampleDocSpec {
     pub id: &'static str,
@@ -6,34 +6,77 @@ pub struct SampleDocSpec {
     pub content: &'static str,
 }
 
+static SAMPLES: [SampleDocSpec; 3] = [
+    SampleDocSpec { id: "prism-tour", title: "Lumina MD · Prism 混搭引擎导览.md", content: include_str!("sample_docs/prism_tour.md") },
+    SampleDocSpec { id: "math-code", title: "数学物理公式与代码块压测样张.md", content: include_str!("sample_docs/math_code_stress.md") },
+    SampleDocSpec { id: "keys-themes", title: "键盘快捷键与主题美学指南.md", content: include_str!("sample_docs/keys_themes.md") },
+];
+
 pub fn builtin_samples() -> &'static [SampleDocSpec] {
-    &[
-        SampleDocSpec {
-            id: "showcase",
-            title: "全功能排版与公式展示.md",
-            content: "# Lumina MD · Prism-Desk 纯 GPU Markdown 阅读器\n\n\
-> 「排版不是为了装饰文字，而是为了构建一条让思想无障碍流动的清晰通道。」\n\n\
-## 1. 架构特性\n\n\
-- [x] 纯 GPU 主窗口零 WebView2 常驻（0.0% 静止 CPU）\n\
-- [x] 4 套经典阅读主题实时弹簧切换\n\
-- [ ] 按需弹出独立精读窗（用完即焚 Reaper）\n\n\
-> [!TIP]\n\
-> 点击右上角「富排版精读」即可在独立无边框窗中完整渲染 KaTeX 公式与 GFM 表格。\n\n\
-## 2. 数学公式与代码\n\n\
-$$\n\\mathcal{L}(\\theta) = \\mathbb{E}[ -\\log p_\\theta(y \\mid x) ] + \\frac{\\lambda}{2} \\|\\theta\\|_2^2\n$$\n\n\
-```rust\nfn main() {\n    println!(\"Lumina MD on Prism-Desk\");\n}\n```\n",
-        },
-        SampleDocSpec {
-            id: "rfc",
-            title: "系统架构 RFC.md",
-            content: "# RFC-001：Lumina MD 混搭隔离架构\n\n\
-## 背景\n\n主窗口严格遵守 6 大原子原语冻结令，不内嵌子 HWND。\n\n\
-## 设计指标\n\n\
-| 指标 | 目标值 | 说明 |\n| :--- | :--- | :--- |\n| 常驻内存 | < 18 MB | 纯 GPU 态 |\n| 帧预算 | <= 1.5 ms | 144Hz 滚动 |\n",
-        },
-    ]
+    &SAMPLES
 }
 
+/// Sample opened on cold start.
 pub fn default_sample_doc() -> &'static SampleDocSpec {
-    &builtin_samples()[0]
+    &SAMPLES[0]
+}
+
+pub fn find_sample(id: &str) -> Option<&'static SampleDocSpec> {
+    SAMPLES.iter().find(|s| s.id == id)
+}
+
+/// Sample for an `ACT_OPEN_SAMPLE_BASE + n` action offset.
+pub fn sample_by_index(idx: usize) -> Option<&'static SampleDocSpec> {
+    SAMPLES.get(idx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::MdBlockKind;
+    use crate::doc::md_blocks::parse_document_blocks;
+    use crate::doc::toc::extract_toc_from_blocks;
+
+    #[test]
+    fn samples_are_unique_and_rich() {
+        let samples = builtin_samples();
+        assert!((3..=10).contains(&samples.len()));
+        for (i, s) in samples.iter().enumerate() {
+            assert!(samples.iter().skip(i + 1).all(|o| o.id != s.id));
+            assert!(s.title.ends_with(".md"));
+            assert!(s.content.lines().count() >= 60, "{} too short", s.id);
+            let blocks = parse_document_blocks(s.content, true);
+            assert!(extract_toc_from_blocks(&blocks).len() >= 5, "{} lacks outline", s.id);
+            assert!(blocks.iter().any(|b| matches!(b.kind, MdBlockKind::Callout { .. })));
+            assert!(blocks.iter().any(|b| matches!(b.kind, MdBlockKind::TableRow)));
+        }
+    }
+
+    #[test]
+    fn math_sample_has_fences_and_math() {
+        let s = find_sample("math-code").map(|s| s.content).unwrap_or_default();
+        let blocks = parse_document_blocks(s, true);
+        let langs: Vec<String> = blocks
+            .iter()
+            .filter_map(|b| match &b.kind { MdBlockKind::CodeFence { lang } => Some(lang.clone()), _ => None })
+            .collect();
+        for lang in ["rust", "python", "ts"] {
+            assert!(langs.iter().any(|l| l == lang), "missing {lang}");
+        }
+        assert!(blocks.iter().filter(|b| b.kind == MdBlockKind::MathBlock).count() >= 10);
+        // Every fence / math region must be closed: the last line is a plain list item.
+        assert!(matches!(blocks.last().map(|b| &b.kind), Some(MdBlockKind::ListItem { .. })));
+    }
+
+    #[test]
+    fn tour_has_frontmatter_and_lookup_works() {
+        let tour = default_sample_doc();
+        assert_eq!(tour.id, "prism-tour");
+        let blocks = parse_document_blocks(tour.content, true);
+        assert_eq!(blocks[0].display_text, "[frontmatter]");
+        assert!(matches!(&blocks[6].kind, MdBlockKind::Heading { level: 1, .. }));
+        assert_eq!(sample_by_index(2).map(|s| s.id), Some("keys-themes"));
+        assert!(sample_by_index(9).is_none());
+        assert!(find_sample("nope").is_none());
+    }
 }
