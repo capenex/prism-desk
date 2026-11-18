@@ -20,7 +20,7 @@ struct VSInput
     float4 uv_ltrb   : TEXCOORD1; // Normalized atlas UV rect
     float4 clip_ltrb : TEXCOORD2; // Physical pixel scissor clip rect
     float4 color_pm  : TEXCOORD3; // Premultiplied Linear RGBA tint
-    float4 params    : TEXCOORD4; // x = is_color_bitmap (0 = grayscale alpha mask, 1 = RGBA), y = layer_mode
+    float4 params    : TEXCOORD4; // x = AtlasSamplingMode (0 = GrayscaleMask, 1 = StraightRgba, 2 = PremultipliedRgba), y = layer_mode
 };
 
 struct PSInput
@@ -92,15 +92,9 @@ float4 ps_main(PSInput input) : SV_TARGET
     float4 tex = glyph_atlas.Sample(atlas_sampler, input.uv);
     float4 out_pm;
 
-    if (input.params.x > 0.5)
+    if (input.params.x < 0.5)
     {
-        // Full-color RGBA icon / bitmap in sRGB -> convert to Premultiplied Linear
-        float3 lin = srgb_to_linear3(tex.rgb);
-        out_pm = float4(lin * tex.a, tex.a) * input.color_pm.a;
-    }
-    else
-    {
-        // DirectWrite grayscale glyph coverage stored in .a channel:
+        // Mode 0 (GrayscaleMask): DirectWrite single-channel glyph coverage stored in .a channel.
         // Apply perceptual stem gamma compensation so dark text on light frost AND light text on ink night
         // both retain crisp stroke weight without haloing.
         float cov = tex.a;
@@ -110,6 +104,26 @@ float4 ps_main(PSInput input) : SV_TARGET
         float gamma_adj = lerp(1.18, 0.86, saturate(lum * 1.6));
         float adjusted_cov = pow(saturate(cov), gamma_adj);
         out_pm = input.color_pm * adjusted_cov;
+    }
+    else if (input.params.x < 1.5)
+    {
+        // Mode 1 (StraightRgba): Straight-alpha sRGB RGBA8 -> Premultiplied Linear RGBA modulated by input.color_pm.
+        if (tex.a <= 0.001)
+            discard;
+        float3 lin = srgb_to_linear3(tex.rgb);
+        out_pm = float4(lin * tex.a, tex.a) * input.color_pm;
+    }
+    else
+    {
+        // Mode 2 (PremultipliedRgba): Texture is already Premultiplied sRGB RGBA8.
+        // Safely unpremultiply in sRGB space, convert to linear, then re-multiply by alpha ONCE
+        // (never multiply by tex.a twice, preventing dark/muddy fringes on semi-transparent edges).
+        float a = tex.a;
+        if (a <= 0.001)
+            discard;
+        float3 straight_srgb = (a > 1e-5) ? saturate(tex.rgb / max(a, 1e-5)) : float3(0.0, 0.0, 0.0);
+        float3 lin = srgb_to_linear3(straight_srgb);
+        out_pm = float4(lin * a, a) * input.color_pm;
     }
 
     out_pm *= win_mask;
