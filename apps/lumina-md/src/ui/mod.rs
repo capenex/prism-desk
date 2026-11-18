@@ -21,7 +21,7 @@ pub fn build_app_view(
     let body = row()
         .flex_grow(1.0)
         .min_height(0.0)
-        .child_opt(state.sidebar_open.then(|| sidebar_tree::build_sidebar(state, pal)))
+        .child_opt(state.sidebar_open.then(|| sidebar_tree::build_sidebar(state, ctx, pal)))
         .child(reader_editor::build_reader_workspace(state, ctx, pal))
         .child_opt(state.toc_open.then(|| outline_toc::build_toc_panel(state, pal)));
 
@@ -40,8 +40,8 @@ pub fn build_app_view(
 
 pub fn build_app_overlays(
     state: &LuminaState,
-    _ctx: &mut UiContext,
+    ctx: &mut UiContext,
     pal: &ThemePalette,
 ) -> Vec<Element> {
-    overlays_ui::build_overlays(state, pal)
+    overlays_ui::build_overlays(state, ctx, pal)
 }
