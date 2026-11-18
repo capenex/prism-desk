@@ -19,9 +19,28 @@ use prism_webview_bridge::{
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const EMBEDDED_RICH_DOC_HTML: &str = include_str!("../../../assets/rich_doc_demo.html");
 const TOTAL_VIRTUAL_ROWS: usize = 100_000;
+
+/// Stage 1 内联多色棱镜徽标 SVG（检验 `<polygon>` / `<path>` / `<circle>` 解析面积抗锯齿与预乘合成）
+const SVG_STAGE1_PRISM_BADGE: &str = r##"<svg viewBox="0 0 48 48">
+  <rect x="3" y="3" width="42" height="42" rx="10" fill="#EFF6FF" stroke="#BAE6FD" stroke-width="1.6"/>
+  <polygon points="24,9 38,35 10,35" fill="#0284C7" fill-opacity="0.16" stroke="#0284C7" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M24 9 L24 35 L38 35 Z" fill="#0EA5E9" fill-opacity="0.28"/>
+  <path d="M8 25 L21 22 L39 16" fill="none" stroke="#0284C7" stroke-width="2.0" stroke-linecap="round"/>
+  <path d="M24 22 L39 25" fill="none" stroke="#10B981" stroke-width="2.0" stroke-linecap="round"/>
+  <circle cx="24" cy="22" r="3.2" fill="#0284C7"/>
+  <circle cx="38" cy="25" r="2.4" fill="#10B981"/>
+</svg>"##;
+
+/// Stage 1 内联主题跟随单色几何罗盘 SVG（检验多倍率整数物理像素对齐与 GPU 动态主题着色）
+const SVG_STAGE1_COMPASS: &str = r##"<svg viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  <polygon points="16.2,7.8 13.6,13.6 7.8,16.2 10.4,10.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+</svg>"##;
 
 // Action Tags
 const ACT_TOGGLE_THEME: u32 = 1;
@@ -56,6 +75,8 @@ struct PrismWorkbenchApp {
     wv2_status_label: String,
     reaper: EphemeralWindowReaper,
     rich_doc_path: PathBuf,
+    wic_demo_png: Arc<[u8]>,
+    wic_demo_bmp: Arc<[u8]>,
 }
 
 impl PrismWorkbenchApp {
@@ -71,6 +92,8 @@ impl PrismWorkbenchApp {
 
         let wv2_status = RuntimeStatus::probe().summary_label();
         let rich_doc_path = resolve_rich_doc_asset_path();
+        let wic_demo_png = Arc::from(build_embedded_nordic_png());
+        let wic_demo_bmp = Arc::from(build_embedded_glacier_bmp());
 
         Self {
             demo_spring: Spring::with_config(0.22, SpringConfig::BOUNCY_DEMO),
@@ -83,6 +106,8 @@ impl PrismWorkbenchApp {
             wv2_status_label: wv2_status,
             reaper: EphemeralWindowReaper::new(),
             rich_doc_path,
+            wic_demo_png,
+            wic_demo_bmp,
         }
     }
 }
@@ -496,7 +521,7 @@ impl PrismWorkbenchApp {
 
         // 卡片 2：真实中文输入法 (IMM32) 光标跟随输入框
         let input_id = WidgetId::from_label("ime_demo_input");
-        let default_sample = "双子星轻量引擎 · 点击体验中文输入法候选框紧贴光标";
+        let default_sample = "双子星引擎 🚀✨ · 点击体验中文输入法光标跟随";
         let (char_count, has_ime_preedit) = {
             let st = ctx.text_input(input_id, default_sample);
             (st.char_len(), !st.preedit_text.is_empty())
@@ -648,7 +673,7 @@ impl PrismWorkbenchApp {
         let canvas_el = ShaderCanvas::new(move |painter| {
             draw_damping_oscilloscope(painter, &samples, &p_copy);
         })
-        .height(164.0)
+        .height(128.0)
         .chrome(pal.bg_code_block, pal.border_subtle, 9.0);
 
         let shader_card = surface_card(pal)
@@ -691,6 +716,9 @@ impl PrismWorkbenchApp {
                     ),
             )
             .child(canvas_el);
+
+        // 右中：Stage 1 (v0.2) 实机视觉验收展区（彩色字形 + 内联多倍率抗锯齿 SVG + 原生 WIC 内存 PNG/BMP 解码）
+        let stage1_card = self.build_stage1_showcase_card(pal);
 
         // 右下：VirtualList 100,000 行秒级丝滑日志流
         let vlist_id = WidgetId::from_label("main_100k_list");
@@ -770,9 +798,164 @@ impl PrismWorkbenchApp {
 
         Div::col()
             .flex_grow(1.0)
+            .min_width(0.0)
             .gap(14.0)
             .child(shader_card)
+            .child(stage1_card)
             .child(vlist_card)
+    }
+
+    /// Stage 1 (`v0.2`) 核心图形通路集中验收展板（严格遵循 nordic-frost / ink-night 克制高结构感基线）
+    fn build_stage1_showcase_card(&self, pal: &ThemePalette) -> Div {
+        // 单元 A：Segoe UI Emoji 彩色字形拆解 + 中英逐字形亚像素紧包围盒缓存
+        let emoji_cell = Div::col()
+            .flex_grow(1.18)
+            .min_width(0.0)
+            .gap(5.0)
+            .padding_xy(11.0, 9.0)
+            .radius(8.0)
+            .bg(pal.bg_subtle)
+            .border(1.0, pal.border_subtle)
+            .child(
+                Text::new("COLR/CPAL 彩色字形混排")
+                    .size(11.2)
+                    .mono()
+                    .color(pal.text_muted),
+            )
+            .child(
+                Text::new("极光算力 🚀 ✨ 🎨 🛡️ ⚡ 🎯 🧭")
+                    .size(14.0)
+                    .semibold()
+                    .color(pal.text_primary)
+                    .ellipsis(),
+            )
+            .child(
+                Text::new("DirectWrite 逐字形紧包围盒 (<5% Atlas)")
+                    .size(11.3)
+                    .color(pal.text_secondary)
+                    .ellipsis(),
+            );
+
+        // 单元 B：内联多色 SVG 徽标 + 多倍率（16/24/32px）主题跟随抗锯齿矢量图标
+        let svg_cell = Div::col()
+            .flex_grow(0.96)
+            .min_width(0.0)
+            .gap(6.0)
+            .padding_xy(11.0, 9.0)
+            .radius(8.0)
+            .bg(pal.bg_subtle)
+            .border(1.0, pal.border_subtle)
+            .child(
+                Text::new("Analytic AA 内联多倍率 SVG")
+                    .size(11.2)
+                    .mono()
+                    .color(pal.text_muted),
+            )
+            .child(
+                Div::row()
+                    .align(Align::Center)
+                    .gap(8.0)
+                    .child(ImageSvg::svg(SVG_STAGE1_PRISM_BADGE, 34.0))
+                    .child(
+                        Div::new()
+                            .width(1.0)
+                            .height(22.0)
+                            .bg(pal.border_default),
+                    )
+                    .child(ImageSvg::svg_tinted(
+                        SVG_STAGE1_COMPASS,
+                        16.0,
+                        pal.text_secondary,
+                    ))
+                    .child(ImageSvg::svg_tinted(
+                        SVG_STAGE1_COMPASS,
+                        24.0,
+                        pal.accent_primary,
+                    ))
+                    .child(ImageSvg::svg_tinted(
+                        SVG_STAGE1_COMPASS,
+                        32.0,
+                        pal.status_success,
+                    )),
+            );
+
+        // 单元 C：内嵌合法 RFC-2083 PNG + 32bpp BMP 内存字节经原生 Win32 WIC 解码缩放微缩图样
+        let wic_cell = Div::col()
+            .flex_grow(0.96)
+            .min_width(0.0)
+            .gap(6.0)
+            .padding_xy(11.0, 9.0)
+            .radius(8.0)
+            .bg(pal.bg_subtle)
+            .border(1.0, pal.border_subtle)
+            .child(
+                Text::new("Win32 WIC 原生 PNG / BMP")
+                    .size(11.2)
+                    .mono()
+                    .color(pal.text_muted),
+            )
+            .child(
+                Div::row()
+                    .align(Align::Center)
+                    .gap(8.0)
+                    .child(ImageSvg::image_bytes(self.wic_demo_png.clone(), 52.0, 34.0))
+                    .child(ImageSvg::image_bytes(self.wic_demo_bmp.clone(), 34.0, 34.0))
+                    .child(
+                        Div::col()
+                            .gap(2.0)
+                            .child(
+                                Text::new("PNG + BMP")
+                                    .size(11.5)
+                                    .semibold()
+                                    .color(pal.text_primary),
+                            )
+                            .child(
+                                Text::new("32bppPRGBA")
+                                    .size(10.5)
+                                    .mono()
+                                    .color(pal.text_secondary),
+                            ),
+                    ),
+            );
+
+        surface_card(pal)
+            .padding_xy(18.0, 14.0)
+            .gap(10.0)
+            .child(
+                Div::row()
+                    .align(Align::Center)
+                    .justify(Justify::SpaceBetween)
+                    .child(
+                        Div::row()
+                            .align(Align::Center)
+                            .gap(8.0)
+                            .child(
+                                Text::new("Stage 1 (v0.2) · 彩色字形、内联 SVG 与原生 WIC 管线")
+                                    .size(14.5)
+                                    .semibold()
+                                    .color(pal.text_primary),
+                            )
+                            .child(status_badge(
+                                "SHARED ATLAS · 0 3RD-PARTY DLL",
+                                pal.accent_primary,
+                                pal.accent_subtle,
+                                pal.accent_muted,
+                            )),
+                    )
+                    .child(
+                        Text::new("HLSL Mode 0/1/2")
+                            .size(11.5)
+                            .mono()
+                            .color(pal.text_muted),
+                    ),
+            )
+            .child(
+                Div::row()
+                    .gap(10.0)
+                    .child(emoji_cell)
+                    .child(svg_cell)
+                    .child(wic_cell),
+            )
     }
 
     fn build_status_bar(
@@ -784,7 +967,7 @@ impl PrismWorkbenchApp {
     ) -> Div {
         let left_metrics = Div::row()
             .align(Align::Center)
-            .gap(16.0)
+            .gap(14.0)
             .child(
                 Text::new(format!("DrawCalls: {} (<=4 SLA)", metrics.draw_calls))
                     .size(11.8)
@@ -793,7 +976,16 @@ impl PrismWorkbenchApp {
             )
             .child(
                 Text::new(format!(
-                    "Frame Build: {:>5.2} ms (<=1.50 ms)",
+                    "Atlas: {:>4.2}% ({} entries)",
+                    metrics.atlas_occupancy_pct, metrics.atlas_entries
+                ))
+                .size(11.8)
+                .mono()
+                .color(pal.accent_primary),
+            )
+            .child(
+                Text::new(format!(
+                    "Build: {:>4.2} ms",
                     metrics.frame_build_ms
                 ))
                 .size(11.8)
@@ -943,14 +1135,14 @@ fn build_virtual_log_row(row_idx: usize, pal: &ThemePalette) -> Element {
             "Instanced SDF + Glyph Atlas merged into 2 DrawCalls · Linear Premultiplied Alpha",
         ),
         1 => (
-            "[DWRITE-FONT]",
+            "[DWRITE-EMOJI]",
             pal.status_success,
-            "DirectWrite CJK fallback resolved -> Noto Sans SC · Pixel-snapped integer baseline",
+            "DirectWrite per-glyph bbox + Segoe UI Emoji COLR/CPAL layers 🚀✨ · Atlas < 2.0%",
         ),
         2 => (
-            "[WIN32-HIT  ]",
+            "[WIC-SVG-GPU ]",
             pal.status_warning,
-            "WM_NCHITTEST 46px borderless drag + 8-way resize + local HTTRANSPARENT pass-through",
+            "Native IWICImagingFactory PRGBA + Analytic AA SVG merged into single Atlas pass",
         ),
         3 => (
             "[SPRING-ODE ]",
@@ -1026,6 +1218,181 @@ fn resolve_rich_doc_asset_path() -> PathBuf {
         }
     }
     rel
+}
+
+/// 生成合法的 RFC-2083 标准 RGBA8 PNG 内存字节流（96x60 北欧冰川山脊微缩画，供原生 Win32 WIC 解码与三次插值缩放验收）
+fn build_embedded_nordic_png() -> Vec<u8> {
+    const W: u32 = 96;
+    const H: u32 = 60;
+
+    fn crc32_ieee(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if (crc & 1) != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn write_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        let crc_start = out.len();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let crc = crc32_ieee(&out[crc_start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    let mut raw_scanlines = Vec::with_capacity((H * (1 + W * 4)) as usize);
+    for y in 0..H {
+        raw_scanlines.push(0u8); // Filter: None
+        let yf = y as f32 / (H - 1) as f32;
+        for x in 0..W {
+            let xf = x as f32 / (W - 1) as f32;
+
+            // 圆角抗锯齿透明外框（检验 WIC 32bppPRGBA 半透明边缘叠加白卡零黑边！）
+            let rx = 7.0f32;
+            let qx = ((x as f32 + 0.5) - W as f32 * 0.5).abs() - (W as f32 * 0.5 - rx);
+            let qy = ((y as f32 + 0.5) - H as f32 * 0.5).abs() - (H as f32 * 0.5 - rx);
+            let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rx;
+            let mask_a = (0.5 - dist).clamp(0.0, 1.0);
+
+            // 天空冷雾渐变 (#E0F2FE -> #BAE6FD)
+            let mut r = 224.0 + (186.0 - 224.0) * yf;
+            let mut g = 242.0 + (230.0 - 242.0) * yf;
+            let mut b = 254.0 + (253.0 - 254.0) * yf;
+
+            // 暖阳圆盘
+            let sun_d = ((x as f32 - 70.0).hypot(y as f32 - 17.0)) - 8.5;
+            let sun_cov = (0.6 - sun_d).clamp(0.0, 1.0);
+            r = r + (251.0 - r) * sun_cov;
+            g = g + (191.0 - g) * sun_cov;
+            b = b + (36.0 - b) * sun_cov;
+
+            // 远景冰川山脊 (#0284C7)
+            let ridge_far = 36.0 - 13.0 * (1.0 - ((xf - 0.34) * 3.1).abs()).max(0.0);
+            let far_cov = ((y as f32 - ridge_far) * 0.9).clamp(0.0, 1.0);
+            r = r + (2.0 - r) * far_cov;
+            g = g + (132.0 - g) * far_cov;
+            b = b + (199.0 - b) * far_cov;
+
+            // 近景深岩山峰 (#1E293B)
+            let ridge_near = 43.0 - 15.0 * (1.0 - ((xf - 0.66) * 2.9).abs()).max(0.0);
+            let near_cov = ((y as f32 - ridge_near) * 0.95).clamp(0.0, 1.0);
+            r = r + (30.0 - r) * near_cov;
+            g = g + (41.0 - g) * near_cov;
+            b = b + (59.0 - b) * near_cov;
+
+            // 1px 内描边
+            let border_cov = (1.1 - dist.abs()).clamp(0.0, 1.0) * 0.38;
+            r = r + (2.0 - r) * border_cov;
+            g = g + (132.0 - g) * border_cov;
+            b = b + (199.0 - b) * border_cov;
+
+            raw_scanlines.extend_from_slice(&[
+                r.round().clamp(0.0, 255.0) as u8,
+                g.round().clamp(0.0, 255.0) as u8,
+                b.round().clamp(0.0, 255.0) as u8,
+                (mask_a * 255.0).round().clamp(0.0, 255.0) as u8,
+            ]);
+        }
+    }
+
+    // Adler-32 校验和
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &byte in &raw_scanlines {
+        s1 = (s1 + byte as u32) % 65_521;
+        s2 = (s2 + s1) % 65_521;
+    }
+    let adler32 = (s2 << 16) | s1;
+
+    // 单块非压缩 Zlib 流（raw_scanlines 长度 23,100 <= 65,535）
+    let block_len = raw_scanlines.len() as u16;
+    let mut zlib = Vec::with_capacity(raw_scanlines.len() + 11);
+    zlib.extend_from_slice(&[0x78, 0x01, 0x01]);
+    zlib.extend_from_slice(&block_len.to_le_bytes());
+    zlib.extend_from_slice(&(!block_len).to_le_bytes());
+    zlib.extend_from_slice(&raw_scanlines);
+    zlib.extend_from_slice(&adler32.to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&W.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&H.to_be_bytes());
+    ihdr[8] = 8; // 8-bit
+    ihdr[9] = 6; // RGBA
+    write_png_chunk(&mut png, b"IHDR", &ihdr);
+    write_png_chunk(&mut png, b"IDAT", &zlib);
+    write_png_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// 生成合法的 32-bit BGRA BMP 内存字节流（36x36 同心冰川几何图样，供原生 WIC BMP 解码器验收）
+fn build_embedded_glacier_bmp() -> Vec<u8> {
+    const S: i32 = 36;
+    let pixel_bytes = (S * S * 4) as u32;
+    let file_size = 54u32 + pixel_bytes;
+    let mut bmp = Vec::with_capacity(file_size as usize);
+
+    // BITMAPFILEHEADER (14 bytes)
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+
+    // BITMAPINFOHEADER (40 bytes, negative height = top-down)
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&S.to_le_bytes());
+    bmp.extend_from_slice(&(-S).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&32u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&pixel_bytes.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+
+    let c = S as f32 * 0.5;
+    for y in 0..S {
+        for x in 0..S {
+            let dx = (x as f32 + 0.5) - c;
+            let dy = (y as f32 + 0.5) - c;
+            let d = dx.hypot(dy);
+            let outer_a = (16.8 - d).clamp(0.0, 1.0);
+            let ring = (1.0 - ((d - 11.2).abs() - 1.5).max(0.0)).clamp(0.0, 1.0);
+            let core = (5.4 - d).clamp(0.0, 1.0);
+
+            let mut r = 224.0;
+            let mut g = 242.0;
+            let mut b = 254.0;
+
+            r += (2.0 - r) * ring;
+            g += (132.0 - g) * ring;
+            b += (199.0 - b) * ring;
+
+            r += (16.0 - r) * core;
+            g += (185.0 - g) * core;
+            b += (129.0 - b) * core;
+
+            bmp.extend_from_slice(&[
+                b.round().clamp(0.0, 255.0) as u8,
+                g.round().clamp(0.0, 255.0) as u8,
+                r.round().clamp(0.0, 255.0) as u8,
+                (outer_a * 255.0).round().clamp(0.0, 255.0) as u8,
+            ]);
+        }
+    }
+    bmp
 }
 
 /// 命令行离屏快照模式：`prism-mvp.exe --headless-png <out.png> [--dark]`

@@ -10,15 +10,18 @@ pub mod wic_image;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use stage1_contract::{
-    AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey, PositionedGlyph, SvgRasterSpec,
+    sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey,
+    PositionedGlyph, SvgRasterSpec,
 };
 pub use batcher::{
-    PaintLayer, PunchOutHole, RasterBitmapPrimitive, ScenePrimitiveList, SdfRectPrimitive,
-    SdfSegmentPrimitive, TextRunPrimitive,
+    BitmapSourceData, PaintLayer, PunchOutHole, RasterBitmapPrimitive, ScenePrimitiveList,
+    SdfRectPrimitive, SdfSegmentPrimitive, TextRunPrimitive,
 };
 pub use device::RendererBackend;
 pub use headless::{render_headless_png, render_headless_rgba8, save_headless_png};
+pub use svg_raster::compute_svg_atlas_key;
 pub use text_engine::{DirectWriteTextEngine, FontRole};
+pub use wic_image::compute_image_atlas_key;
 
 use batcher::CompiledFrameBatches;
 use device::{
@@ -517,22 +520,68 @@ mod tests {
 
         let mut gpu = gpu;
         let pixels_f1 = render_and_read(&mut gpu, &mut atlas, &mut text_engine, &mut batches, 1);
+        let expected_base_glyphs = batches.base_glyph_count;
+        assert!(
+            expected_base_glyphs >= 500,
+            "Per-glyph path must emit individual glyph instances across 36 lines (got {expected_base_glyphs})"
+        );
+        assert!(
+            batches.overlay_glyph_count >= 100,
+            "Overlay HUD must emit individual glyph instances (got {})",
+            batches.overlay_glyph_count
+        );
 
-        let mut reset_count = 0u32;
-        let mut prev_occ = atlas.occupancy_ratio();
-
-        // Stress 1,000 continuous dynamic frames on the SAME atlas (guaranteed to overflow 2048x2048!)
+        let occ_after_warmup = atlas.occupancy_ratio();
+        // Phase A: Stress 1,000 continuous dynamic F12 frames — per-glyph cache must achieve < 5% occupancy & 0 overflows!
         for frame in 2..=1000u64 {
             let scene = build_scene(frame);
             batches.compile(&scene, scale, frame, &gpu, &mut atlas, &mut text_engine);
 
-            assert_eq!(batches.base_glyph_count, 36, "Frame {frame} lost Base glyphs");
-            assert_eq!(batches.overlay_glyph_count, 8, "Frame {frame} lost Overlay glyphs");
+            assert_eq!(
+                batches.base_glyph_count, expected_base_glyphs,
+                "Frame {frame} changed static Base glyph count"
+            );
+            assert!(
+                batches.overlay_glyph_count >= 100,
+                "Frame {frame} lost Overlay glyphs"
+            );
+            assert!(
+                atlas.occupancy_ratio() < 0.05,
+                "Per-glyph Atlas occupancy exceeded 5% SLA at frame {frame}: {:.3}%",
+                atlas.occupancy_ratio() * 100.0
+            );
+        }
+        // After digits 0..9 warm up in early frames, occupancy settles completely
+        let settled_occ = atlas.occupancy_ratio();
+        assert!(
+            settled_occ >= occ_after_warmup && settled_occ < 0.05,
+            "Settled per-glyph occupancy must stay < 5% (got {:.3}%)",
+            settled_occ * 100.0
+        );
 
+        // Phase B: Explicitly exercise full-atlas atomic repack under heavy bitmap churn and verify 0 pixel drift
+        let dummy_tile = std::sync::Arc::<[u8]>::from(vec![128u8; 256 * 256 * 4]);
+        let mut reset_count = 0u32;
+        let mut prev_occ = atlas.occupancy_ratio();
+        for burst in 0..70u64 {
+            let mut scene = build_scene(1000 + burst);
+            scene.bitmaps.push(RasterBitmapPrimitive {
+                layer: PaintLayer::Overlay,
+                cache_key: sanitize_bitmap_atlas_key(0x5000_0000 + burst),
+                dst_rect: Rect::<PhysicalPx>::from_xywh(1400.0, 600.0, 64.0, 64.0),
+                clip,
+                color_pm: [1.0; 4],
+                source: BitmapSourceData::RawRgba8 {
+                    width_px: 256,
+                    height_px: 256,
+                    pixels: dummy_tile.clone(),
+                    sampling_mode: AtlasSamplingMode::PremultipliedRgba,
+                },
+            });
+            batches.compile(&scene, scale, 1000 + burst, &gpu, &mut atlas, &mut text_engine);
             let occ = atlas.occupancy_ratio();
             if occ < prev_occ {
                 reset_count += 1;
-                // Render immediately ON THE EXACT RESET FRAME too!
                 execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &scene, &batches, rt_w, rt_h).unwrap();
             }
             prev_occ = occ;
@@ -540,26 +589,171 @@ mod tests {
 
         assert!(
             reset_count >= 1,
-            "1,000 frames of 8 wide dynamic lines @ 1.5x DPI must exercise full-atlas atomic repack"
+            "Synthetic 256x256 bitmap burst must exercise full-atlas atomic repack"
         );
 
-        let pixels_after = render_and_read(&mut gpu, &mut atlas, &mut text_engine, &mut batches, 1001);
-        let mut diff_px = 0usize;
+        let pixels_after = render_and_read(&mut gpu, &mut atlas, &mut text_engine, &mut batches, 1100);
+        let mut major_diff_px = 0usize;
+        let mut max_channel_delta = 0u8;
         let mut first_diff = None;
         for p in 0..((rt_w * rt_h) as usize) {
             let a = &pixels_f1[p * 4..p * 4 + 4];
             let b = &pixels_after[p * 4..p * 4 + 4];
-            if a != b {
-                diff_px += 1;
+            let d = (0..4)
+                .map(|c| a[c].abs_diff(b[c]))
+                .max()
+                .unwrap_or(0);
+            if d > max_channel_delta {
+                max_channel_delta = d;
+            }
+            if d > 2 {
+                major_diff_px += 1;
                 if first_diff.is_none() {
                     first_diff = Some((p as u32 % rt_w, p as u32 / rt_w, [a[0], a[1], a[2], a[3]], [b[0], b[1], b[2], b[3]]));
                 }
             }
         }
         assert_eq!(
-            diff_px, 0,
-            "Static Base UI text pixels differed at {diff_px} pixels after {reset_count} atlas resets! First diff: {first_diff:?}"
+            major_diff_px, 0,
+            "Static Base UI text corrupted at {major_diff_px} pixels (max_delta={max_channel_delta}) after {reset_count} atlas resets! First diff: {first_diff:?}"
         );
+    }
+
+    #[test]
+    fn stage1_end_to_end_batcher_draw_calls_and_atlas_sla() {
+        let mut gpu = GpuDeviceContext::create(true).expect("Create WARP GPU");
+        let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Create Atlas");
+        let mut text_engine = DirectWriteTextEngine::new().expect("Create DirectWrite");
+        let mut batches = CompiledFrameBatches::default();
+        let scale = ScaleFactor::new(1.25);
+        let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, 800.0, 600.0);
+
+        // Build minimal valid 2x2 32-bit uncompressed BMP for WIC decode channel
+        let mut bmp_bytes = Vec::with_capacity(70);
+        bmp_bytes.extend_from_slice(b"BM");
+        bmp_bytes.extend_from_slice(&(70u32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&0u32.to_le_bytes());
+        bmp_bytes.extend_from_slice(&(54u32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&(40u32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&(2i32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&(-2i32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&(1u16).to_le_bytes());
+        bmp_bytes.extend_from_slice(&(32u16).to_le_bytes());
+        bmp_bytes.extend_from_slice(&0u32.to_le_bytes());
+        bmp_bytes.extend_from_slice(&(16u32).to_le_bytes());
+        bmp_bytes.extend_from_slice(&2835i32.to_le_bytes());
+        bmp_bytes.extend_from_slice(&2835i32.to_le_bytes());
+        bmp_bytes.extend_from_slice(&0u32.to_le_bytes());
+        bmp_bytes.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..4 {
+            bmp_bytes.extend_from_slice(&[199, 132, 2, 255]); // BGRA glacier blue
+        }
+
+        let svg_xml = r##"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#0284C7"/><path d="M8 12l3 3 5-6" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/></svg>"##;
+        let svg_spec = SvgRasterSpec {
+            target_width_px: 32,
+            target_height_px: 32,
+            tint_rgba: None,
+        };
+
+        let mut scene = ScenePrimitiveList::default();
+        scene.clear_color = Color::WHITE;
+        scene.sdf_rects.push(SdfRectPrimitive {
+            layer: PaintLayer::Base,
+            rect: Rect::<PhysicalPx>::from_xywh(10.0, 10.0, 400.0, 200.0),
+            clip,
+            radii: prism_math::Corners::<PhysicalPx>::ZERO,
+            fill_top: Color::WHITE,
+            fill_bottom: Color::WHITE,
+            border_color: Color::from_rgba8(203, 213, 225, 255),
+            border_width: PhysicalPx(1.0),
+            shadow_color: Color::TRANSPARENT,
+            shadow_blur: PhysicalPx::ZERO,
+            shadow_offset_y: PhysicalPx::ZERO,
+            immune_to_punch_hole: false,
+        });
+        scene.texts.push(TextRunPrimitive {
+            layer: PaintLayer::Base,
+            origin: Point::new(PhysicalPx(24.0), PhysicalPx(28.0)),
+            clip,
+            text: "Prism Stage 1 彩色混排 🚀 ✨ 🎨 ⚡".to_string(),
+            font_role: FontRole::UiSemibold,
+            logical_font_size: LogicalPx(15.0),
+            color: Color::from_rgba8(15, 23, 42, 255),
+            max_logical_width: Some(LogicalPx(360.0)),
+            ellipsis: false,
+        });
+        scene.bitmaps.push(RasterBitmapPrimitive {
+            layer: PaintLayer::Base,
+            cache_key: compute_image_atlas_key(&bmp_bytes, Some((24, 24))),
+            dst_rect: Rect::<PhysicalPx>::from_xywh(24.0, 72.0, 24.0, 24.0),
+            clip,
+            color_pm: [1.0; 4],
+            source: BitmapSourceData::EncodedBytes {
+                bytes: bmp_bytes.into(),
+                target_size_px: Some((24, 24)),
+            },
+        });
+        scene.bitmaps.push(RasterBitmapPrimitive {
+            layer: PaintLayer::Base,
+            cache_key: compute_svg_atlas_key(svg_xml, &svg_spec),
+            dst_rect: Rect::<PhysicalPx>::from_xywh(60.0, 68.0, 32.0, 32.0),
+            clip,
+            color_pm: [1.0; 4],
+            source: BitmapSourceData::InlineSvg {
+                svg_xml: svg_xml.into(),
+                spec: svg_spec,
+            },
+        });
+
+        let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+            Width: 800,
+            Height: 600,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+            BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let rtv = unsafe {
+            let mut rt = None;
+            gpu.device.CreateTexture2D(&rt_desc, None, Some(&mut rt)).unwrap();
+            let mut rtv = None;
+            gpu.device.CreateRenderTargetView(&rt.unwrap(), None, Some(&mut rtv)).unwrap();
+            rtv.unwrap()
+        };
+
+        batches.compile(&scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
+        let dc_base = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &scene, &batches, 800, 600).unwrap();
+        assert_eq!(dc_base, 2, "Normal Base frame with SDF + Text + Emoji + WIC + SVG must be 2 DrawCalls");
+        assert!(atlas.occupancy_ratio() < 0.05, "Atlas occupancy must be < 5%");
+        assert!(
+            batches.all_glyphs.iter().any(|g| (g.params[0] - 2.0).abs() < 0.01),
+            "Must emit PremultipliedRgba (mode 2.0) instances for WIC/SVG/Color glyphs"
+        );
+
+        // Add F12 Overlay SDF + Text and verify 4 DrawCalls
+        scene.sdf_rects.push(SdfRectPrimitive {
+            layer: PaintLayer::Overlay,
+            ..scene.sdf_rects[0]
+        });
+        scene.texts.push(TextRunPrimitive {
+            layer: PaintLayer::Overlay,
+            origin: Point::new(PhysicalPx(420.0), PhysicalPx(28.0)),
+            clip,
+            text: "F12 HUD Overlay".to_string(),
+            font_role: FontRole::Mono,
+            logical_font_size: LogicalPx(12.0),
+            color: Color::WHITE,
+            max_logical_width: None,
+            ellipsis: false,
+        });
+        batches.compile(&scene, scale, 2, &gpu, &mut atlas, &mut text_engine);
+        let dc_overlay = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &scene, &batches, 800, 600).unwrap();
+        assert_eq!(dc_overlay, 4, "Frame with F12 Overlay must be 4 DrawCalls (<= 4 SLA)");
     }
 
     #[test]

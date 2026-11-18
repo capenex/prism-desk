@@ -147,7 +147,20 @@ impl GlyphTextureAtlas {
         is_color_bitmap: bool,
         frame_id: u64,
     ) -> Option<AtlasEntry> {
-        if width == 0 || height == 0 || width + PADDING * 2 > ATLAS_SIZE || height + PADDING * 2 > ATLAS_SIZE {
+        if width == 0
+            || height == 0
+            || width + PADDING * 2 > ATLAS_SIZE
+            || height + PADDING * 2 > ATLAS_SIZE
+        {
+            return None;
+        }
+        let Some(required_bytes) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+        else {
+            return None;
+        };
+        if rgba_bytes.len() < required_bytes {
             return None;
         }
 

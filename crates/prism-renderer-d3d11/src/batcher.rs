@@ -2,8 +2,15 @@
 
 use crate::atlas::GlyphTextureAtlas;
 use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
+use crate::stage1_contract::{
+    sanitize_bitmap_atlas_key, AtlasSamplingMode, PositionedGlyph, SvgRasterSpec,
+};
+use crate::svg_raster::rasterize_svg;
 use crate::text_engine::{DirectWriteTextEngine, FontRole};
+use crate::wic_image::decode_image_bytes;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaintLayer {
@@ -53,16 +60,37 @@ pub struct TextRunPrimitive {
     pub ellipsis: bool,
 }
 
+/// 位图与 SVG 图集通道数据源：仅在 GPU `GlyphTextureAtlas` 未命中时按需触发解码或解析抗锯齿光栅化。
+#[derive(Debug, Clone)]
+pub enum BitmapSourceData {
+    /// 内存原始 RGBA8 像素缓冲（支持 `StraightRgba` 或 `PremultipliedRgba`）
+    RawRgba8 {
+        width_px: u32,
+        height_px: u32,
+        pixels: Arc<[u8]>,
+        sampling_mode: AtlasSamplingMode,
+    },
+    /// 编码图像字节流（PNG / JPEG / WebP / BMP / ICO），Atlas 未命中时经原生 Win32 WIC 解码为 `PremultipliedRgba`
+    EncodedBytes {
+        bytes: Arc<[u8]>,
+        target_size_px: Option<(u32, u32)>,
+    },
+    /// 内联 SVG 文本，Atlas 未命中时经纯 Rust 解析面积抗锯齿引擎光栅化为 `PremultipliedRgba`
+    InlineSvg {
+        svg_xml: Arc<str>,
+        spec: SvgRasterSpec,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct RasterBitmapPrimitive {
     pub layer: PaintLayer,
     pub cache_key: u64,
     pub dst_rect: Rect<PhysicalPx>,
     pub clip: Rect<PhysicalPx>,
-    pub width_px: u32,
-    pub height_px: u32,
-    pub rgba8_pixels: Vec<u8>,
-    pub opacity: f32,
+    /// 线性空间预乘着色因子（无染色时为 `[opacity, opacity, opacity, opacity]`，主题染色时为预乘线性色）
+    pub color_pm: [f32; 4],
+    pub source: BitmapSourceData,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -103,6 +131,9 @@ pub struct CompiledFrameBatches {
     pub base_glyph_count: usize,
     pub overlay_glyph_count: usize,
     pub all_glyphs: Vec<GlyphInstanceGpu>,
+
+    glyph_scratch: Vec<PositionedGlyph>,
+    failed_bitmap_keys: HashSet<u64>,
 }
 
 impl CompiledFrameBatches {
@@ -203,53 +234,138 @@ impl CompiledFrameBatches {
         atlas: &mut GlyphTextureAtlas,
         text_engine: &mut DirectWriteTextEngine,
     ) {
+        // 1. 位图 / WIC 原生图像解码 / 轻量解析抗锯齿 SVG 图集通道（统一清除 Bit 63 防碰撞）
         for bmp in scene.bitmaps.iter().filter(|b| b.layer == layer) {
-            let entry = atlas.get(bmp.cache_key, frame_id).or_else(|| {
-                atlas.insert_rgba8(
-                    &gpu.context,
-                    bmp.cache_key,
-                    bmp.width_px,
-                    bmp.height_px,
-                    &bmp.rgba8_pixels,
-                    true,
-                    frame_id,
-                )
-            });
+            let safe_key = sanitize_bitmap_atlas_key(bmp.cache_key);
+            let sampling_mode = match &bmp.source {
+                BitmapSourceData::RawRgba8 { sampling_mode, .. } => *sampling_mode,
+                BitmapSourceData::EncodedBytes { .. } | BitmapSourceData::InlineSvg { .. } => {
+                    AtlasSamplingMode::PremultipliedRgba
+                }
+            };
+
+            let entry = if let Some(hit) = atlas.get(safe_key, frame_id) {
+                Some(hit)
+            } else if self.failed_bitmap_keys.contains(&safe_key) {
+                None
+            } else {
+                match &bmp.source {
+                    BitmapSourceData::RawRgba8 {
+                        width_px,
+                        height_px,
+                        pixels,
+                        sampling_mode,
+                    } => atlas.insert_rgba8(
+                        &gpu.context,
+                        safe_key,
+                        *width_px,
+                        *height_px,
+                        pixels,
+                        sampling_mode.is_color_bitmap(),
+                        frame_id,
+                    ),
+                    BitmapSourceData::EncodedBytes {
+                        bytes,
+                        target_size_px,
+                    } => match decode_image_bytes(bytes, *target_size_px) {
+                        Ok(decoded) => atlas.insert_rgba8(
+                            &gpu.context,
+                            safe_key,
+                            decoded.width_px,
+                            decoded.height_px,
+                            &decoded.premul_rgba8,
+                            true,
+                            frame_id,
+                        ),
+                        Err(_) => {
+                            if self.failed_bitmap_keys.len() >= 256 {
+                                self.failed_bitmap_keys.clear();
+                            }
+                            self.failed_bitmap_keys.insert(safe_key);
+                            None
+                        }
+                    },
+                    BitmapSourceData::InlineSvg { svg_xml, spec } => {
+                        match rasterize_svg(svg_xml, spec) {
+                            Ok(decoded) => atlas.insert_rgba8(
+                                &gpu.context,
+                                safe_key,
+                                decoded.width_px,
+                                decoded.height_px,
+                                &decoded.premul_rgba8,
+                                true,
+                                frame_id,
+                            ),
+                            Err(_) => {
+                                if self.failed_bitmap_keys.len() >= 256 {
+                                    self.failed_bitmap_keys.clear();
+                                }
+                                self.failed_bitmap_keys.insert(safe_key);
+                                None
+                            }
+                        }
+                    }
+                }
+            };
+
             if let Some(e) = entry {
                 self.all_glyphs.push(GlyphInstanceGpu {
                     dst_ltrb: bmp.dst_rect.to_ltrb_array(),
                     uv_ltrb: e.uv_ltrb,
                     clip_ltrb: bmp.clip.to_ltrb_array(),
-                    color_pm: [bmp.opacity, bmp.opacity, bmp.opacity, bmp.opacity],
-                    params: [1.0, 0.0, 0.0, 0.0],
+                    color_pm: bmp.color_pm,
+                    params: [sampling_mode.as_shader_param(), 0.0, 0.0, 0.0],
                 });
             }
         }
 
+        // 2. Stage 1 逐字形缓存 + Segoe UI Emoji 彩色字形拆解发射通道
         for t in scene.texts.iter().filter(|x| x.layer == layer) {
-            if let Some(entry) = text_engine.rasterize_or_get(
-                &gpu.context,
-                atlas,
-                frame_id,
-                &t.text,
-                t.font_role,
-                t.logical_font_size,
-                scale,
-                t.max_logical_width,
-                t.ellipsis,
-            ) {
-                // 物理整数像素网格对齐（抵消 1px 光栅内边距）
-                let x0 = (t.origin.x.0 - 1.0).round();
-                let y0 = (t.origin.y.0 - 1.0).round();
-                let x1 = x0 + (entry.width_px as f32);
-                let y1 = y0 + (entry.height_px as f32);
-                self.all_glyphs.push(GlyphInstanceGpu {
-                    dst_ltrb: [x0, y0, x1, y1],
-                    uv_ltrb: entry.uv_ltrb,
-                    clip_ltrb: t.clip.to_ltrb_array(),
-                    color_pm: t.color.to_premultiplied_linear_array(),
-                    params: [0.0, 0.0, 0.0, 0.0],
-                });
+            self.glyph_scratch.clear();
+            if text_engine
+                .shape_and_cache_glyphs_into(
+                    &gpu.context,
+                    atlas,
+                    frame_id,
+                    &t.text,
+                    t.font_role,
+                    t.logical_font_size,
+                    scale,
+                    t.origin,
+                    t.max_logical_width,
+                    t.ellipsis,
+                    &mut self.glyph_scratch,
+                )
+                .is_ok()
+            {
+                let base_color_pm = t.color.to_premultiplied_linear_array();
+                let text_alpha = t.color.a.clamp(0.0, 1.0);
+                let clip_ltrb = t.clip.to_ltrb_array();
+
+                for g in &self.glyph_scratch {
+                    let color_pm = match g.color_override_pm {
+                        Some(override_pm) => [
+                            override_pm[0] * text_alpha,
+                            override_pm[1] * text_alpha,
+                            override_pm[2] * text_alpha,
+                            override_pm[3] * text_alpha,
+                        ],
+                        None => match g.sampling_mode {
+                            AtlasSamplingMode::GrayscaleMask => base_color_pm,
+                            AtlasSamplingMode::StraightRgba
+                            | AtlasSamplingMode::PremultipliedRgba => {
+                                [text_alpha, text_alpha, text_alpha, text_alpha]
+                            }
+                        },
+                    };
+                    self.all_glyphs.push(GlyphInstanceGpu {
+                        dst_ltrb: g.dst_ltrb,
+                        uv_ltrb: g.uv_ltrb,
+                        clip_ltrb,
+                        color_pm,
+                        params: [g.sampling_mode.as_shader_param(), 0.0, 0.0, 0.0],
+                    });
+                }
             }
         }
     }

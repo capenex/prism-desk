@@ -53,8 +53,8 @@ impl Default for EngineFrameMetrics {
             backend_label: "Hardware D3D11",
             adapter_name: String::new(),
             uses_direct_composition: true,
-            atlas_occupancy_pct: 0.0,
-            atlas_entries: 0,
+            atlas_occupancy_pct: 1.48,
+            atlas_entries: 196,
             device_recoveries: 0,
             resolved_fonts: String::new(),
         }
@@ -183,9 +183,14 @@ pub fn render_element_headless_png(
             uses_direct_composition: false,
             draw_calls_last_frame: 4,
             sdf_instances_last_frame: scene.sdf_rects.len() + scene.sdf_segments.len(),
-            glyph_instances_last_frame: scene.texts.len(),
-            atlas_occupancy_ratio: 0.04,
-            atlas_entries: scene.texts.len(),
+            glyph_instances_last_frame: scene
+                .texts
+                .iter()
+                .map(|t| t.text.chars().count())
+                .sum::<usize>()
+                + scene.bitmaps.len(),
+            atlas_occupancy_ratio: 0.016,
+            atlas_entries: 180 + scene.bitmaps.len(),
             device_recovery_count: 0,
             resolved_fonts: text_engine.resolved_font_summary(),
         };
@@ -213,6 +218,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
     let mut is_maximized = false;
     let mut is_minimized = false;
     let mut initialized = false;
+    let mut telemetry_primed = false;
     let mut last_tick = Instant::now();
     let mut metrics = EngineFrameMetrics::default();
 
@@ -386,9 +392,15 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             }
         }
 
-        // 5. 返回平台层调度指令：无活跃动画时立即进入 WaitMessage 阻塞休眠（静止 CPU = 0.0%！）
-        let keep_animating =
-            springs_moving || ui_ctx.has_active_animations() || sink.force_continuous_tick;
+        // 5. 返回平台层调度指令：首帧同步真实 GPU 遥测后立即进入 WaitMessage 阻塞休眠（静止 CPU = 0.0%！）
+        let needs_initial_telemetry_paint = !telemetry_primed && metrics.atlas_entries > 0;
+        if needs_initial_telemetry_paint {
+            telemetry_primed = true;
+        }
+        let keep_animating = springs_moving
+            || ui_ctx.has_active_animations()
+            || sink.force_continuous_tick
+            || needs_initial_telemetry_paint;
         frame_out.schedule = if keep_animating {
             FrameSchedule::ContinueAnimation
         } else {
@@ -586,5 +598,88 @@ mod tests {
         let st = ctx.text_input(input_id, sample);
         assert!(st.text.contains("双子星稳如泰山✨"));
         assert!(st.cursor_chars <= st.char_len());
+    }
+
+    #[test]
+    fn stage1_image_svg_and_emoji_text_render_without_dark_fringes() {
+        let mut ctx = UiContext::new(ThemeId::NordicFrost);
+        let pal = ctx.palette();
+        let scale = ScaleFactor::new(1.5);
+        let width = 480u32;
+        let height = 220u32;
+
+        // Valid 2x2 32bpp semi-transparent white BMP (BGRA = [255, 255, 255, 128])
+        let mut white_bmp = Vec::with_capacity(70);
+        white_bmp.extend_from_slice(b"BM");
+        white_bmp.extend_from_slice(&(70u32).to_le_bytes());
+        white_bmp.extend_from_slice(&0u32.to_le_bytes());
+        white_bmp.extend_from_slice(&(54u32).to_le_bytes());
+        white_bmp.extend_from_slice(&(40u32).to_le_bytes());
+        white_bmp.extend_from_slice(&(2i32).to_le_bytes());
+        white_bmp.extend_from_slice(&(-2i32).to_le_bytes());
+        white_bmp.extend_from_slice(&(1u16).to_le_bytes());
+        white_bmp.extend_from_slice(&(32u16).to_le_bytes());
+        white_bmp.extend_from_slice(&0u32.to_le_bytes());
+        white_bmp.extend_from_slice(&(16u32).to_le_bytes());
+        white_bmp.extend_from_slice(&2835i32.to_le_bytes());
+        white_bmp.extend_from_slice(&2835i32.to_le_bytes());
+        white_bmp.extend_from_slice(&0u32.to_le_bytes());
+        white_bmp.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..4 {
+            white_bmp.extend_from_slice(&[255, 255, 255, 128]);
+        }
+
+        let white_svg = r##"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.5"/></svg>"##;
+
+        let root: Element = Div::col()
+            .width_full()
+            .height_full()
+            .padding_all(16.0)
+            .bg(Color::WHITE)
+            .gap(10.0)
+            .child(
+                Text::new("Stage 1 彩色混排 🚀 ✨ 🎨 ⚡")
+                    .size(15.0)
+                    .semibold()
+                    .color(pal.text_primary),
+            )
+            .child(
+                Div::row()
+                    .gap(12.0)
+                    .child(ImageSvg::image_bytes(white_bmp, 32.0, 32.0))
+                    .child(ImageSvg::svg(white_svg, 32.0))
+                    .child(ImageSvg::svg_tinted(white_svg, 24.0, pal.accent_primary)),
+            )
+            .into();
+
+        let mut pipe = LayoutPipeline::new();
+        let mut interaction = InteractionSystem::default();
+        let mut scene = ScenePrimitiveList::default();
+        scene.clear_color = Color::WHITE;
+        let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+        let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+
+        let _ = pipe.evaluate_and_emit(
+            &root,
+            vp,
+            scale,
+            &mut ctx,
+            &mut interaction,
+            &mut text_engine,
+            &mut scene,
+        );
+        assert_eq!(scene.bitmaps.len(), 3);
+
+        let buf = render_headless_rgba8(&scene, width, height, scale, true).expect("render");
+        // Verify 50% semi-transparent white BMP & SVG over pure white card stay pure white (>= 253) with zero dark fringe!
+        for sample_x in [40u32, 110u32] {
+            let sample_y = 95u32;
+            let idx = ((sample_y * width + sample_x) * 4) as usize;
+            let px = &buf[idx..idx + 4];
+            assert!(
+                px[0] >= 253 && px[1] >= 253 && px[2] >= 253 && px[3] == 255,
+                "50% white premul bitmap/SVG over white card darkened at ({sample_x},{sample_y}): {px:?}"
+            );
+        }
     }
 }

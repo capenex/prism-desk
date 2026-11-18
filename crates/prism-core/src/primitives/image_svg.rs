@@ -1,11 +1,14 @@
-//! 原语 5：ImageSvg（内置分辨率无关抗锯齿矢量图标与动态 RGBA8 位图图集缓存）
+//! 原语 5：ImageSvg（内置分辨率无关抗锯齿矢量图标、轻量 SVG 光栅、原生 WIC 图像与动态 RGBA8 图集缓存）
 
 use crate::primitives::Element;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use prism_renderer_d3d11::{
-    PaintLayer, RasterBitmapPrimitive, ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive,
+    compute_image_atlas_key, compute_svg_atlas_key, sanitize_bitmap_atlas_key, AtlasSamplingMode,
+    BitmapSourceData, PaintLayer, RasterBitmapPrimitive, ScenePrimitiveList, SdfRectPrimitive,
+    SdfSegmentPrimitive, SvgRasterSpec,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VectorIcon {
@@ -23,7 +26,10 @@ pub enum VectorIcon {
 
 #[derive(Clone)]
 pub enum ImageSource {
-    Vector { icon: VectorIcon, color: Color },
+    Vector {
+        icon: VectorIcon,
+        color: Color,
+    },
     RgbaBitmap {
         cache_key: u64,
         width_px: u32,
@@ -31,18 +37,31 @@ pub enum ImageSource {
         pixels: Rc<Vec<u8>>,
         opacity: f32,
     },
+    /// 内存图像字节流（支持 PNG / JPEG / WebP / BMP / ICO），经渲染桥接层原生 WIC 解码并缓存至 GPU 图集
+    EncodedImage {
+        bytes: Arc<[u8]>,
+        opacity: f32,
+    },
+    /// 内联轻量 SVG 矢量文档（可选主题色跟随 `tint`），经解析面积抗锯齿引擎光栅化并缓存至 GPU 图集
+    InlineSvg {
+        svg_xml: Arc<str>,
+        tint: Option<Color>,
+        opacity: f32,
+    },
 }
 
 #[derive(Clone)]
 pub struct ImageSvg {
-    pub size: LogicalPx,
+    pub width: LogicalPx,
+    pub height: LogicalPx,
     pub source: ImageSource,
 }
 
 impl ImageSvg {
     pub fn icon(icon: VectorIcon, size_px: f32, color: Color) -> Self {
         Self {
-            size: LogicalPx(size_px),
+            width: LogicalPx(size_px),
+            height: LogicalPx(size_px),
             source: ImageSource::Vector { icon, color },
         }
     }
@@ -55,7 +74,8 @@ impl ImageSvg {
         display_size_px: f32,
     ) -> Self {
         Self {
-            size: LogicalPx(display_size_px),
+            width: LogicalPx(display_size_px),
+            height: LogicalPx(display_size_px),
             source: ImageSource::RgbaBitmap {
                 cache_key,
                 width_px,
@@ -65,6 +85,74 @@ impl ImageSvg {
             },
         }
     }
+
+    /// 创建保留 SVG 原生多色配色的内联矢量图像（按 `snap_to_pixel` 整数物理尺寸光栅化）
+    pub fn svg(svg_xml: impl Into<Arc<str>>, size_px: f32) -> Self {
+        Self {
+            width: LogicalPx(size_px),
+            height: LogicalPx(size_px),
+            source: ImageSource::InlineSvg {
+                svg_xml: svg_xml.into(),
+                tint: None,
+                opacity: 1.0,
+            },
+        }
+    }
+
+    /// 创建跟随主题色的单色内联 SVG 图标（动画变色期间零重光栅化，直接复用 GPU 图集单纹素条目）
+    pub fn svg_tinted(svg_xml: impl Into<Arc<str>>, size_px: f32, tint: Color) -> Self {
+        Self {
+            width: LogicalPx(size_px),
+            height: LogicalPx(size_px),
+            source: ImageSource::InlineSvg {
+                svg_xml: svg_xml.into(),
+                tint: Some(tint),
+                opacity: 1.0,
+            },
+        }
+    }
+
+    /// 创建基于内存编码字节（PNG / BMP / JPEG / WebP / ICO）的原生 WIC 图像组件
+    pub fn image_bytes(bytes: impl Into<Arc<[u8]>>, width_px: f32, height_px: f32) -> Self {
+        Self {
+            width: LogicalPx(width_px),
+            height: LogicalPx(height_px),
+            source: ImageSource::EncodedImage {
+                bytes: bytes.into(),
+                opacity: 1.0,
+            },
+        }
+    }
+
+    pub fn dimensions(mut self, width_px: f32, height_px: f32) -> Self {
+        self.width = LogicalPx(width_px);
+        self.height = LogicalPx(height_px);
+        self
+    }
+
+    pub fn tint(mut self, color: Color) -> Self {
+        match &mut self.source {
+            ImageSource::InlineSvg { tint, .. } => *tint = Some(color),
+            ImageSource::Vector { color: c, .. } => *c = color,
+            _ => {}
+        }
+        self
+    }
+
+    pub fn opacity(mut self, alpha: f32) -> Self {
+        let clamped = alpha.clamp(0.0, 1.0);
+        match &mut self.source {
+            ImageSource::RgbaBitmap { opacity, .. }
+            | ImageSource::EncodedImage { opacity, .. }
+            | ImageSource::InlineSvg { opacity, .. } => {
+                *opacity = clamped;
+            }
+            ImageSource::Vector { color, .. } => {
+                *color = color.with_alpha(color.a * clamped);
+            }
+        }
+        self
+    }
 }
 
 impl From<ImageSvg> for Element {
@@ -73,7 +161,7 @@ impl From<ImageSvg> for Element {
     }
 }
 
-/// 将矢量图标或位图渲染至无状态图元列表（零额外 DrawCall，完全汇入主 SDF / Atlas 批次！）
+/// 将矢量图标、内联 SVG 或 WIC 位图发射至无状态图元列表（零额外 DrawCall，完全汇入主 SDF / Atlas 批次！）
 pub fn emit_image_svg(
     img: &ImageSvg,
     logical_rect: Rect<LogicalPx>,
@@ -82,6 +170,12 @@ pub fn emit_image_svg(
     scene: &mut ScenePrimitiveList,
 ) {
     let phys_rect = logical_rect.snap_to_pixel(scale);
+    if phys_rect.width.0 < 1.0 || phys_rect.height.0 < 1.0 {
+        return;
+    }
+    let target_w = (phys_rect.width.0.round() as u32).max(1);
+    let target_h = (phys_rect.height.0.round() as u32).max(1);
+
     match &img.source {
         ImageSource::RgbaBitmap {
             cache_key,
@@ -90,15 +184,87 @@ pub fn emit_image_svg(
             pixels,
             opacity,
         } => {
+            let op = opacity.clamp(0.0, 1.0);
+            if op <= 0.001 {
+                return;
+            }
             scene.bitmaps.push(RasterBitmapPrimitive {
                 layer: PaintLayer::Base,
-                cache_key: *cache_key,
+                cache_key: sanitize_bitmap_atlas_key(*cache_key),
                 dst_rect: phys_rect,
                 clip: clip_phys,
-                width_px: *width_px,
-                height_px: *height_px,
-                rgba8_pixels: (**pixels).clone(),
-                opacity: *opacity,
+                color_pm: [op, op, op, op],
+                source: BitmapSourceData::RawRgba8 {
+                    width_px: *width_px,
+                    height_px: *height_px,
+                    pixels: Arc::from(pixels.as_slice()),
+                    sampling_mode: AtlasSamplingMode::StraightRgba,
+                },
+            });
+        }
+        ImageSource::EncodedImage { bytes, opacity } => {
+            let op = opacity.clamp(0.0, 1.0);
+            if op <= 0.001 || bytes.is_empty() {
+                return;
+            }
+            let target_sz = Some((target_w, target_h));
+            let key = compute_image_atlas_key(bytes, target_sz);
+            scene.bitmaps.push(RasterBitmapPrimitive {
+                layer: PaintLayer::Base,
+                cache_key: key,
+                dst_rect: phys_rect,
+                clip: clip_phys,
+                color_pm: [op, op, op, op],
+                source: BitmapSourceData::EncodedBytes {
+                    bytes: bytes.clone(),
+                    target_size_px: target_sz,
+                },
+            });
+        }
+        ImageSource::InlineSvg {
+            svg_xml,
+            tint,
+            opacity,
+        } => {
+            let op = opacity.clamp(0.0, 1.0);
+            if op <= 0.001 || svg_xml.is_empty() {
+                return;
+            }
+            let (spec, color_pm) = match tint {
+                Some(t_col) => {
+                    let effective = t_col.with_alpha((t_col.a * op).clamp(0.0, 1.0));
+                    if effective.a <= 0.001 {
+                        return;
+                    }
+                    (
+                        SvgRasterSpec {
+                            target_width_px: target_w,
+                            target_height_px: target_h,
+                            tint_rgba: Some([255, 255, 255, 255]),
+                        },
+                        effective.to_premultiplied_linear_array(),
+                    )
+                }
+                None => (
+                    SvgRasterSpec {
+                        target_width_px: target_w,
+                        target_height_px: target_h,
+                        tint_rgba: None,
+                    },
+                    [op, op, op, op],
+                ),
+            };
+            let key = compute_svg_atlas_key(svg_xml, &spec);
+            scene.bitmaps.push(RasterBitmapPrimitive {
+                layer: PaintLayer::Base,
+                cache_key: key,
+                dst_rect: phys_rect,
+                clip: clip_phys,
+                color_pm,
+                source: BitmapSourceData::InlineSvg {
+                    svg_xml: svg_xml.clone(),
+                    spec,
+                },
             });
         }
         ImageSource::Vector { icon, color } => {

@@ -153,7 +153,7 @@ pub fn emit_f12_inspector_overlay(
         ),
         (
             format!(
-                "Glyph Atlas : {:>5.1}% of {}x{} ({} cached)",
+                "Glyph Atlas : {:>5.2}% of {}x{} ({} cached)",
                 telemetry.atlas_occupancy_ratio * 100.0,
                 ATLAS_SIZE,
                 ATLAS_SIZE,

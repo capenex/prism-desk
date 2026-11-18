@@ -236,14 +236,14 @@ impl LayoutPipeline {
                 let style = Style {
                     flex_shrink: 0.0,
                     size: taffy::geometry::Size {
-                        width: length(img.size.0),
-                        height: length(img.size.0),
+                        width: length(img.width.0),
+                        height: length(img.height.0),
                     },
                     ..Default::default()
                 };
                 self.taffy.new_leaf_with_context(
                     style,
-                    LeafMeasureCtx::FixedSize(Size::new(img.size, img.size)),
+                    LeafMeasureCtx::FixedSize(Size::new(img.width, img.height)),
                 )
             }
             Element::ShaderCanvas(sc) => {
