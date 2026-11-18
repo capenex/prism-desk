@@ -8,6 +8,7 @@ members = [
     "crates/prism-webview-bridge",
     "crates/prism-kit",
     "apps/prism-mvp",
+    "apps/lumina-md",
 ]
 
 [workspace.package]
