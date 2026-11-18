@@ -1,0 +1,2362 @@
+{
+  "experimentId": "exp-002-v0.2-stage1",
+  "capturedAt": "2026-11-18T15:39:49.307Z",
+  "rootConversationId": "59d508d5-1d34-4692-88be-153a1357c5a4",
+  "baselineRef": "exp-001-v0.1-mvp",
+  "stage1Summary": {
+    "nodesCount": 5,
+    "turns": 172,
+    "inputTokens": 1905107,
+    "cacheReadTokens": 21336290,
+    "outputTokens": 250775,
+    "weightedCostTokens": 6108650,
+    "overallCacheHitRate": 0.918,
+    "sumActiveAgentSec": 0,
+    "peakAgentContextTokens": 258942,
+    "peakAgentName": "stage1-integrator",
+    "within120kCount": 2,
+    "within120kRatePct": 40,
+    "within150kCount": 2,
+    "within150kRatePct": 40,
+    "mergeConflicts": 0,
+    "verifierRejections": 0
+  },
+  "nodes": [
+    {
+      "name": "stage1-contract-prep",
+      "role": "worker",
+      "model": "gemini-4-carbon-medium",
+      "status": "killed",
+      "steps": 77,
+      "posts": 1,
+      "metrics": {
+        "turns": 26,
+        "inputTokens": 121240,
+        "cacheReadTokens": 1621542,
+        "outputTokens": 19802,
+        "totalRawTokens": 1762584,
+        "weightedCostTokens": 443679,
+        "currentContextTokens": 101831,
+        "peakContextTokens": 101831,
+        "contextWindowLimit": 200000,
+        "contextUtilization": 0.5092,
+        "attentionZone": "degraded",
+        "attentionScore": 0.6225,
+        "cacheHitRate": 0.9304,
+        "cacheDrops": 0,
+        "activeDurationSec": 426,
+        "coordTurns": 3,
+        "coordWeightedTokens": 57808,
+        "turnSeries": [
+          {
+            "step": 2,
+            "at": "2026-11-18T14:34:17Z",
+            "in": 15829,
+            "cache": 0,
+            "out": 419,
+            "ctx": 15829,
+            "weighted": 17505,
+            "tools": [
+              "read_board",
+              "run_command",
+              "read_file"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 8,
+            "at": "2026-11-18T14:34:30Z",
+            "in": 4936,
+            "cache": 15830,
+            "out": 360,
+            "ctx": 20766,
+            "weighted": 8751,
+            "tools": [
+              "run_command",
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 13,
+            "at": "2026-11-18T14:34:41Z",
+            "in": 3402,
+            "cache": 20767,
+            "out": 338,
+            "ctx": 24169,
+            "weighted": 7869,
+            "tools": [
+              "run_command",
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 17,
+            "at": "2026-11-18T14:34:51Z",
+            "in": 3459,
+            "cache": 24142,
+            "out": 303,
+            "ctx": 27601,
+            "weighted": 8292,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 21,
+            "at": "2026-11-18T14:34:58Z",
+            "in": 14126,
+            "cache": 27602,
+            "out": 419,
+            "ctx": 41728,
+            "weighted": 19942,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 23,
+            "at": "2026-11-18T14:35:10Z",
+            "in": 2726,
+            "cache": 41729,
+            "out": 166,
+            "ctx": 44455,
+            "weighted": 9649,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 25,
+            "at": "2026-11-18T14:35:17Z",
+            "in": 2687,
+            "cache": 42148,
+            "out": 116,
+            "ctx": 44835,
+            "weighted": 9473,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 27,
+            "at": "2026-11-18T14:35:24Z",
+            "in": 3236,
+            "cache": 42786,
+            "out": 434,
+            "ctx": 46022,
+            "weighted": 11390,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 29,
+            "at": "2026-11-18T14:35:38Z",
+            "in": 3879,
+            "cache": 46023,
+            "out": 460,
+            "ctx": 49902,
+            "weighted": 12622,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 31,
+            "at": "2026-11-18T14:35:50Z",
+            "in": 4578,
+            "cache": 49903,
+            "out": 708,
+            "ctx": 54481,
+            "weighted": 14895,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 33,
+            "at": "2026-11-18T14:36:18Z",
+            "in": 4973,
+            "cache": 54482,
+            "out": 484,
+            "ctx": 59455,
+            "weighted": 15081,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 35,
+            "at": "2026-11-18T14:36:31Z",
+            "in": 4927,
+            "cache": 59456,
+            "out": 334,
+            "ctx": 64383,
+            "weighted": 15181,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 39,
+            "at": "2026-11-18T14:36:40Z",
+            "in": 5515,
+            "cache": 64384,
+            "out": 320,
+            "ctx": 69899,
+            "weighted": 16453,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 41,
+            "at": "2026-11-18T14:36:52Z",
+            "in": 3074,
+            "cache": 67850,
+            "out": 519,
+            "ctx": 70924,
+            "weighted": 15328,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 47,
+            "at": "2026-11-18T14:37:03Z",
+            "in": 6998,
+            "cache": 70925,
+            "out": 333,
+            "ctx": 77923,
+            "weighted": 18969,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 49,
+            "at": "2026-11-18T14:37:14Z",
+            "in": 4878,
+            "cache": 77924,
+            "out": 987,
+            "ctx": 82802,
+            "weighted": 20515,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 51,
+            "at": "2026-11-18T14:37:31Z",
+            "in": 3883,
+            "cache": 80753,
+            "out": 240,
+            "ctx": 84636,
+            "weighted": 16956,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 53,
+            "at": "2026-11-18T14:37:40Z",
+            "in": 2481,
+            "cache": 82587,
+            "out": 1890,
+            "ctx": 85068,
+            "weighted": 22429,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 55,
+            "at": "2026-11-18T14:38:07Z",
+            "in": 4121,
+            "cache": 84877,
+            "out": 2929,
+            "ctx": 88998,
+            "weighted": 28569,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 59,
+            "at": "2026-11-18T14:38:54Z",
+            "in": 3274,
+            "cache": 88999,
+            "out": 4777,
+            "ctx": 92273,
+            "weighted": 35732,
+            "tools": [
+              "write_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 63,
+            "at": "2026-11-18T14:39:53Z",
+            "in": 5136,
+            "cache": 92154,
+            "out": 223,
+            "ctx": 97290,
+            "weighted": 19851,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 65,
+            "at": "2026-11-18T14:40:12Z",
+            "in": 2588,
+            "cache": 95241,
+            "out": 107,
+            "ctx": 97829,
+            "weighted": 17302,
+            "tools": [],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 67,
+            "at": "2026-11-18T14:41:32Z",
+            "in": 2979,
+            "cache": 95780,
+            "out": 351,
+            "ctx": 98759,
+            "weighted": 18750,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 69,
+            "at": "2026-11-18T14:41:44Z",
+            "in": 2786,
+            "cache": 96710,
+            "out": 1145,
+            "ctx": 99496,
+            "weighted": 21873,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 72,
+            "at": "2026-11-18T14:42:04Z",
+            "in": 2317,
+            "cache": 99111,
+            "out": 149,
+            "ctx": 101428,
+            "weighted": 17780,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 74,
+            "at": "2026-11-18T14:42:12Z",
+            "in": 2452,
+            "cache": 99379,
+            "out": 1291,
+            "ctx": 101831,
+            "weighted": 22523,
+            "tools": [
+              "post_message",
+              "swarm_wait"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "glyph-cache-author",
+      "role": "worker",
+      "model": "gemini-4-carbon-medium",
+      "status": "killed",
+      "steps": 98,
+      "posts": 1,
+      "metrics": {
+        "turns": 41,
+        "inputTokens": 849765,
+        "cacheReadTokens": 5298616,
+        "outputTokens": 76242,
+        "totalRawTokens": 6224623,
+        "weightedCostTokens": 1949525,
+        "currentContextTokens": 218660,
+        "peakContextTokens": 218660,
+        "contextWindowLimit": 200000,
+        "contextUtilization": 1,
+        "attentionZone": "degraded",
+        "attentionScore": 0.2487,
+        "cacheHitRate": 0.8618,
+        "cacheDrops": 4,
+        "activeDurationSec": 1563,
+        "coordTurns": 5,
+        "coordWeightedTokens": 134386,
+        "turnSeries": [
+          {
+            "step": 5,
+            "at": "2026-11-18T14:44:23Z",
+            "in": 4052,
+            "cache": 14104,
+            "out": 478,
+            "ctx": 18156,
+            "weighted": 8080,
+            "tools": [
+              "read_board",
+              "read_file"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 12,
+            "at": "2026-11-18T14:44:44Z",
+            "in": 26555,
+            "cache": 18026,
+            "out": 219,
+            "ctx": 44581,
+            "weighted": 30135,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 17,
+            "at": "2026-11-18T14:44:53Z",
+            "in": 21853,
+            "cache": 44582,
+            "out": 106,
+            "ctx": 66435,
+            "weighted": 28964,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 19,
+            "at": "2026-11-18T14:45:00Z",
+            "in": 2320,
+            "cache": 65425,
+            "out": 63,
+            "ctx": 67745,
+            "weighted": 12386,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 21,
+            "at": "2026-11-18T14:45:11Z",
+            "in": 3874,
+            "cache": 67746,
+            "out": 8502,
+            "ctx": 71620,
+            "weighted": 48044,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 23,
+            "at": "2026-11-18T14:47:19Z",
+            "in": 9075,
+            "cache": 71621,
+            "out": 175,
+            "ctx": 80696,
+            "weighted": 20518,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 25,
+            "at": "2026-11-18T14:47:38Z",
+            "in": 2550,
+            "cache": 80697,
+            "out": 2954,
+            "ctx": 83247,
+            "weighted": 26471,
+            "tools": [
+              "manage_task"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 28,
+            "at": "2026-11-18T14:48:29Z",
+            "in": 4344,
+            "cache": 83248,
+            "out": 347,
+            "ctx": 87592,
+            "weighted": 18219,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 30,
+            "at": "2026-11-18T14:49:34Z",
+            "in": 4876,
+            "cache": 87593,
+            "out": 170,
+            "ctx": 92469,
+            "weighted": 18695,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 32,
+            "at": "2026-11-18T14:49:51Z",
+            "in": 105438,
+            "cache": 0,
+            "out": 317,
+            "ctx": 105438,
+            "weighted": 106706,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 34,
+            "at": "2026-11-18T14:50:28Z",
+            "in": 4831,
+            "cache": 105439,
+            "out": 203,
+            "ctx": 110270,
+            "weighted": 21459,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 36,
+            "at": "2026-11-18T14:50:43Z",
+            "in": 6299,
+            "cache": 110271,
+            "out": 152,
+            "ctx": 116570,
+            "weighted": 23448,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 38,
+            "at": "2026-11-18T14:51:01Z",
+            "in": 2789,
+            "cache": 116571,
+            "out": 186,
+            "ctx": 119360,
+            "weighted": 21019,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 40,
+            "at": "2026-11-18T14:51:11Z",
+            "in": 4631,
+            "cache": 119361,
+            "out": 14004,
+            "ctx": 123992,
+            "weighted": 78551,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 42,
+            "at": "2026-11-18T14:54:25Z",
+            "in": 141655,
+            "cache": 0,
+            "out": 3354,
+            "ctx": 141655,
+            "weighted": 155071,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 44,
+            "at": "2026-11-18T14:55:23Z",
+            "in": 3481,
+            "cache": 141656,
+            "out": 882,
+            "ctx": 145137,
+            "weighted": 28257,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 46,
+            "at": "2026-11-18T14:55:42Z",
+            "in": 3060,
+            "cache": 143088,
+            "out": 4711,
+            "ctx": 146148,
+            "weighted": 43367,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 48,
+            "at": "2026-11-18T14:56:59Z",
+            "in": 7259,
+            "cache": 146149,
+            "out": 2894,
+            "ctx": 153408,
+            "weighted": 40757,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 50,
+            "at": "2026-11-18T14:57:52Z",
+            "in": 10280,
+            "cache": 146149,
+            "out": 6642,
+            "ctx": 156429,
+            "weighted": 58770,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 52,
+            "at": "2026-11-18T14:59:05Z",
+            "in": 6771,
+            "cache": 156430,
+            "out": 137,
+            "ctx": 163201,
+            "weighted": 30784,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 54,
+            "at": "2026-11-18T14:59:19Z",
+            "in": 4270,
+            "cache": 163202,
+            "out": 22263,
+            "ctx": 167472,
+            "weighted": 117802,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 56,
+            "at": "2026-11-18T15:03:31Z",
+            "in": 189866,
+            "cache": 0,
+            "out": 193,
+            "ctx": 189866,
+            "weighted": 190638,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 58,
+            "at": "2026-11-18T15:03:50Z",
+            "in": 2778,
+            "cache": 187817,
+            "out": 252,
+            "ctx": 190595,
+            "weighted": 31959,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 61,
+            "at": "2026-11-18T15:04:20Z",
+            "in": 2556,
+            "cache": 188546,
+            "out": 139,
+            "ctx": 191102,
+            "weighted": 31394,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 63,
+            "at": "2026-11-18T15:04:30Z",
+            "in": 2661,
+            "cache": 189053,
+            "out": 261,
+            "ctx": 191714,
+            "weighted": 32063,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 65,
+            "at": "2026-11-18T15:04:38Z",
+            "in": 2438,
+            "cache": 189665,
+            "out": 137,
+            "ctx": 192103,
+            "weighted": 31436,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 67,
+            "at": "2026-11-18T15:04:57Z",
+            "in": 2618,
+            "cache": 190054,
+            "out": 1282,
+            "ctx": 192672,
+            "weighted": 36254,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 69,
+            "at": "2026-11-18T15:05:20Z",
+            "in": 3442,
+            "cache": 190623,
+            "out": 153,
+            "ctx": 194065,
+            "weighted": 32647,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 71,
+            "at": "2026-11-18T15:05:44Z",
+            "in": 6368,
+            "cache": 194066,
+            "out": 353,
+            "ctx": 200434,
+            "weighted": 36890,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 73,
+            "at": "2026-11-18T15:05:58Z",
+            "in": 3552,
+            "cache": 198385,
+            "out": 1408,
+            "ctx": 201937,
+            "weighted": 38942,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 75,
+            "at": "2026-11-18T15:06:42Z",
+            "in": 2687,
+            "cache": 200788,
+            "out": 165,
+            "ctx": 203475,
+            "weighted": 33465,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 77,
+            "at": "2026-11-18T15:07:11Z",
+            "in": 2256,
+            "cache": 201995,
+            "out": 194,
+            "ctx": 204251,
+            "weighted": 33331,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 80,
+            "at": "2026-11-18T15:07:32Z",
+            "in": 3223,
+            "cache": 202202,
+            "out": 197,
+            "ctx": 205425,
+            "weighted": 34341,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 82,
+            "at": "2026-11-18T15:08:04Z",
+            "in": 213688,
+            "cache": 0,
+            "out": 172,
+            "ctx": 213688,
+            "weighted": 214376,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 84,
+            "at": "2026-11-18T15:08:36Z",
+            "in": 2827,
+            "cache": 211639,
+            "out": 70,
+            "ctx": 214466,
+            "weighted": 34853,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 86,
+            "at": "2026-11-18T15:08:58Z",
+            "in": 2204,
+            "cache": 212417,
+            "out": 82,
+            "ctx": 214621,
+            "weighted": 34395,
+            "tools": [
+              "manage_task"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 88,
+            "at": "2026-11-18T15:09:06Z",
+            "in": 2707,
+            "cache": 212572,
+            "out": 600,
+            "ctx": 215279,
+            "weighted": 36993,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 91,
+            "at": "2026-11-18T15:09:25Z",
+            "in": 2466,
+            "cache": 215280,
+            "out": 459,
+            "ctx": 217746,
+            "weighted": 36594,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 93,
+            "at": "2026-11-18T15:09:40Z",
+            "in": 2811,
+            "cache": 215697,
+            "out": 67,
+            "ctx": 218508,
+            "weighted": 35434,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 95,
+            "at": "2026-11-18T15:09:52Z",
+            "in": 2201,
+            "cache": 216459,
+            "out": 1031,
+            "ctx": 218660,
+            "weighted": 38794,
+            "tools": [
+              "post_message",
+              "swarm_wait"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "wic-svg-author",
+      "role": "worker",
+      "model": "gemini-4-carbon-medium",
+      "status": "killed",
+      "steps": 100,
+      "posts": 1,
+      "metrics": {
+        "turns": 38,
+        "inputTokens": 563506,
+        "cacheReadTokens": 3869374,
+        "outputTokens": 80353,
+        "totalRawTokens": 4513233,
+        "weightedCostTokens": 1465324,
+        "currentContextTokens": 153885,
+        "peakContextTokens": 153885,
+        "contextWindowLimit": 200000,
+        "contextUtilization": 0.7694,
+        "attentionZone": "degraded",
+        "attentionScore": 0.4343,
+        "cacheHitRate": 0.8729,
+        "cacheDrops": 3,
+        "activeDurationSec": 1541,
+        "coordTurns": 4,
+        "coordWeightedTokens": 226486,
+        "turnSeries": [
+          {
+            "step": 2,
+            "at": "2026-11-18T14:44:15Z",
+            "in": 16200,
+            "cache": 0,
+            "out": 326,
+            "ctx": 16200,
+            "weighted": 17504,
+            "tools": [
+              "read_board",
+              "run_command"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 5,
+            "at": "2026-11-18T14:44:28Z",
+            "in": 4214,
+            "cache": 16201,
+            "out": 469,
+            "ctx": 20415,
+            "weighted": 8520,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 12,
+            "at": "2026-11-18T14:45:00Z",
+            "in": 18758,
+            "cache": 20416,
+            "out": 219,
+            "ctx": 39174,
+            "weighted": 22696,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 15,
+            "at": "2026-11-18T14:45:08Z",
+            "in": 3059,
+            "cache": 39175,
+            "out": 410,
+            "ctx": 42234,
+            "weighted": 10575,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 17,
+            "at": "2026-11-18T14:46:04Z",
+            "in": 2898,
+            "cache": 40720,
+            "out": 14596,
+            "ctx": 43618,
+            "weighted": 67390,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 19,
+            "at": "2026-11-18T14:50:32Z",
+            "in": 15182,
+            "cache": 43619,
+            "out": 12351,
+            "ctx": 58801,
+            "weighted": 71129,
+            "tools": [
+              "write_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 22,
+            "at": "2026-11-18T14:53:01Z",
+            "in": 13103,
+            "cache": 58802,
+            "out": 177,
+            "ctx": 71905,
+            "weighted": 22631,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 24,
+            "at": "2026-11-18T14:53:38Z",
+            "in": 2736,
+            "cache": 69856,
+            "out": 35571,
+            "ctx": 72592,
+            "weighted": 155498,
+            "tools": [
+              "write_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 27,
+            "at": "2026-11-18T14:59:59Z",
+            "in": 109029,
+            "cache": 0,
+            "out": 2438,
+            "ctx": 109029,
+            "weighted": 118781,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 31,
+            "at": "2026-11-18T15:00:52Z",
+            "in": 2831,
+            "cache": 109030,
+            "out": 173,
+            "ctx": 111861,
+            "weighted": 19878,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 33,
+            "at": "2026-11-18T15:01:10Z",
+            "in": 2844,
+            "cache": 109812,
+            "out": 320,
+            "ctx": 112656,
+            "weighted": 20596,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 35,
+            "at": "2026-11-18T15:01:43Z",
+            "in": 2577,
+            "cache": 112657,
+            "out": 179,
+            "ctx": 115234,
+            "weighted": 20192,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 37,
+            "at": "2026-11-18T15:02:09Z",
+            "in": 5225,
+            "cache": 115235,
+            "out": 272,
+            "ctx": 120460,
+            "weighted": 23598,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 40,
+            "at": "2026-11-18T15:02:17Z",
+            "in": 2225,
+            "cache": 120461,
+            "out": 249,
+            "ctx": 122686,
+            "weighted": 21290,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 42,
+            "at": "2026-11-18T15:02:31Z",
+            "in": 2809,
+            "cache": 120637,
+            "out": 184,
+            "ctx": 123446,
+            "weighted": 21641,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 44,
+            "at": "2026-11-18T15:02:38Z",
+            "in": 2219,
+            "cache": 122867,
+            "out": 716,
+            "ctx": 125086,
+            "weighted": 23513,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 47,
+            "at": "2026-11-18T15:03:09Z",
+            "in": 2433,
+            "cache": 123631,
+            "out": 557,
+            "ctx": 126064,
+            "weighted": 23206,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 49,
+            "at": "2026-11-18T15:03:32Z",
+            "in": 3215,
+            "cache": 124015,
+            "out": 707,
+            "ctx": 127230,
+            "weighted": 24645,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 52,
+            "at": "2026-11-18T15:03:57Z",
+            "in": 2542,
+            "cache": 127231,
+            "out": 1468,
+            "ctx": 129773,
+            "weighted": 27499,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 54,
+            "at": "2026-11-18T15:04:31Z",
+            "in": 3640,
+            "cache": 127724,
+            "out": 359,
+            "ctx": 131364,
+            "weighted": 24235,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 57,
+            "at": "2026-11-18T15:04:42Z",
+            "in": 4073,
+            "cache": 129315,
+            "out": 99,
+            "ctx": 133388,
+            "weighted": 23866,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 59,
+            "at": "2026-11-18T15:04:52Z",
+            "in": 2793,
+            "cache": 131339,
+            "out": 2197,
+            "ctx": 134132,
+            "weighted": 31282,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 62,
+            "at": "2026-11-18T15:05:20Z",
+            "in": 2457,
+            "cache": 134133,
+            "out": 147,
+            "ctx": 136590,
+            "weighted": 23165,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 64,
+            "at": "2026-11-18T15:05:26Z",
+            "in": 2704,
+            "cache": 136591,
+            "out": 892,
+            "ctx": 139295,
+            "weighted": 26761,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 68,
+            "at": "2026-11-18T15:05:45Z",
+            "in": 3334,
+            "cache": 137246,
+            "out": 454,
+            "ctx": 140580,
+            "weighted": 25737,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 70,
+            "at": "2026-11-18T15:05:58Z",
+            "in": 3458,
+            "cache": 138531,
+            "out": 260,
+            "ctx": 141989,
+            "weighted": 25278,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 72,
+            "at": "2026-11-18T15:06:33Z",
+            "in": 2921,
+            "cache": 139940,
+            "out": 365,
+            "ctx": 142861,
+            "weighted": 25372,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 75,
+            "at": "2026-11-18T15:07:13Z",
+            "in": 2119,
+            "cache": 142250,
+            "out": 631,
+            "ctx": 144369,
+            "weighted": 25981,
+            "tools": [
+              "edit_file",
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 78,
+            "at": "2026-11-18T15:07:36Z",
+            "in": 146372,
+            "cache": 0,
+            "out": 453,
+            "ctx": 146372,
+            "weighted": 148184,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": true
+          },
+          {
+            "step": 80,
+            "at": "2026-11-18T15:07:51Z",
+            "in": 2689,
+            "cache": 144323,
+            "out": 281,
+            "ctx": 147012,
+            "weighted": 25461,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 82,
+            "at": "2026-11-18T15:08:04Z",
+            "in": 3037,
+            "cache": 144963,
+            "out": 416,
+            "ctx": 148000,
+            "weighted": 26445,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 84,
+            "at": "2026-11-18T15:08:18Z",
+            "in": 2831,
+            "cache": 145951,
+            "out": 540,
+            "ctx": 148782,
+            "weighted": 26884,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 86,
+            "at": "2026-11-18T15:08:42Z",
+            "in": 3201,
+            "cache": 146733,
+            "out": 68,
+            "ctx": 149934,
+            "weighted": 25483,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 88,
+            "at": "2026-11-18T15:08:51Z",
+            "in": 2086,
+            "cache": 148001,
+            "out": 112,
+            "ctx": 150087,
+            "weighted": 24734,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 90,
+            "at": "2026-11-18T15:08:59Z",
+            "in": 2789,
+            "cache": 148038,
+            "out": 338,
+            "ctx": 150827,
+            "weighted": 26347,
+            "tools": [
+              "manage_task"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 92,
+            "at": "2026-11-18T15:09:09Z",
+            "in": 2969,
+            "cache": 148778,
+            "out": 136,
+            "ctx": 151747,
+            "weighted": 25830,
+            "tools": [],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 94,
+            "at": "2026-11-18T15:09:25Z",
+            "in": 153202,
+            "cache": 0,
+            "out": 362,
+            "ctx": 153202,
+            "weighted": 154650,
+            "tools": [
+              "run_command",
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": true
+          },
+          {
+            "step": 97,
+            "at": "2026-11-18T15:09:41Z",
+            "in": 2732,
+            "cache": 151153,
+            "out": 861,
+            "ctx": 153885,
+            "weighted": 28849,
+            "tools": [
+              "post_message",
+              "swarm_wait"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "stage1-integrator",
+      "role": "worker",
+      "model": "gemini-4-carbon-medium",
+      "status": "waiting",
+      "steps": 152,
+      "posts": 1,
+      "metrics": {
+        "turns": 55,
+        "inputTokens": 293943,
+        "cacheReadTokens": 10235278,
+        "outputTokens": 67727,
+        "totalRawTokens": 10596948,
+        "weightedCostTokens": 2100143,
+        "currentContextTokens": 258942,
+        "peakContextTokens": 258942,
+        "contextWindowLimit": 200000,
+        "contextUtilization": 1,
+        "attentionZone": "degraded",
+        "attentionScore": 0.1379,
+        "cacheHitRate": 0.9721,
+        "cacheDrops": 0,
+        "activeDurationSec": 1471,
+        "coordTurns": 4,
+        "coordWeightedTokens": 115449,
+        "turnSeries": [
+          {
+            "step": 56,
+            "at": "2026-11-18T15:17:55Z",
+            "in": 4630,
+            "cache": 167155,
+            "out": 146,
+            "ctx": 171785,
+            "weighted": 30287,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 58,
+            "at": "2026-11-18T15:18:05Z",
+            "in": 3132,
+            "cache": 171786,
+            "out": 5177,
+            "ctx": 174918,
+            "weighted": 49608,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 60,
+            "at": "2026-11-18T15:19:12Z",
+            "in": 5301,
+            "cache": 174919,
+            "out": 4809,
+            "ctx": 180220,
+            "weighted": 50775,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 63,
+            "at": "2026-11-18T15:20:22Z",
+            "in": 5054,
+            "cache": 180221,
+            "out": 5306,
+            "ctx": 185275,
+            "weighted": 53311,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 68,
+            "at": "2026-11-18T15:21:39Z",
+            "in": 5776,
+            "cache": 185276,
+            "out": 4021,
+            "ctx": 191052,
+            "weighted": 49651,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 71,
+            "at": "2026-11-18T15:22:37Z",
+            "in": 4251,
+            "cache": 191053,
+            "out": 150,
+            "ctx": 195304,
+            "weighted": 33509,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 73,
+            "at": "2026-11-18T15:22:54Z",
+            "in": 4802,
+            "cache": 195305,
+            "out": 117,
+            "ctx": 200107,
+            "weighted": 34566,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 75,
+            "at": "2026-11-18T15:23:06Z",
+            "in": 2525,
+            "cache": 200108,
+            "out": 4852,
+            "ctx": 202633,
+            "weighted": 51949,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 78,
+            "at": "2026-11-18T15:24:11Z",
+            "in": 5085,
+            "cache": 202634,
+            "out": 3324,
+            "ctx": 207719,
+            "weighted": 48776,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 81,
+            "at": "2026-11-18T15:25:10Z",
+            "in": 3559,
+            "cache": 207720,
+            "out": 161,
+            "ctx": 211279,
+            "weighted": 35361,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 83,
+            "at": "2026-11-18T15:25:18Z",
+            "in": 2654,
+            "cache": 209230,
+            "out": 1419,
+            "ctx": 211884,
+            "weighted": 39715,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 85,
+            "at": "2026-11-18T15:25:43Z",
+            "in": 2140,
+            "cache": 211280,
+            "out": 290,
+            "ctx": 213420,
+            "weighted": 34992,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 87,
+            "at": "2026-11-18T15:25:59Z",
+            "in": 2427,
+            "cache": 211930,
+            "out": 512,
+            "ctx": 214357,
+            "weighted": 36265,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 90,
+            "at": "2026-11-18T15:26:22Z",
+            "in": 2799,
+            "cache": 212308,
+            "out": 116,
+            "ctx": 215107,
+            "weighted": 35109,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 92,
+            "at": "2026-11-18T15:26:45Z",
+            "in": 2641,
+            "cache": 213058,
+            "out": 551,
+            "ctx": 215699,
+            "weighted": 36804,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 95,
+            "at": "2026-11-18T15:27:07Z",
+            "in": 2669,
+            "cache": 215700,
+            "out": 1108,
+            "ctx": 218369,
+            "weighted": 39456,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 97,
+            "at": "2026-11-18T15:27:30Z",
+            "in": 2536,
+            "cache": 218370,
+            "out": 491,
+            "ctx": 220906,
+            "weighted": 37256,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 99,
+            "at": "2026-11-18T15:27:47Z",
+            "in": 2107,
+            "cache": 220907,
+            "out": 2495,
+            "ctx": 223014,
+            "weighted": 45223,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 101,
+            "at": "2026-11-18T15:28:30Z",
+            "in": 2753,
+            "cache": 223015,
+            "out": 283,
+            "ctx": 225768,
+            "weighted": 37337,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 103,
+            "at": "2026-11-18T15:28:47Z",
+            "in": 2423,
+            "cache": 223719,
+            "out": 322,
+            "ctx": 226142,
+            "weighted": 37269,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 105,
+            "at": "2026-11-18T15:29:08Z",
+            "in": 2337,
+            "cache": 225510,
+            "out": 154,
+            "ctx": 227847,
+            "weighted": 36780,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 107,
+            "at": "2026-11-18T15:29:33Z",
+            "in": 2283,
+            "cache": 226465,
+            "out": 555,
+            "ctx": 228748,
+            "weighted": 38473,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 109,
+            "at": "2026-11-18T15:29:49Z",
+            "in": 2692,
+            "cache": 228002,
+            "out": 2223,
+            "ctx": 230694,
+            "weighted": 45784,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 111,
+            "at": "2026-11-18T15:30:47Z",
+            "in": 2809,
+            "cache": 230695,
+            "out": 515,
+            "ctx": 233504,
+            "weighted": 39473,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 114,
+            "at": "2026-11-18T15:31:03Z",
+            "in": 2844,
+            "cache": 233505,
+            "out": 2169,
+            "ctx": 236349,
+            "weighted": 46546,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 116,
+            "at": "2026-11-18T15:31:40Z",
+            "in": 2291,
+            "cache": 236350,
+            "out": 335,
+            "ctx": 238641,
+            "weighted": 39084,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 118,
+            "at": "2026-11-18T15:32:07Z",
+            "in": 2980,
+            "cache": 236592,
+            "out": 285,
+            "ctx": 239572,
+            "weighted": 39609,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 120,
+            "at": "2026-11-18T15:32:20Z",
+            "in": 2622,
+            "cache": 237523,
+            "out": 70,
+            "ctx": 240145,
+            "weighted": 38530,
+            "tools": [],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 122,
+            "at": "2026-11-18T15:33:41Z",
+            "in": 2467,
+            "cache": 240146,
+            "out": 581,
+            "ctx": 242613,
+            "weighted": 40813,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 124,
+            "at": "2026-11-18T15:34:02Z",
+            "in": 2975,
+            "cache": 240564,
+            "out": 145,
+            "ctx": 243539,
+            "weighted": 39640,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 126,
+            "at": "2026-11-18T15:34:09Z",
+            "in": 2222,
+            "cache": 241490,
+            "out": 271,
+            "ctx": 243712,
+            "weighted": 39530,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 128,
+            "at": "2026-11-18T15:34:22Z",
+            "in": 2417,
+            "cache": 241663,
+            "out": 171,
+            "ctx": 244080,
+            "weighted": 39350,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 130,
+            "at": "2026-11-18T15:34:29Z",
+            "in": 3378,
+            "cache": 242031,
+            "out": 1522,
+            "ctx": 245409,
+            "weighted": 45771,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 132,
+            "at": "2026-11-18T15:34:59Z",
+            "in": 2972,
+            "cache": 245410,
+            "out": 89,
+            "ctx": 248382,
+            "weighted": 40140,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 134,
+            "at": "2026-11-18T15:35:08Z",
+            "in": 2090,
+            "cache": 246932,
+            "out": 4380,
+            "ctx": 249022,
+            "weighted": 56650,
+            "tools": [
+              "edit_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 140,
+            "at": "2026-11-18T15:36:10Z",
+            "in": 4960,
+            "cache": 249023,
+            "out": 389,
+            "ctx": 253983,
+            "weighted": 43869,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 142,
+            "at": "2026-11-18T15:36:38Z",
+            "in": 3036,
+            "cache": 251934,
+            "out": 46,
+            "ctx": 254970,
+            "weighted": 41010,
+            "tools": [],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 144,
+            "at": "2026-11-18T15:36:54Z",
+            "in": 3032,
+            "cache": 252921,
+            "out": 98,
+            "ctx": 255953,
+            "weighted": 41362,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 146,
+            "at": "2026-11-18T15:37:02Z",
+            "in": 2192,
+            "cache": 255017,
+            "out": 870,
+            "ctx": 257209,
+            "weighted": 43925,
+            "tools": [
+              "run_command",
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 149,
+            "at": "2026-11-18T15:37:25Z",
+            "in": 2890,
+            "cache": 256052,
+            "out": 1018,
+            "ctx": 258942,
+            "weighted": 45370,
+            "tools": [
+              "post_message",
+              "swarm_wait"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "stage1-verifier",
+      "role": "worker",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "working",
+      "steps": 35,
+      "posts": 0,
+      "metrics": {
+        "turns": 12,
+        "inputTokens": 76653,
+        "cacheReadTokens": 311480,
+        "outputTokens": 6651,
+        "totalRawTokens": 394784,
+        "weightedCostTokens": 149979,
+        "currentContextTokens": 48888,
+        "peakContextTokens": 48888,
+        "contextWindowLimit": 200000,
+        "contextUtilization": 0.2444,
+        "attentionZone": "warm",
+        "attentionScore": 0.8206,
+        "cacheHitRate": 0.8025,
+        "cacheDrops": 1,
+        "activeDurationSec": 135,
+        "coordTurns": 3,
+        "coordWeightedTokens": 42801,
+        "turnSeries": [
+          {
+            "step": 2,
+            "at": "2026-11-18T15:11:44Z",
+            "in": 16814,
+            "cache": 0,
+            "out": 91,
+            "ctx": 16814,
+            "weighted": 17178,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 4,
+            "at": "2026-11-18T15:11:50Z",
+            "in": 2760,
+            "cache": 16815,
+            "out": 60,
+            "ctx": 19575,
+            "weighted": 5522,
+            "tools": [
+              "swarm_wait"
+            ],
+            "isCoord": true,
+            "cacheDrop": false
+          },
+          {
+            "step": 8,
+            "at": "2026-11-18T15:37:46Z",
+            "in": 19937,
+            "cache": 0,
+            "out": 41,
+            "ctx": 19937,
+            "weighted": 20101,
+            "tools": [
+              "read_board"
+            ],
+            "isCoord": true,
+            "cacheDrop": true
+          },
+          {
+            "step": 10,
+            "at": "2026-11-18T15:37:51Z",
+            "in": 3063,
+            "cache": 17888,
+            "out": 616,
+            "ctx": 20951,
+            "weighted": 8210,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 14,
+            "at": "2026-11-18T15:38:07Z",
+            "in": 6522,
+            "cache": 20952,
+            "out": 901,
+            "ctx": 27474,
+            "weighted": 13269,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 17,
+            "at": "2026-11-18T15:38:25Z",
+            "in": 2288,
+            "cache": 27475,
+            "out": 510,
+            "ctx": 29763,
+            "weighted": 8449,
+            "tools": [
+              "read_file",
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 20,
+            "at": "2026-11-18T15:38:50Z",
+            "in": 2156,
+            "cache": 29764,
+            "out": 1330,
+            "ctx": 31920,
+            "weighted": 11941,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 23,
+            "at": "2026-11-18T15:39:04Z",
+            "in": 3856,
+            "cache": 29871,
+            "out": 304,
+            "ctx": 33727,
+            "weighted": 9553,
+            "tools": [
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 27,
+            "at": "2026-11-18T15:39:09Z",
+            "in": 9865,
+            "cache": 33728,
+            "out": 232,
+            "ctx": 43593,
+            "weighted": 15852,
+            "tools": [
+              "run_command",
+              "read_file"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 30,
+            "at": "2026-11-18T15:39:17Z",
+            "in": 3550,
+            "cache": 43594,
+            "out": 943,
+            "ctx": 47144,
+            "weighted": 13861,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 32,
+            "at": "2026-11-18T15:39:28Z",
+            "in": 3252,
+            "cache": 45095,
+            "out": 340,
+            "ctx": 48347,
+            "weighted": 11376,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          },
+          {
+            "step": 34,
+            "at": "2026-11-18T15:39:33Z",
+            "in": 2590,
+            "cache": 46298,
+            "out": 1283,
+            "ctx": 48888,
+            "weighted": 14667,
+            "tools": [
+              "run_command"
+            ],
+            "isCoord": false,
+            "cacheDrop": false
+          }
+        ]
+      }
+    }
+  ]
+}
