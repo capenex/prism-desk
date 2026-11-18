@@ -26,6 +26,7 @@ prism-kit = { path = "crates/prism-kit" }
 taffy = { version = "0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 bitflags = "2.13.2"
 png = "0.18.1"
+windows-core = "0.62.2"
 
 [workspace.dependencies.windows]
 version = "0.62.2"
@@ -42,7 +43,9 @@ features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

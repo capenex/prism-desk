@@ -130,6 +130,7 @@ dependencies = [
  "png",
  "prism-math",
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

@@ -2,10 +2,16 @@ pub mod atlas;
 pub mod batcher;
 pub mod device;
 pub mod headless;
+pub mod stage1_contract;
+pub mod svg_raster;
 pub mod swapchain;
 pub mod text_engine;
+pub mod wic_image;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
+pub use stage1_contract::{
+    AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey, PositionedGlyph, SvgRasterSpec,
+};
 pub use batcher::{
     PaintLayer, PunchOutHole, RasterBitmapPrimitive, ScenePrimitiveList, SdfRectPrimitive,
     SdfSegmentPrimitive, TextRunPrimitive,
