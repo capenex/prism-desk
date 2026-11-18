@@ -1,6 +1,18 @@
 //! L3 标准审美无状态组件配方（铁律 1 & 铁律 2：100% 由 L2 的 6 大原子原语拼装，零底层特权）
 //! 严格遵循 ui-aesthetic-baseline：北欧冷雾 / 墨夜纯读高结构感、无强毛玻璃与高饱和光污染。
 
+pub mod context_menu;
+pub mod modal;
+pub mod text_edit;
+pub mod toast;
+pub mod tooltip;
+
+pub use context_menu::{MenuEntry, MenuNav};
+pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
+pub use text_edit::{hit_test_char_index, EditKind, TextEditState, UndoStack};
+pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
+pub use tooltip::{Placement, TooltipStyle};
+
 use prism_core::{
     Align, Div, Element, ImageSvg, Justify, Text, ThemeId, ThemePalette, UiContext, VectorIcon,
     WidgetId,
