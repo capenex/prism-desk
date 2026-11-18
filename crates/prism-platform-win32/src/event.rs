@@ -1,5 +1,6 @@
 //! 平台无关标准化事件枚举：严禁向 L2/L3 暴露 HWND / WPARAM / LPARAM。
 
+use crate::stage2_contract::{DropFilesEvent, HotkeyEvent, TrayEvent};
 use bitflags::bitflags;
 use prism_math::{LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 
@@ -107,6 +108,13 @@ pub enum PlatformEvent {
     FocusChanged(bool),
     BlinkTick,
     UserWake,
+    Tray {
+        event: TrayEvent,
+        screen_physical: Point<PhysicalPx>,
+        screen_logical: Point<LogicalPx>,
+    },
+    Hotkey(HotkeyEvent),
+    DropFiles(DropFilesEvent),
     RedrawRequested,
     CloseRequested,
 }

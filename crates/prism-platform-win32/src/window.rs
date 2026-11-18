@@ -10,6 +10,7 @@ use crate::hit_test::{
 };
 use crate::ime::{handle_ime_composition, set_ime_cursor_area};
 use crate::system_io::{WakeHandle, WM_PRISM_WAKE};
+use crate::{drop_target, hotkey, tray};
 use prism_math::{LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -434,6 +435,16 @@ fn has_queued_events() -> bool {
             .and_then(|g| g.as_ref().map(|s| !s.events.is_empty()))
             .unwrap_or(false)
     })
+}
+
+fn enqueue_platform_event(ev: PlatformEvent) {
+    WIN_STATE.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(state) = guard.as_mut() {
+                state.push_event(ev);
+            }
+        }
+    });
 }
 
 fn drain_events(out: &mut Vec<PlatformEvent>) {
@@ -1260,6 +1271,33 @@ unsafe fn prism_wnd_proc_inner(
                     }
                 }
             });
+            LRESULT(0)
+        }
+
+        WM_HOTKEY => {
+            if let Some(ev) = hotkey::decode_wm_hotkey(hwnd.0 as isize, wparam.0, lparam.0) {
+                enqueue_platform_event(PlatformEvent::Hotkey(ev));
+            }
+            LRESULT(0)
+        }
+
+        tray::WM_PRISM_TRAY => {
+            if let Some(ti) = tray::translate_tray_message(msg, wparam.0, lparam.0) {
+                enqueue_platform_event(PlatformEvent::Tray {
+                    event: ti.event,
+                    screen_physical: ti.screen_physical,
+                    screen_logical: ti.screen_logical,
+                });
+            }
+            LRESULT(0)
+        }
+
+        drop_target::WM_PRISM_DROP_NOTIFY => {
+            let mut dropped = Vec::new();
+            drop_target::drain_window_drop_events(hwnd.0 as isize, &mut dropped);
+            for ev in dropped {
+                enqueue_platform_event(PlatformEvent::DropFiles(ev));
+            }
             LRESULT(0)
         }
 

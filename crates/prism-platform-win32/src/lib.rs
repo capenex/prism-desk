@@ -10,9 +10,17 @@ pub mod system_io;
 pub mod tray;
 pub mod window;
 
+pub use clipboard::{read_clipboard, write_clipboard, ClipboardError, ClipboardSession};
+pub use drop_target::{DropTargetError, OleScopeGuard, WindowDropTarget, WM_PRISM_DROP_NOTIFY};
 pub use event::{
     CursorIcon, FrameSchedule, HitTestRegions, KeyCode, Modifiers, MouseButton, PlatformEvent,
     RawWindowHandle, WindowCommand,
+};
+pub use hotkey::{decode_wm_hotkey, GlobalHotkeyRegistry, HotkeyError};
+pub use placement::{
+    apply_window_placement, capture_window_placement, decode_placement, encode_placement,
+    enumerate_monitor_work_areas, load_placement_file, sanitize_and_clamp_placement,
+    save_placement_file, MonitorWorkArea, PlacementError,
 };
 pub use stage2_contract::{
     ClipboardPayload, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent, HotkeyModifiers,
@@ -20,6 +28,10 @@ pub use stage2_contract::{
 };
 pub use system_io::{
     get_clipboard_text, probe_webview2_runtime, set_clipboard_text, WakeHandle, WebView2RuntimeInfo,
+};
+pub use tray::{
+    decode_tray_lparam, query_cursor_screen_coords, translate_tray_message, TrayError,
+    TrayIconHost, TrayInteraction, WM_PRISM_TRAY,
 };
 pub use window::{
     enable_per_monitor_v2_dpi, install_crash_hook, log_diagnostic_error, run_window_loop,
