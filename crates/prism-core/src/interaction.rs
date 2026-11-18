@@ -1,15 +1,16 @@
 //! Hit-Test 命中树、Pointer Capture 拖拽锁定、焦点环与输入分发
 
 use crate::context::{UiContext, WidgetId};
+use crate::system_action::{ClipboardProvider, SystemClipboard};
 use prism_math::{LogicalPx, Point, Rect, ScaleFactor};
 use prism_platform_win32::{
-    get_clipboard_text, set_clipboard_text, CursorIcon, KeyCode, Modifiers, MouseButton,
-    PlatformEvent, WindowCommand,
+    CursorIcon, KeyCode, Modifiers, MouseButton, PlatformEvent, WindowCommand,
 };
 use prism_renderer_d3d11::{DirectWriteTextEngine, FontRole};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InteractiveKind {
+    HoverOnly,
     Clickable { action_tag: u32 },
     TextInput { font_size_tenths: u32 },
     VirtualListViewport { total_rows: usize, row_height_tenths: u32 },
@@ -58,6 +59,13 @@ impl Default for InteractionSystem {
 
 impl InteractionSystem {
     pub fn top_hit(&self, pt: Point<LogicalPx>) -> Option<&HitTarget> {
+        self.hit_targets
+            .iter()
+            .rev()
+            .find(|h| !matches!(h.kind, InteractiveKind::HoverOnly) && h.rect.contains(pt))
+    }
+
+    pub fn top_hover_hit(&self, pt: Point<LogicalPx>) -> Option<&HitTarget> {
         self.hit_targets.iter().rev().find(|h| h.rect.contains(pt))
     }
 
@@ -88,7 +96,7 @@ impl InteractionSystem {
             match ev {
                 PlatformEvent::PointerMoved { position, .. } => {
                     self.pointer_pos = Some(*position);
-                    ctx.hovered_widget = self.top_hit(*position).map(|t| t.id);
+                    ctx.hovered_widget = self.top_hover_hit(*position).map(|t| t.id);
 
                     // 处理虚拟列表滚动条拖拽
                     if let Some(cap_id) = ctx.captured_widget {
@@ -138,10 +146,16 @@ impl InteractionSystem {
                     self.pointer_down = true;
 
                     if let Some(hit) = self.top_hit(*position).cloned() {
-                        ctx.captured_widget = Some(hit.id);
                         match hit.kind {
-                            InteractiveKind::Clickable { .. } => {}
+                            InteractiveKind::HoverOnly => {
+                                ctx.captured_widget = None;
+                                ctx.focused_widget = None;
+                            }
+                            InteractiveKind::Clickable { .. } => {
+                                ctx.captured_widget = Some(hit.id);
+                            }
                             InteractiveKind::TextInput { font_size_tenths } => {
+                                ctx.captured_widget = Some(hit.id);
                                 ctx.focused_widget = Some(hit.id);
                                 let font_sz = LogicalPx((font_size_tenths as f32) / 10.0);
                                 let state = ctx.text_input(hit.id, "");
@@ -167,6 +181,7 @@ impl InteractionSystem {
                             InteractiveKind::VirtualListThumb {
                                 viewport_rect_idx, ..
                             } => {
+                                ctx.captured_widget = Some(hit.id);
                                 if let Some(vp_hit) = self.hit_targets.get(viewport_rect_idx) {
                                     let list_id = vp_hit.id;
                                     let vl = ctx.virtual_list(list_id);
@@ -175,6 +190,7 @@ impl InteractionSystem {
                                 }
                             }
                             InteractiveKind::VirtualListViewport { .. } => {
+                                ctx.captured_widget = Some(hit.id);
                                 ctx.focused_widget = Some(hit.id);
                             }
                         }
@@ -369,24 +385,27 @@ fn handle_text_input_keydown(
                 return;
             }
             KeyCode::CharC => {
+                let mut clip = SystemClipboard;
                 if let Some(sel) = input.selected_text() {
-                    let _ = set_clipboard_text(&sel);
+                    let _ = clip.set_text(&sel);
                 } else if !input.text.is_empty() {
-                    let _ = set_clipboard_text(&input.text);
+                    let _ = clip.set_text(&input.text);
                 }
                 return;
             }
             KeyCode::CharX => {
+                let mut clip = SystemClipboard;
                 if let Some(sel) = input.selected_text() {
-                    let _ = set_clipboard_text(&sel);
+                    let _ = clip.set_text(&sel);
                     input.delete_selection();
                     input.blink_visible = true;
                 }
                 return;
             }
             KeyCode::CharV => {
-                if let Some(clip) = get_clipboard_text() {
-                    input.insert_str(&clip);
+                let mut clip = SystemClipboard;
+                if let Some(text) = clip.get_text() {
+                    input.insert_str(&text);
                 }
                 return;
             }

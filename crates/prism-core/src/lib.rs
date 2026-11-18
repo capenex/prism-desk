@@ -2,30 +2,43 @@ pub mod builder;
 pub mod context;
 pub mod devtools;
 pub mod executor;
+pub mod host_io;
 pub mod interaction;
 pub mod layout_engine;
 pub mod primitives;
 pub mod system_action;
 pub mod theme;
 
-pub use builder::{col, divider, label, overlay_at, row, spacer, BoxStyle};
-pub use system_action::{ClipboardProvider, MemoryClipboard, SystemAction};
+#[cfg(test)]
+mod core_tests;
 
+pub use builder::{col, divider, label, overlay_at, row, spacer, BoxStyle};
 pub use context::{TextInputState, UiContext, VirtualListState, WidgetId};
 pub use executor::BackgroundExecutor;
+pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::DispatchedAction;
 pub use primitives::{
     Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas, Text,
     TextInput, VectorIcon, VirtualList,
 };
-pub use prism_platform_win32::{install_crash_hook, WakeHandle, WindowCommand, WindowConfig};
+pub use prism_platform_win32::{
+    decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,
+    load_placement_file, sanitize_and_clamp_placement, save_placement_file, ClipboardError,
+    ClipboardPayload, CursorIcon, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent, HotkeyModifiers,
+    KeyCode, Modifiers, MonitorWorkArea, MouseButton, PlacementError, TrayEvent, TrayIconSpec,
+    TrayMenuItem, WakeHandle, WindowCommand, WindowConfig, WindowPlacementState,
+};
 pub use prism_renderer_d3d11::{save_headless_png, FontRole, RendererBackend, RendererTelemetry};
+pub use system_action::{
+    drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
+};
 pub use theme::{ThemeId, ThemePalette};
 
 use devtools::emit_f12_inspector_overlay;
+use host_io::HostIoRuntime;
 use interaction::InteractionSystem;
 use layout_engine::LayoutPipeline;
-use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Rect, ScaleFactor, Size};
+use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::{
     log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule, PlatformEvent,
 };
@@ -38,6 +51,8 @@ pub struct EngineFrameMetrics {
     pub draw_calls: u32,
     pub frame_build_ms: f32,
     pub scale_factor: ScaleFactor,
+    pub viewport_logical: Size<LogicalPx>,
+    pub pointer_pos: Option<Point<LogicalPx>>,
     pub is_maximized: bool,
     pub backend_label: &'static str,
     pub adapter_name: String,
@@ -54,6 +69,8 @@ impl Default for EngineFrameMetrics {
             draw_calls: 2,
             frame_build_ms: 0.18,
             scale_factor: ScaleFactor::default(),
+            viewport_logical: Size::new(LogicalPx(1200.0), LogicalPx(780.0)),
+            pointer_pos: None,
             is_maximized: false,
             backend_label: "Hardware D3D11",
             adapter_name: String::new(),
@@ -73,24 +90,25 @@ pub enum EngineDiagCommand {
     ToggleWarpBackend,
 }
 
+#[derive(Default)]
 pub struct AppCommandSink {
     pub window_commands: Vec<WindowCommand>,
     pub diag_commands: Vec<EngineDiagCommand>,
+    pub system_commands: Vec<SystemIoCommand>,
+    pub system_actions: Vec<SystemAction>,
     pub force_continuous_tick: bool,
-}
-
-impl Default for AppCommandSink {
-    fn default() -> Self {
-        Self {
-            window_commands: Vec::new(),
-            diag_commands: Vec::new(),
-            force_continuous_tick: false,
-        }
-    }
 }
 
 pub trait PrismApplication: 'static {
     fn on_init(&mut self, _ctx: &mut UiContext, _wake: WakeHandle) {}
+
+    fn on_event(
+        &mut self,
+        _event: &AppEvent,
+        _ctx: &mut UiContext,
+        _sink: &mut AppCommandSink,
+    ) {
+    }
 
     fn on_actions(
         &mut self,
@@ -102,13 +120,20 @@ pub trait PrismApplication: 'static {
     fn on_tick(&mut self, _dt_secs: f32, _ctx: &mut UiContext, _sink: &mut AppCommandSink) {}
 
     fn view(&mut self, ctx: &mut UiContext, metrics: &EngineFrameMetrics) -> Element;
+
+    /// 可选顶层弹出层叠加树列表（如 `overlay_at`、`modal_view`、`context_menu_view`、`tooltip_view`、`toast_stack_view`）。
+    /// 每个元素作为独立全视口根节点布局，按顺序发射至 `PaintLayer::Overlay`（置于 Base 文本与图标之上），且命中优先级高于主视图树。
+    fn overlays(&mut self, _ctx: &mut UiContext, _metrics: &EngineFrameMetrics) -> Vec<Element> {
+        Vec::new()
+    }
 }
 
-/// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（并入同一 Base SDF 批次，0 额外 DrawCall）
+/// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
 fn emit_window_outer_chrome_border(
     viewport_phys: Size<PhysicalPx>,
     scale: ScaleFactor,
     is_maximized: bool,
+    has_overlays: bool,
     ctx: &UiContext,
     scene: &mut ScenePrimitiveList,
 ) {
@@ -136,7 +161,11 @@ fn emit_window_outer_chrome_border(
         pal.border_strong.with_alpha(0.82)
     };
     scene.sdf_rects.push(SdfRectPrimitive {
-        layer: PaintLayer::Base,
+        layer: if has_overlays {
+            PaintLayer::Overlay
+        } else {
+            PaintLayer::Base
+        },
         rect: vp_rect,
         clip: vp_rect,
         radii: Corners::all(LogicalPx(corner_logical)).to_physical_clamped(scale, vp_rect),
@@ -161,13 +190,37 @@ pub fn render_element_headless_png(
     force_warp: bool,
     out_path: &std::path::Path,
 ) -> Result<(), String> {
+    render_element_with_overlays_headless_png(
+        root,
+        &[],
+        ctx,
+        width,
+        height,
+        scale,
+        force_warp,
+        out_path,
+    )
+}
+
+/// 无窗口离屏渲染主视图树 + 任意数量顶层叠加层（`overlays`）为 PNG 快照
+#[allow(clippy::too_many_arguments)]
+pub fn render_element_with_overlays_headless_png(
+    root: &Element,
+    overlays: &[Element],
+    ctx: &mut UiContext,
+    width: u32,
+    height: u32,
+    scale: ScaleFactor,
+    force_warp: bool,
+    out_path: &std::path::Path,
+) -> Result<(), String> {
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
     let mut scene = ScenePrimitiveList::default();
     scene.clear_color = ctx.palette().bg_canvas;
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
-    let artifacts = pipe.evaluate_and_emit(
+    let mut artifacts = pipe.evaluate_and_emit(
         root,
         vp,
         scale,
@@ -176,7 +229,19 @@ pub fn render_element_headless_png(
         &mut text_engine,
         &mut scene,
     );
-    emit_window_outer_chrome_border(vp, scale, false, ctx, &mut scene);
+    if !overlays.is_empty() {
+        pipe.evaluate_overlays_and_emit(
+            overlays,
+            vp,
+            scale,
+            ctx,
+            &mut interaction,
+            &mut text_engine,
+            &mut scene,
+            &mut artifacts,
+        );
+    }
+    emit_window_outer_chrome_border(vp, scale, false, !overlays.is_empty(), ctx, &mut scene);
     if ctx.inspector_open {
         let tel = RendererTelemetry {
             backend: if force_warp {
@@ -186,7 +251,7 @@ pub fn render_element_headless_png(
             },
             adapter_name: "Headless Offscreen Target".to_string(),
             uses_direct_composition: false,
-            draw_calls_last_frame: 4,
+            draw_calls_last_frame: if overlays.is_empty() { 4 } else { 4 },
             sdf_instances_last_frame: scene.sdf_rects.len() + scene.sdf_segments.len(),
             glyph_instances_last_frame: scene
                 .texts
@@ -217,6 +282,8 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
     let mut layout_pipe = LayoutPipeline::new();
     let mut scene = ScenePrimitiveList::default();
     let mut renderer: Option<D3d11Renderer> = None;
+    let mut host_io = HostIoRuntime::new(config.min_logical_width, config.min_logical_height);
+    let mut io_feedback = Vec::with_capacity(8);
 
     let mut viewport_phys = Size::new(PhysicalPx(1200.0), PhysicalPx(780.0));
     let mut scale_factor = ScaleFactor::default();
@@ -236,6 +303,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
 
         let mut frame_out = FrameOutput::default();
         let mut should_exit = false;
+        let mut should_refresh_placement = false;
 
         // 1. 处理窗口级生命周期、最小化、缩放与跨屏 DPI 事件（仅更新最终目标尺寸，绝不在循环内重复 ResizeBuffers！）
         for ev in events {
@@ -248,6 +316,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                     viewport_phys = physical_size;
                     scale_factor = sf;
                     is_minimized = false;
+                    host_io.bind_window(raw_handle.0);
                     match D3d11Renderer::new(raw_handle.0, physical_size) {
                         Ok(r) => renderer = Some(r),
                         Err(e) => {
@@ -268,6 +337,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                     scale_factor = sf;
                     is_maximized = max_flag;
                     is_minimized = false;
+                    should_refresh_placement = true;
                 }
                 PlatformEvent::DpiChanged {
                     scale_factor: sf,
@@ -276,6 +346,10 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                     scale_factor = sf;
                     viewport_phys = physical_size;
                     is_minimized = false;
+                    should_refresh_placement = true;
+                }
+                PlatformEvent::FocusChanged(_) => {
+                    should_refresh_placement = true;
                 }
                 PlatformEvent::CloseRequested => {
                     should_exit = true;
@@ -284,13 +358,39 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             }
         }
 
+        if should_refresh_placement && !should_exit {
+            host_io.refresh_cached_placement();
+        }
+
         if should_exit {
+            let mut close_sink = AppCommandSink::default();
+            app.on_event(&AppEvent::CloseRequested, &mut ui_ctx, &mut close_sink);
+            io_feedback.clear();
+            host_io.execute_commands(
+                &mut close_sink.system_commands,
+                &mut close_sink.system_actions,
+                &mut io_feedback,
+            );
+            host_io.shutdown();
             frame_out.schedule = FrameSchedule::Exit;
             return frame_out;
         }
 
-        // 窗口最小化（0x0）期间暂停交换链缩放与 GPU 绘制，保持 0.0% CPU 阻塞挂起
+        // 窗口最小化（0x0）期间暂停交换链缩放与 GPU 绘制，但仍响应托盘与全局热键事件以支持唤醒恢复！
         if is_minimized || viewport_phys.width.0 < 1.0 || viewport_phys.height.0 < 1.0 {
+            let mut min_sink = AppCommandSink::default();
+            for ev in events {
+                if let Some(app_ev) = HostIoRuntime::translate_platform_event(ev, is_maximized) {
+                    app.on_event(&app_ev, &mut ui_ctx, &mut min_sink);
+                }
+            }
+            io_feedback.clear();
+            host_io.execute_commands(
+                &mut min_sink.system_commands,
+                &mut min_sink.system_actions,
+                &mut io_feedback,
+            );
+            frame_out.commands = min_sink.window_commands;
             frame_out.schedule = FrameSchedule::SleepUntilEvent;
             return frame_out;
         }
@@ -315,12 +415,31 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         );
         sink.window_commands.extend(interaction_res.window_commands);
 
+        for ev in events {
+            if let Some(app_ev) = HostIoRuntime::translate_platform_event(ev, is_maximized) {
+                app.on_event(&app_ev, &mut ui_ctx, &mut sink);
+            }
+        }
+
         if !interaction_res.actions.is_empty() {
             app.on_actions(&interaction_res.actions, &mut ui_ctx, &mut sink);
         }
 
         let springs_moving = ui_ctx.advance_animations(dt_secs);
         app.on_tick(dt_secs, &mut ui_ctx, &mut sink);
+
+        io_feedback.clear();
+        host_io.execute_commands(
+            &mut sink.system_commands,
+            &mut sink.system_actions,
+            &mut io_feedback,
+        );
+        for fb in &io_feedback {
+            app.on_event(fb, &mut ui_ctx, &mut sink);
+        }
+        if sink.window_commands.contains(&WindowCommand::Close) {
+            host_io.shutdown();
+        }
 
         for diag in &sink.diag_commands {
             match diag {
@@ -335,15 +454,18 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             }
         }
 
-        // 3. 构建声明式视图树 -> Taffy 布局 -> 物理像素整数对齐 -> 无状态图元合批
+        // 3. 构建声明式视图树（Base + 可选 Overlays） -> Taffy 布局 -> 物理像素整数对齐 -> 无状态图元合批
         metrics.scale_factor = scale_factor;
+        metrics.viewport_logical = viewport_phys.to_logical(scale_factor);
+        metrics.pointer_pos = interaction.pointer_pos;
         metrics.is_maximized = is_maximized;
         let root_el = app.view(&mut ui_ctx, &metrics);
+        let overlay_els = app.overlays(&mut ui_ctx, &metrics);
 
         scene.clear();
         scene.clear_color = ui_ctx.palette().bg_canvas;
 
-        let artifacts = layout_pipe.evaluate_and_emit(
+        let mut artifacts = layout_pipe.evaluate_and_emit(
             &root_el,
             viewport_phys,
             scale_factor,
@@ -352,16 +474,28 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             rend.text_engine_mut(),
             &mut scene,
         );
+        if !overlay_els.is_empty() {
+            layout_pipe.evaluate_overlays_and_emit(
+                &overlay_els,
+                viewport_phys,
+                scale_factor,
+                &mut ui_ctx,
+                &mut interaction,
+                rend.text_engine_mut(),
+                &mut scene,
+                &mut artifacts,
+            );
+        }
         emit_window_outer_chrome_border(
             viewport_phys,
             scale_factor,
             is_maximized,
+            !overlay_els.is_empty(),
             &ui_ctx,
             &mut scene,
         );
 
         let build_elapsed_ms = build_start.elapsed().as_secs_f32() * 1000.0;
-        // 指数移动平滑展示帧构建耗时，避免瞬时抖动跳字
         metrics.frame_build_ms = metrics.frame_build_ms * 0.7 + build_elapsed_ms * 0.3;
 
         if ui_ctx.inspector_open {
@@ -376,7 +510,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             );
         }
 
-        // 4. 提交 D3D11 单帧绘制（常规帧严格 2 DrawCalls；开启 F12 透视镜时 4 DrawCalls！）
+        // 4. 提交 D3D11 单帧绘制（常规帧严格 2 DrawCalls；开启浮层或 F12 透视镜时 <= 4 DrawCalls！）
         let has_resize_in_batch = events
             .iter()
             .any(|e| matches!(e, PlatformEvent::Resized { .. } | PlatformEvent::DpiChanged { .. }));
@@ -417,274 +551,4 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         frame_out.commands = sink.window_commands;
         frame_out
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use prism_math::Color;
-    use prism_renderer_d3d11::render_headless_rgba8;
-
-    #[test]
-    fn passthrough_hole_punches_exact_zero_rgba_over_opaque_ancestors() {
-        let mut ctx = UiContext::new(ThemeId::NordicFrost);
-        let pal = ctx.palette();
-        let scale = ScaleFactor::new(1.5);
-        let width = 600u32;
-        let height = 450u32;
-
-        // Opaque Root Canvas -> Opaque White Surface Card -> Transparent Passthrough Hole
-        let root: Element = Div::col()
-            .width_full()
-            .height_full()
-            .padding_all(24.0)
-            .bg(pal.bg_canvas)
-            .child(
-                Div::col()
-                    .flex_grow(1.0)
-                    .padding_all(20.0)
-                    .radius(12.0)
-                    .bg(pal.bg_card)
-                    .border(1.0, pal.border_subtle)
-                    .shadow(14.0, 4.0, pal.shadow_card)
-                    .child(Text::new("Card Header").size(14.0).color(pal.text_primary))
-                    .child(
-                        Div::col()
-                            .flex_grow(1.0)
-                            .radius(10.0)
-                            .border(1.5, pal.accent_primary)
-                            .passthrough_hole(true),
-                    ),
-            )
-            .into();
-
-        let mut pipe = LayoutPipeline::new();
-        let mut interaction = InteractionSystem::default();
-        let mut scene = ScenePrimitiveList::default();
-        scene.clear_color = pal.bg_canvas;
-        let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
-        let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
-
-        let artifacts = pipe.evaluate_and_emit(
-            &root,
-            vp,
-            scale,
-            &mut ctx,
-            &mut interaction,
-            &mut text_engine,
-            &mut scene,
-        );
-
-        assert_eq!(
-            artifacts.hit_regions.passthrough_rects.len(),
-            1,
-            "Passthrough hit-test region must be emitted"
-        );
-        assert!(
-            scene.punch_out_hole.is_some(),
-            "ScenePrimitiveList must carry punch_out_hole"
-        );
-
-        let buf =
-            render_headless_rgba8(&scene, width, height, scale, true).expect("render headless");
-
-        let pixel_at = |x: u32, y: u32| -> [u8; 4] {
-            let idx = ((y * width + x) * 4) as usize;
-            [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
-        };
-
-        // 1. Opaque outer canvas & card header must have Alpha == 255
-        assert_eq!(pixel_at(10, 10)[3], 255, "Root canvas outside hole must be opaque");
-        assert_eq!(pixel_at(80, 60)[3], 255, "Card header outside hole must be opaque");
-
-        // 2. Center of passthrough hole must be exact RGBA = (0, 0, 0, 0) for DirectComposition see-through!
-        assert_eq!(
-            pixel_at(width / 2, height / 2 + 40),
-            [0, 0, 0, 0],
-            "Passthrough hole interior must erase opaque root & card backgrounds to exact RGBA=(0,0,0,0)"
-        );
-
-        let _ = Color::TRANSPARENT;
-    }
-
-    #[test]
-    fn utf8_cjk_emoji_text_input_click_ime_and_edit_never_panic() {
-        use prism_math::Point;
-        use prism_platform_win32::{KeyCode, Modifiers, MouseButton};
-
-        let mut ctx = UiContext::new(ThemeId::NordicFrost);
-        let pal = ctx.palette();
-        let scale = ScaleFactor::new(1.5);
-        let vp = Size::new(PhysicalPx(900.0), PhysicalPx(300.0));
-        let mut pipe = LayoutPipeline::new();
-        let mut interaction = InteractionSystem::default();
-        let mut scene = ScenePrimitiveList::default();
-        let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
-
-        let input_id = WidgetId::from_label("cjk_stress_input");
-        let sample = "双子星轻量引擎 · 点击体验中文输入法候选框紧贴光标🚀✨";
-
-        for iter in 0..120usize {
-            let root: Element = Div::col()
-                .width_full()
-                .height_full()
-                .padding_all(20.0)
-                .bg(pal.bg_canvas)
-                .child(TextInput::new(input_id).default_value(sample).height(38.0))
-                .into();
-
-            scene.clear();
-            let _ = pipe.evaluate_and_emit(
-                &root,
-                vp,
-                scale,
-                &mut ctx,
-                &mut interaction,
-                &mut text_engine,
-                &mut scene,
-            );
-
-            let click_x = 10.0 + (iter as f32) * 4.3;
-            let evs = [
-                PlatformEvent::PointerDown {
-                    position: Point::new(LogicalPx(click_x), LogicalPx(38.0)),
-                    button: MouseButton::Left,
-                    modifiers: if iter % 3 == 0 {
-                        Modifiers::SHIFT
-                    } else {
-                        Modifiers::empty()
-                    },
-                },
-                PlatformEvent::PointerUp {
-                    position: Point::new(LogicalPx(click_x), LogicalPx(38.0)),
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::empty(),
-                },
-                PlatformEvent::ImePreedit {
-                    text: "shuangzixing双子星🎯".to_string(),
-                    cursor_utf16: iter % 25,
-                },
-                PlatformEvent::ImeCommit("星辰".to_string()),
-                PlatformEvent::KeyDown {
-                    key: KeyCode::Backspace,
-                    modifiers: Modifiers::empty(),
-                },
-                PlatformEvent::KeyDown {
-                    key: KeyCode::Left,
-                    modifiers: Modifiers::SHIFT,
-                },
-                PlatformEvent::KeyDown {
-                    key: KeyCode::Delete,
-                    modifiers: Modifiers::empty(),
-                },
-            ];
-            let _ = interaction.process_events(&evs, &mut ctx, &mut text_engine, scale);
-        }
-
-        // Final commit after 120 fuzz iterations to confirm focus & insertion still work cleanly
-        let _ = interaction.process_events(
-            &[
-                PlatformEvent::PointerDown {
-                    position: Point::new(LogicalPx(40.0), LogicalPx(38.0)),
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::empty(),
-                },
-                PlatformEvent::PointerUp {
-                    position: Point::new(LogicalPx(40.0), LogicalPx(38.0)),
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::empty(),
-                },
-                PlatformEvent::ImeCommit("双子星稳如泰山✨".to_string()),
-            ],
-            &mut ctx,
-            &mut text_engine,
-            scale,
-        );
-        let st = ctx.text_input(input_id, sample);
-        assert!(st.text.contains("双子星稳如泰山✨"));
-        assert!(st.cursor_chars <= st.char_len());
-    }
-
-    #[test]
-    fn stage1_image_svg_and_emoji_text_render_without_dark_fringes() {
-        let mut ctx = UiContext::new(ThemeId::NordicFrost);
-        let pal = ctx.palette();
-        let scale = ScaleFactor::new(1.5);
-        let width = 480u32;
-        let height = 220u32;
-
-        // Valid 2x2 32bpp semi-transparent white BMP (BGRA = [255, 255, 255, 128])
-        let mut white_bmp = Vec::with_capacity(70);
-        white_bmp.extend_from_slice(b"BM");
-        white_bmp.extend_from_slice(&(70u32).to_le_bytes());
-        white_bmp.extend_from_slice(&0u32.to_le_bytes());
-        white_bmp.extend_from_slice(&(54u32).to_le_bytes());
-        white_bmp.extend_from_slice(&(40u32).to_le_bytes());
-        white_bmp.extend_from_slice(&(2i32).to_le_bytes());
-        white_bmp.extend_from_slice(&(-2i32).to_le_bytes());
-        white_bmp.extend_from_slice(&(1u16).to_le_bytes());
-        white_bmp.extend_from_slice(&(32u16).to_le_bytes());
-        white_bmp.extend_from_slice(&0u32.to_le_bytes());
-        white_bmp.extend_from_slice(&(16u32).to_le_bytes());
-        white_bmp.extend_from_slice(&2835i32.to_le_bytes());
-        white_bmp.extend_from_slice(&2835i32.to_le_bytes());
-        white_bmp.extend_from_slice(&0u32.to_le_bytes());
-        white_bmp.extend_from_slice(&0u32.to_le_bytes());
-        for _ in 0..4 {
-            white_bmp.extend_from_slice(&[255, 255, 255, 128]);
-        }
-
-        let white_svg = r##"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.5"/></svg>"##;
-
-        let root: Element = Div::col()
-            .width_full()
-            .height_full()
-            .padding_all(16.0)
-            .bg(Color::WHITE)
-            .gap(10.0)
-            .child(
-                Text::new("Stage 1 彩色混排 🚀 ✨ 🎨 ⚡")
-                    .size(15.0)
-                    .semibold()
-                    .color(pal.text_primary),
-            )
-            .child(
-                Div::row()
-                    .gap(12.0)
-                    .child(ImageSvg::image_bytes(white_bmp, 32.0, 32.0))
-                    .child(ImageSvg::svg(white_svg, 32.0))
-                    .child(ImageSvg::svg_tinted(white_svg, 24.0, pal.accent_primary)),
-            )
-            .into();
-
-        let mut pipe = LayoutPipeline::new();
-        let mut interaction = InteractionSystem::default();
-        let mut scene = ScenePrimitiveList::default();
-        scene.clear_color = Color::WHITE;
-        let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
-        let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
-
-        let _ = pipe.evaluate_and_emit(
-            &root,
-            vp,
-            scale,
-            &mut ctx,
-            &mut interaction,
-            &mut text_engine,
-            &mut scene,
-        );
-        assert_eq!(scene.bitmaps.len(), 3);
-
-        let buf = render_headless_rgba8(&scene, width, height, scale, true).expect("render");
-        // Verify 50% semi-transparent white BMP & SVG over pure white card stay pure white (>= 253) with zero dark fringe!
-        for sample_x in [40u32, 110u32] {
-            let sample_y = 95u32;
-            let idx = ((sample_y * width + sample_x) * 4) as usize;
-            let px = &buf[idx..idx + 4];
-            assert!(
-                px[0] >= 253 && px[1] >= 253 && px[2] >= 253 && px[3] == 255,
-                "50% white premul bitmap/SVG over white card darkened at ({sample_x},{sample_y}): {px:?}"
-            );
-        }
-    }
 }

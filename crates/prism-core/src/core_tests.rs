@@ -1,0 +1,447 @@
+use super::*;
+use prism_math::{Color, Point};
+use prism_renderer_d3d11::{render_headless_rgba8, PaintLayer};
+
+#[test]
+fn passthrough_hole_punches_exact_zero_rgba_over_opaque_ancestors() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let pal = ctx.palette();
+    let scale = ScaleFactor::new(1.5);
+    let width = 600u32;
+    let height = 450u32;
+
+    // Opaque Root Canvas -> Opaque White Surface Card -> Transparent Passthrough Hole
+    let root: Element = Div::col()
+        .width_full()
+        .height_full()
+        .padding_all(24.0)
+        .bg(pal.bg_canvas)
+        .child(
+            Div::col()
+                .flex_grow(1.0)
+                .padding_all(20.0)
+                .radius(12.0)
+                .bg(pal.bg_card)
+                .border(1.0, pal.border_subtle)
+                .shadow(14.0, 4.0, pal.shadow_card)
+                .child(Text::new("Card Header").size(14.0).color(pal.text_primary))
+                .child(
+                    Div::col()
+                        .flex_grow(1.0)
+                        .radius(10.0)
+                        .border(1.5, pal.accent_primary)
+                        .passthrough_hole(true),
+                ),
+        )
+        .into();
+
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    scene.clear_color = pal.bg_canvas;
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+    let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+
+    let artifacts = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+
+    assert_eq!(
+        artifacts.hit_regions.passthrough_rects.len(),
+        1,
+        "Passthrough hit-test region must be emitted"
+    );
+    assert!(
+        scene.punch_out_hole.is_some(),
+        "ScenePrimitiveList must carry punch_out_hole"
+    );
+
+    let buf =
+        render_headless_rgba8(&scene, width, height, scale, true).expect("render headless");
+
+    let pixel_at = |x: u32, y: u32| -> [u8; 4] {
+        let idx = ((y * width + x) * 4) as usize;
+        [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
+    };
+
+    assert_eq!(pixel_at(10, 10)[3], 255, "Root canvas outside hole must be opaque");
+    assert_eq!(pixel_at(80, 60)[3], 255, "Card header outside hole must be opaque");
+    assert_eq!(
+        pixel_at(width / 2, height / 2 + 40),
+        [0, 0, 0, 0],
+        "Passthrough hole interior must erase opaque root & card backgrounds to exact RGBA=(0,0,0,0)"
+    );
+}
+
+#[test]
+fn utf8_cjk_emoji_text_input_click_ime_and_edit_never_panic() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let pal = ctx.palette();
+    let scale = ScaleFactor::new(1.5);
+    let vp = Size::new(PhysicalPx(900.0), PhysicalPx(300.0));
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+
+    let input_id = WidgetId::from_label("cjk_stress_input");
+    let sample = "双子星轻量引擎 · 点击体验中文输入法候选框紧贴光标🚀✨";
+
+    for iter in 0..120usize {
+        let root: Element = Div::col()
+            .width_full()
+            .height_full()
+            .padding_all(20.0)
+            .bg(pal.bg_canvas)
+            .child(TextInput::new(input_id).default_value(sample).height(38.0))
+            .into();
+
+        scene.clear();
+        let _ = pipe.evaluate_and_emit(
+            &root,
+            vp,
+            scale,
+            &mut ctx,
+            &mut interaction,
+            &mut text_engine,
+            &mut scene,
+        );
+
+        let click_x = 10.0 + (iter as f32) * 4.3;
+        let evs = [
+            PlatformEvent::PointerDown {
+                position: Point::new(LogicalPx(click_x), LogicalPx(38.0)),
+                button: MouseButton::Left,
+                modifiers: if iter % 3 == 0 {
+                    Modifiers::SHIFT
+                } else {
+                    Modifiers::empty()
+                },
+            },
+            PlatformEvent::PointerUp {
+                position: Point::new(LogicalPx(click_x), LogicalPx(38.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::ImePreedit {
+                text: "shuangzixing双子星🎯".to_string(),
+                cursor_utf16: iter % 25,
+            },
+            PlatformEvent::ImeCommit("星辰".to_string()),
+            PlatformEvent::KeyDown {
+                key: KeyCode::Backspace,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::KeyDown {
+                key: KeyCode::Left,
+                modifiers: Modifiers::SHIFT,
+            },
+            PlatformEvent::KeyDown {
+                key: KeyCode::Delete,
+                modifiers: Modifiers::empty(),
+            },
+        ];
+        let _ = interaction.process_events(&evs, &mut ctx, &mut text_engine, scale);
+    }
+
+    let _ = interaction.process_events(
+        &[
+            PlatformEvent::PointerDown {
+                position: Point::new(LogicalPx(40.0), LogicalPx(38.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::PointerUp {
+                position: Point::new(LogicalPx(40.0), LogicalPx(38.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::ImeCommit("双子星稳如泰山✨".to_string()),
+        ],
+        &mut ctx,
+        &mut text_engine,
+        scale,
+    );
+    let st = ctx.text_input(input_id, sample);
+    assert!(st.text.contains("双子星稳如泰山✨"));
+    assert!(st.cursor_chars <= st.char_len());
+}
+
+#[test]
+fn stage1_image_svg_and_emoji_text_render_without_dark_fringes() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let pal = ctx.palette();
+    let scale = ScaleFactor::new(1.5);
+    let width = 480u32;
+    let height = 220u32;
+
+    let mut white_bmp = Vec::with_capacity(70);
+    white_bmp.extend_from_slice(b"BM");
+    white_bmp.extend_from_slice(&(70u32).to_le_bytes());
+    white_bmp.extend_from_slice(&0u32.to_le_bytes());
+    white_bmp.extend_from_slice(&(54u32).to_le_bytes());
+    white_bmp.extend_from_slice(&(40u32).to_le_bytes());
+    white_bmp.extend_from_slice(&(2i32).to_le_bytes());
+    white_bmp.extend_from_slice(&(-2i32).to_le_bytes());
+    white_bmp.extend_from_slice(&(1u16).to_le_bytes());
+    white_bmp.extend_from_slice(&(32u16).to_le_bytes());
+    white_bmp.extend_from_slice(&0u32.to_le_bytes());
+    white_bmp.extend_from_slice(&(16u32).to_le_bytes());
+    white_bmp.extend_from_slice(&2835i32.to_le_bytes());
+    white_bmp.extend_from_slice(&2835i32.to_le_bytes());
+    white_bmp.extend_from_slice(&0u32.to_le_bytes());
+    white_bmp.extend_from_slice(&0u32.to_le_bytes());
+    for _ in 0..4 {
+        white_bmp.extend_from_slice(&[255, 255, 255, 128]);
+    }
+
+    let white_svg = r##"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.5"/></svg>"##;
+
+    let root: Element = Div::col()
+        .width_full()
+        .height_full()
+        .padding_all(16.0)
+        .bg(Color::WHITE)
+        .gap(10.0)
+        .child(
+            Text::new("Stage 1 彩色混排 🚀 ✨ 🎨 ⚡")
+                .size(15.0)
+                .semibold()
+                .color(pal.text_primary),
+        )
+        .child(
+            Div::row()
+                .gap(12.0)
+                .child(ImageSvg::image_bytes(white_bmp, 32.0, 32.0))
+                .child(ImageSvg::svg(white_svg, 32.0))
+                .child(ImageSvg::svg_tinted(white_svg, 24.0, pal.accent_primary)),
+        )
+        .into();
+
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    scene.clear_color = Color::WHITE;
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+    let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+
+    let _ = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    assert_eq!(scene.bitmaps.len(), 3);
+
+    let buf = render_headless_rgba8(&scene, width, height, scale, true).expect("render");
+    for sample_x in [40u32, 110u32] {
+        let sample_y = 95u32;
+        let idx = ((sample_y * width + sample_x) * 4) as usize;
+        let px = &buf[idx..idx + 4];
+        assert!(
+            px[0] >= 253 && px[1] >= 253 && px[2] >= 253 && px[3] == 255,
+            "50% white premul bitmap/SVG over white card darkened at ({sample_x},{sample_y}): {px:?}"
+        );
+    }
+}
+
+#[test]
+fn stage2_overlay_roots_occlude_base_text_prioritize_hit_test_and_support_hoverable() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let scale = ScaleFactor::new(1.0);
+    let width = 400u32;
+    let height = 300u32;
+    let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+
+    let base_btn_id = WidgetId::from_label("base_btn");
+    let hover_badge_id = WidgetId::from_label("hover_badge");
+    let popup_btn_id = WidgetId::from_label("popup_btn");
+
+    // Base tree: clickable button + hoverable badge + bright red text + passthrough hole
+    let root: Element = col()
+        .width_full()
+        .height_full()
+        .bg(Color::WHITE)
+        .padding_all(12.0)
+        .gap(8.0)
+        .child(
+            row()
+                .width(200.0)
+                .height(60.0)
+                .bg(Color::from_rgba8(220, 38, 38, 255))
+                .on_click(base_btn_id, 10)
+                .child(label(
+                    "BASE_TEXT_UNDER_OVERLAY_████████████",
+                    22.0,
+                    Color::from_rgba8(255, 0, 0, 255),
+                )),
+        )
+        .child(
+            row()
+                .width(120.0)
+                .height(30.0)
+                .hoverable(hover_badge_id)
+                .child(label("Hover Tip", 13.0, Color::BLACK)),
+        )
+        .child(
+            Div::col()
+                .width(200.0)
+                .height(100.0)
+                .passthrough_hole(true),
+        )
+        .into();
+
+    // Overlay tree via `overlay_at` positioned at (10, 10) overlapping BOTH top caption zone AND base text/hole
+    let popup_overlay: Element = overlay_at(
+        Point::new(LogicalPx(10.0), LogicalPx(10.0)),
+        col()
+            .width(220.0)
+            .height(220.0)
+            .bg(Color::from_rgba8(16, 185, 129, 255))
+            .on_click(popup_btn_id, 99)
+            .child(label("POPUP", 14.0, Color::WHITE)),
+    )
+    .into();
+
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    scene.clear_color = Color::WHITE;
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+
+    let mut artifacts = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    pipe.evaluate_overlays_and_emit(
+        &[popup_overlay],
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+        &mut artifacts,
+    );
+
+    // 1. Overlay primitives must emit onto PaintLayer::Overlay
+    assert!(scene.sdf_rects.iter().any(|r| r.layer == PaintLayer::Overlay));
+    assert!(scene.texts.iter().any(|t| t.layer == PaintLayer::Overlay));
+
+    // 2. Overlay interactive rect at y=10 (< 46px caption height) must register as caption-interactive
+    assert!(
+        !artifacts.hit_regions.caption_interactive_rects.is_empty(),
+        "Overlay button overlapping top 46px caption zone must not trigger HTCAPTION drag"
+    );
+    assert!(
+        artifacts.hit_regions.passthrough_rects.is_empty(),
+        "Opaque overlay covering Base passthrough hole must suppress OS click-through while open"
+    );
+
+    // 3. Hit-testing at (40, 30) hits popup_btn (tag 99), NOT base_btn (tag 10)!
+    let res = interaction.process_events(
+        &[
+            PlatformEvent::PointerDown {
+                position: Point::new(LogicalPx(40.0), LogicalPx(30.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::PointerUp {
+                position: Point::new(LogicalPx(40.0), LogicalPx(30.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+        ],
+        &mut ctx,
+        &mut text_engine,
+        scale,
+    );
+    assert_eq!(res.actions.len(), 1);
+    assert_eq!(res.actions[0].action_tag, 99);
+
+    // 4. Hovering uncovered `hoverable` when no overlay blocks it sets `hovered_widget` without click action
+    scene.clear();
+    let _ = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    let hover_res = interaction.process_events(
+        &[
+            PlatformEvent::PointerMoved {
+                position: Point::new(LogicalPx(30.0), LogicalPx(90.0)),
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::PointerDown {
+                position: Point::new(LogicalPx(30.0), LogicalPx(90.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+            PlatformEvent::PointerUp {
+                position: Point::new(LogicalPx(30.0), LogicalPx(90.0)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::empty(),
+            },
+        ],
+        &mut ctx,
+        &mut text_engine,
+        scale,
+    );
+    assert_eq!(ctx.hovered_widget, Some(hover_badge_id));
+    assert!(hover_res.actions.is_empty());
+
+    // 5. Pixel occlusion proof: re-emit Base + emerald Overlay and verify pixel at (60, 30) AND over hole (60, 150) is opaque emerald, NOT red Base text or transparent hole!
+    scene.clear();
+    let mut art2 = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    let solid_emerald = Color::from_rgba8(16, 185, 129, 255);
+    let ov2: Element = overlay_at(
+        Point::new(LogicalPx(10.0), LogicalPx(10.0)),
+        col().width(220.0).height(220.0).bg(solid_emerald),
+    )
+    .into();
+    pipe.evaluate_overlays_and_emit(
+        &[ov2],
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+        &mut art2,
+    );
+    let buf = render_headless_rgba8(&scene, width, height, scale, true).expect("render overlay");
+    for (sx, sy) in [(60u32, 28u32), (60u32, 150u32)] {
+        let idx = ((sy * width + sx) * 4) as usize;
+        let px = &buf[idx..idx + 4]; // RGBA8
+        assert!(
+            px[1] > 160 && px[0] < 50 && px[3] == 255,
+            "Overlay emerald card must cleanly occlude Base red text and passthrough hole at ({sx},{sy}), got RGBA={px:?}"
+        );
+    }
+}

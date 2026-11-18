@@ -169,6 +169,18 @@ pub fn emit_image_svg(
     scale: ScaleFactor,
     scene: &mut ScenePrimitiveList,
 ) {
+    emit_image_svg_on_layer(img, PaintLayer::Base, logical_rect, clip_phys, scale, scene);
+}
+
+/// 按指定渲染层（`Base` 或 `Overlay`）发射矢量图标、内联 SVG 或 WIC 位图。
+pub fn emit_image_svg_on_layer(
+    img: &ImageSvg,
+    layer: PaintLayer,
+    logical_rect: Rect<LogicalPx>,
+    clip_phys: Rect<PhysicalPx>,
+    scale: ScaleFactor,
+    scene: &mut ScenePrimitiveList,
+) {
     let phys_rect = logical_rect.snap_to_pixel(scale);
     if phys_rect.width.0 < 1.0 || phys_rect.height.0 < 1.0 {
         return;
@@ -189,7 +201,7 @@ pub fn emit_image_svg(
                 return;
             }
             scene.bitmaps.push(RasterBitmapPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 cache_key: sanitize_bitmap_atlas_key(*cache_key),
                 dst_rect: phys_rect,
                 clip: clip_phys,
@@ -210,7 +222,7 @@ pub fn emit_image_svg(
             let target_sz = Some((target_w, target_h));
             let key = compute_image_atlas_key(bytes, target_sz);
             scene.bitmaps.push(RasterBitmapPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 cache_key: key,
                 dst_rect: phys_rect,
                 clip: clip_phys,
@@ -256,7 +268,7 @@ pub fn emit_image_svg(
             };
             let key = compute_svg_atlas_key(svg_xml, &spec);
             scene.bitmaps.push(RasterBitmapPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 cache_key: key,
                 dst_rect: phys_rect,
                 clip: clip_phys,
@@ -268,7 +280,7 @@ pub fn emit_image_svg(
             });
         }
         ImageSource::Vector { icon, color } => {
-            emit_vector_icon(*icon, *color, phys_rect, clip_phys, scale, scene);
+            emit_vector_icon(*icon, *color, layer, phys_rect, clip_phys, scale, scene);
         }
     }
 }
@@ -276,6 +288,7 @@ pub fn emit_image_svg(
 fn emit_vector_icon(
     icon: VectorIcon,
     color: Color,
+    layer: PaintLayer,
     r: Rect<PhysicalPx>,
     clip: Rect<PhysicalPx>,
     scale: ScaleFactor,
@@ -286,10 +299,11 @@ fn emit_vector_icon(
     let s = r.width.0.min(r.height.0);
     let stroke_half = PhysicalPx((0.75 * scale.0).max(0.75));
     let stroke_1px = PhysicalPx::snap_stroke_width(LogicalPx(1.35), scale);
+    let immune = layer == PaintLayer::Overlay;
 
     let mut seg = |x0: f32, y0: f32, x1: f32, y1: f32| {
         scene.sdf_segments.push(SdfSegmentPrimitive {
-            layer: PaintLayer::Base,
+            layer,
             p0: Point::new(PhysicalPx(x0), PhysicalPx(y0)),
             p1: Point::new(PhysicalPx(x1), PhysicalPx(y1)),
             half_thickness: stroke_half,
@@ -313,7 +327,7 @@ fn emit_vector_icon(
         VectorIcon::Sun => {
             let rad = (s * 0.22).round();
             scene.sdf_rects.push(SdfRectPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 rect: Rect::<PhysicalPx>::from_xywh(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
                 clip,
                 radii: Corners {
@@ -329,7 +343,7 @@ fn emit_vector_icon(
                 shadow_color: Color::TRANSPARENT,
                 shadow_blur: PhysicalPx::ZERO,
                 shadow_offset_y: PhysicalPx::ZERO,
-                immune_to_punch_hole: false,
+                immune_to_punch_hole: immune,
             });
             for i in 0..8 {
                 let ang = (i as f32) * core::f32::consts::FRAC_PI_4;
@@ -356,7 +370,7 @@ fn emit_vector_icon(
             let w = (s * 0.78).round();
             let h = (s * 0.56).round();
             scene.sdf_rects.push(SdfRectPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 rect: Rect::<PhysicalPx>::from_xywh((cx - w * 0.5).round(), (cy - h * 0.5).round(), w, h),
                 clip,
                 radii: Corners {
@@ -372,7 +386,7 @@ fn emit_vector_icon(
                 shadow_color: Color::TRANSPARENT,
                 shadow_blur: PhysicalPx::ZERO,
                 shadow_offset_y: PhysicalPx::ZERO,
-                immune_to_punch_hole: false,
+                immune_to_punch_hole: immune,
             });
             seg(cx, cy - h * 0.5, cx, cy + h * 0.5);
             seg(cx - w * 0.5, cy, cx + w * 0.5, cy);
@@ -390,7 +404,7 @@ fn emit_vector_icon(
         VectorIcon::PassthroughTarget => {
             let rad = (s * 0.34).round();
             scene.sdf_rects.push(SdfRectPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 rect: Rect::<PhysicalPx>::from_xywh(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
                 clip,
                 radii: Corners {
@@ -425,7 +439,7 @@ fn emit_vector_icon(
         VectorIcon::Maximize => {
             let half = (s * 0.29).round();
             scene.sdf_rects.push(SdfRectPrimitive {
-                layer: PaintLayer::Base,
+                layer,
                 rect: Rect::<PhysicalPx>::from_xywh(
                     (cx - half).round(),
                     (cy - half).round(),
@@ -446,7 +460,7 @@ fn emit_vector_icon(
                 shadow_color: Color::TRANSPARENT,
                 shadow_blur: PhysicalPx::ZERO,
                 shadow_offset_y: PhysicalPx::ZERO,
-                immune_to_punch_hole: false,
+                immune_to_punch_hole: immune,
             });
         }
         VectorIcon::Close => {

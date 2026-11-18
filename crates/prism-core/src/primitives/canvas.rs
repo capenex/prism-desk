@@ -13,11 +13,23 @@ pub struct CanvasPainter<'a> {
     pub bounds_physical: Rect<PhysicalPx>,
     pub clip_physical: Rect<PhysicalPx>,
     pub scale: ScaleFactor,
+    layer: PaintLayer,
     scene: &'a mut ScenePrimitiveList,
 }
 
 impl<'a> CanvasPainter<'a> {
+    #[allow(dead_code)]
     pub(crate) fn new(
+        bounds_logical: Rect<LogicalPx>,
+        clip_physical: Rect<PhysicalPx>,
+        scale: ScaleFactor,
+        scene: &'a mut ScenePrimitiveList,
+    ) -> Self {
+        Self::new_on_layer(PaintLayer::Base, bounds_logical, clip_physical, scale, scene)
+    }
+
+    pub(crate) fn new_on_layer(
+        layer: PaintLayer,
         bounds_logical: Rect<LogicalPx>,
         clip_physical: Rect<PhysicalPx>,
         scale: ScaleFactor,
@@ -30,6 +42,7 @@ impl<'a> CanvasPainter<'a> {
             bounds_physical,
             clip_physical: merged_clip,
             scale,
+            layer,
             scene,
         }
     }
@@ -60,7 +73,7 @@ impl<'a> CanvasPainter<'a> {
         let half_t = ((thickness_logical * 0.5) * self.scale.0).max(0.6);
 
         self.scene.sdf_segments.push(SdfSegmentPrimitive {
-            layer: PaintLayer::Base,
+            layer: self.layer,
             p0: Point::new(PhysicalPx(x0), PhysicalPx(y0)),
             p1: Point::new(PhysicalPx(x1), PhysicalPx(y1)),
             half_thickness: PhysicalPx(half_t),
@@ -87,7 +100,7 @@ impl<'a> CanvasPainter<'a> {
         let phys = abs_logical.snap_to_pixel(self.scale);
         let radii = Corners::all_px(radius_logical).to_physical_clamped(self.scale, phys);
         self.scene.sdf_rects.push(SdfRectPrimitive {
-            layer: PaintLayer::Base,
+            layer: self.layer,
             rect: phys,
             clip: self.clip_physical,
             radii,
@@ -98,7 +111,7 @@ impl<'a> CanvasPainter<'a> {
             shadow_color: Color::TRANSPARENT,
             shadow_blur: PhysicalPx::ZERO,
             shadow_offset_y: PhysicalPx::ZERO,
-            immune_to_punch_hole: false,
+            immune_to_punch_hole: self.layer == PaintLayer::Overlay,
         });
     }
 
@@ -117,7 +130,7 @@ impl<'a> CanvasPainter<'a> {
         .snap_to_pixel(self.scale);
         let max_w = (self.bounds_logical.width.0 - local_pos.x.0 - 10.0).max(8.0);
         self.scene.texts.push(TextRunPrimitive {
-            layer: PaintLayer::Base,
+            layer: self.layer,
             origin: abs_pt,
             clip: self.clip_physical,
             text: text.into(),
