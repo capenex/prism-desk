@@ -1,0 +1,460 @@
+//! Hit-Test 命中树、Pointer Capture 拖拽锁定、焦点环与输入分发
+
+use crate::context::{UiContext, WidgetId};
+use prism_math::{LogicalPx, Point, Rect, ScaleFactor};
+use prism_platform_win32::{
+    get_clipboard_text, set_clipboard_text, CursorIcon, KeyCode, Modifiers, MouseButton,
+    PlatformEvent, WindowCommand,
+};
+use prism_renderer_d3d11::{DirectWriteTextEngine, FontRole};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InteractiveKind {
+    Clickable { action_tag: u32 },
+    TextInput { font_size_tenths: u32 },
+    VirtualListViewport { total_rows: usize, row_height_tenths: u32 },
+    VirtualListThumb { total_rows: usize, row_height_tenths: u32, viewport_rect_idx: usize },
+}
+
+#[derive(Debug, Clone)]
+pub struct HitTarget {
+    pub id: WidgetId,
+    pub rect: Rect<LogicalPx>,
+    pub cursor: CursorIcon,
+    pub kind: InteractiveKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct DispatchedAction {
+    pub widget_id: WidgetId,
+    pub action_tag: u32,
+}
+
+#[derive(Default)]
+pub struct InteractionFrameResult {
+    pub actions: Vec<DispatchedAction>,
+    pub window_commands: Vec<WindowCommand>,
+    pub pointer_pos: Option<Point<LogicalPx>>,
+    pub pointer_down: bool,
+}
+
+pub struct InteractionSystem {
+    pub pointer_pos: Option<Point<LogicalPx>>,
+    pub pointer_down: bool,
+    pub hit_targets: Vec<HitTarget>,
+    pub focus_order: Vec<WidgetId>,
+}
+
+impl Default for InteractionSystem {
+    fn default() -> Self {
+        Self {
+            pointer_pos: None,
+            pointer_down: false,
+            hit_targets: Vec::with_capacity(64),
+            focus_order: Vec::with_capacity(16),
+        }
+    }
+}
+
+impl InteractionSystem {
+    pub fn top_hit(&self, pt: Point<LogicalPx>) -> Option<&HitTarget> {
+        self.hit_targets.iter().rev().find(|h| h.rect.contains(pt))
+    }
+
+    pub fn current_cursor(&self, ctx: &UiContext) -> CursorIcon {
+        if let Some(cap_id) = ctx.captured_widget {
+            if let Some(t) = self.hit_targets.iter().find(|h| h.id == cap_id) {
+                return t.cursor;
+            }
+        }
+        if let Some(pt) = self.pointer_pos {
+            if let Some(t) = self.top_hit(pt) {
+                return t.cursor;
+            }
+        }
+        CursorIcon::Default
+    }
+
+    pub fn process_events(
+        &mut self,
+        events: &[PlatformEvent],
+        ctx: &mut UiContext,
+        text_engine: &mut DirectWriteTextEngine,
+        scale: ScaleFactor,
+    ) -> InteractionFrameResult {
+        let mut out = InteractionFrameResult::default();
+
+        for ev in events {
+            match ev {
+                PlatformEvent::PointerMoved { position, .. } => {
+                    self.pointer_pos = Some(*position);
+                    ctx.hovered_widget = self.top_hit(*position).map(|t| t.id);
+
+                    // 处理虚拟列表滚动条拖拽
+                    if let Some(cap_id) = ctx.captured_widget {
+                        if let Some(thumb_hit) = self
+                            .hit_targets
+                            .iter()
+                            .find(|h| h.id == cap_id && matches!(h.kind, InteractiveKind::VirtualListThumb { .. }))
+                        {
+                            if let InteractiveKind::VirtualListThumb {
+                                total_rows,
+                                row_height_tenths,
+                                viewport_rect_idx,
+                            } = thumb_hit.kind
+                            {
+                                if let Some(vp_hit) = self.hit_targets.get(viewport_rect_idx) {
+                                    let list_id = vp_hit.id;
+                                    let vp_rect = vp_hit.rect;
+                                    let row_h = (row_height_tenths as f32) / 10.0;
+                                    let content_h = (total_rows as f32) * row_h;
+                                    let max_scroll = (content_h - vp_rect.height.0).max(0.0);
+                                    let thumb_h = thumb_hit.rect.height.0;
+                                    let track_travel = (vp_rect.height.0 - thumb_h - 8.0).max(1.0);
+                                    let vl = ctx.virtual_list(list_id);
+                                    if vl.dragging_thumb && max_scroll > 0.0 {
+                                        let rel_y = (position.y.0 - vp_rect.y.0 - 4.0 - vl.drag_grab_offset_y)
+                                            .clamp(0.0, track_travel);
+                                        let ratio = rel_y / track_travel;
+                                        vl.scroll_spring.snap_to(ratio * max_scroll);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PlatformEvent::PointerLeft => {
+                    self.pointer_pos = None;
+                    ctx.hovered_widget = None;
+                }
+
+                PlatformEvent::PointerDown {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers,
+                } => {
+                    self.pointer_pos = Some(*position);
+                    self.pointer_down = true;
+
+                    if let Some(hit) = self.top_hit(*position).cloned() {
+                        ctx.captured_widget = Some(hit.id);
+                        match hit.kind {
+                            InteractiveKind::Clickable { .. } => {}
+                            InteractiveKind::TextInput { font_size_tenths } => {
+                                ctx.focused_widget = Some(hit.id);
+                                let font_sz = LogicalPx((font_size_tenths as f32) / 10.0);
+                                let state = ctx.text_input(hit.id, "");
+                                let local_x =
+                                    LogicalPx((position.x.0 - hit.rect.x.0 - 12.0 + state.scroll_x).max(0.0));
+                                let idx = text_engine.char_index_at_x(
+                                    &state.text,
+                                    local_x,
+                                    FontRole::UiRegular,
+                                    font_sz,
+                                    scale,
+                                );
+                                if modifiers.contains(Modifiers::SHIFT) {
+                                    if state.selection_anchor.is_none() {
+                                        state.selection_anchor = Some(state.cursor_chars);
+                                    }
+                                } else {
+                                    state.selection_anchor = None;
+                                }
+                                state.cursor_chars = idx;
+                                state.blink_visible = true;
+                            }
+                            InteractiveKind::VirtualListThumb {
+                                viewport_rect_idx, ..
+                            } => {
+                                if let Some(vp_hit) = self.hit_targets.get(viewport_rect_idx) {
+                                    let list_id = vp_hit.id;
+                                    let vl = ctx.virtual_list(list_id);
+                                    vl.dragging_thumb = true;
+                                    vl.drag_grab_offset_y = (position.y.0 - hit.rect.y.0).max(0.0);
+                                }
+                            }
+                            InteractiveKind::VirtualListViewport { .. } => {
+                                ctx.focused_widget = Some(hit.id);
+                            }
+                        }
+                    } else {
+                        ctx.focused_widget = None;
+                    }
+                }
+
+                PlatformEvent::PointerUp {
+                    position,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    self.pointer_pos = Some(*position);
+                    self.pointer_down = false;
+
+                    for vl in ctx.virtual_lists.values_mut() {
+                        vl.dragging_thumb = false;
+                    }
+
+                    if let Some(cap_id) = ctx.captured_widget.take() {
+                        if let Some(hit) = self.top_hit(*position) {
+                            if hit.id == cap_id {
+                                if let InteractiveKind::Clickable { action_tag } = hit.kind {
+                                    out.actions.push(DispatchedAction {
+                                        widget_id: cap_id,
+                                        action_tag,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PlatformEvent::MouseWheel {
+                    position, delta_y, ..
+                } => {
+                    // 查找光标所在虚拟列表容器并施加物理弹簧滚动冲量
+                    if let Some(vp_hit) = self.hit_targets.iter().rev().find(|h| {
+                        h.rect.contains(*position)
+                            && matches!(h.kind, InteractiveKind::VirtualListViewport { .. })
+                    }) {
+                        if let InteractiveKind::VirtualListViewport {
+                            total_rows,
+                            row_height_tenths,
+                        } = vp_hit.kind
+                        {
+                            let row_h = (row_height_tenths as f32) / 10.0;
+                            let max_scroll =
+                                ((total_rows as f32) * row_h - vp_hit.rect.height.0).max(0.0);
+                            let vl = ctx.virtual_list(vp_hit.id);
+                            let next = (vl.scroll_spring.target - delta_y * row_h * 4.5)
+                                .clamp(0.0, max_scroll);
+                            vl.scroll_spring.set_target(next);
+                        }
+                    }
+                }
+
+                PlatformEvent::KeyDown { key, modifiers } => {
+                    if *key == KeyCode::F12 {
+                        ctx.inspector_open = !ctx.inspector_open;
+                        continue;
+                    }
+
+                    if *key == KeyCode::Tab && !self.focus_order.is_empty() {
+                        let cur_pos = ctx
+                            .focused_widget
+                            .and_then(|id| self.focus_order.iter().position(|&x| x == id));
+                        let next_idx = match cur_pos {
+                            Some(i) => (i + 1) % self.focus_order.len(),
+                            None => 0,
+                        };
+                        ctx.focused_widget = Some(self.focus_order[next_idx]);
+                        continue;
+                    }
+
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            if !input.preedit_text.is_empty() {
+                                continue;
+                            }
+                            handle_text_input_keydown(input, *key, *modifiers);
+                        } else if let Some(vp_hit) = self.hit_targets.iter().find(|h| {
+                            h.id == focus_id
+                                && matches!(h.kind, InteractiveKind::VirtualListViewport { .. })
+                        }) {
+                            if let InteractiveKind::VirtualListViewport {
+                                total_rows,
+                                row_height_tenths,
+                            } = vp_hit.kind
+                            {
+                                let row_h = (row_height_tenths as f32) / 10.0;
+                                let max_scroll =
+                                    ((total_rows as f32) * row_h - vp_hit.rect.height.0).max(0.0);
+                                let page = (vp_hit.rect.height.0 - row_h).max(row_h);
+                                let vl = ctx.virtual_list(focus_id);
+                                match key {
+                                    KeyCode::PageDown => {
+                                        let t = (vl.scroll_spring.target + page).min(max_scroll);
+                                        vl.scroll_spring.set_target(t);
+                                    }
+                                    KeyCode::PageUp => {
+                                        let t = (vl.scroll_spring.target - page).max(0.0);
+                                        vl.scroll_spring.set_target(t);
+                                    }
+                                    KeyCode::Home => vl.scroll_spring.set_target(0.0),
+                                    KeyCode::End => vl.scroll_spring.set_target(max_scroll),
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PlatformEvent::CharInput(ch) => {
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            let mut buf = [0u8; 4];
+                            input.insert_str(ch.encode_utf8(&mut buf));
+                        }
+                    }
+                }
+
+                PlatformEvent::ImePreedit { text, cursor_utf16 } => {
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            input.preedit_text = text.clone();
+                            input.preedit_cursor_utf16 = *cursor_utf16;
+                            input.blink_visible = true;
+                        }
+                    }
+                }
+
+                PlatformEvent::ImeCommit(committed) => {
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            input.preedit_text.clear();
+                            input.preedit_cursor_utf16 = 0;
+                            input.insert_str(committed);
+                        }
+                    }
+                }
+
+                PlatformEvent::ImeEnd => {
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            input.preedit_text.clear();
+                            input.preedit_cursor_utf16 = 0;
+                        }
+                    }
+                }
+
+                PlatformEvent::BlinkTick => {
+                    if let Some(focus_id) = ctx.focused_widget {
+                        if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
+                            input.blink_visible = !input.blink_visible;
+                        }
+                    }
+                }
+
+                PlatformEvent::FocusChanged(focused) => {
+                    if !focused {
+                        self.pointer_down = false;
+                        ctx.captured_widget = None;
+                    }
+                }
+
+                _ => {}
+            }
+        }
+
+        out.pointer_pos = self.pointer_pos;
+        out.pointer_down = self.pointer_down;
+        out
+    }
+}
+
+fn handle_text_input_keydown(
+    input: &mut crate::context::TextInputState,
+    key: KeyCode,
+    mods: Modifiers,
+) {
+    let ctrl = mods.contains(Modifiers::CTRL);
+    let shift = mods.contains(Modifiers::SHIFT);
+
+    if ctrl {
+        match key {
+            KeyCode::CharA => {
+                input.selection_anchor = Some(0);
+                input.cursor_chars = input.char_len();
+                input.blink_visible = true;
+                return;
+            }
+            KeyCode::CharC => {
+                if let Some(sel) = input.selected_text() {
+                    let _ = set_clipboard_text(&sel);
+                } else if !input.text.is_empty() {
+                    let _ = set_clipboard_text(&input.text);
+                }
+                return;
+            }
+            KeyCode::CharX => {
+                if let Some(sel) = input.selected_text() {
+                    let _ = set_clipboard_text(&sel);
+                    input.delete_selection();
+                    input.blink_visible = true;
+                }
+                return;
+            }
+            KeyCode::CharV => {
+                if let Some(clip) = get_clipboard_text() {
+                    input.insert_str(&clip);
+                }
+                return;
+            }
+            KeyCode::CharZ => {
+                input.undo();
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    match key {
+        KeyCode::Backspace => input.backspace(),
+        KeyCode::Delete => input.delete_forward(),
+        KeyCode::Left => {
+            if shift {
+                if input.selection_anchor.is_none() {
+                    input.selection_anchor = Some(input.cursor_chars);
+                }
+                input.cursor_chars = input.cursor_chars.saturating_sub(1);
+            } else if let Some((start, _)) = input.selected_range() {
+                input.cursor_chars = start;
+                input.selection_anchor = None;
+            } else {
+                input.cursor_chars = input.cursor_chars.saturating_sub(1);
+            }
+            input.blink_visible = true;
+        }
+        KeyCode::Right => {
+            let len = input.char_len();
+            if shift {
+                if input.selection_anchor.is_none() {
+                    input.selection_anchor = Some(input.cursor_chars);
+                }
+                input.cursor_chars = (input.cursor_chars + 1).min(len);
+            } else if let Some((_, end)) = input.selected_range() {
+                input.cursor_chars = end;
+                input.selection_anchor = None;
+            } else {
+                input.cursor_chars = (input.cursor_chars + 1).min(len);
+            }
+            input.blink_visible = true;
+        }
+        KeyCode::Home => {
+            if shift {
+                if input.selection_anchor.is_none() {
+                    input.selection_anchor = Some(input.cursor_chars);
+                }
+            } else {
+                input.selection_anchor = None;
+            }
+            input.cursor_chars = 0;
+            input.blink_visible = true;
+        }
+        KeyCode::End => {
+            if shift {
+                if input.selection_anchor.is_none() {
+                    input.selection_anchor = Some(input.cursor_chars);
+                }
+            } else {
+                input.selection_anchor = None;
+            }
+            input.cursor_chars = input.char_len();
+            input.blink_visible = true;
+        }
+        KeyCode::Escape => {
+            input.selection_anchor = None;
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/prism-math",
+    "crates/prism-platform-win32",
+    "crates/prism-renderer-d3d11",
+    "crates/prism-core",
+    "crates/prism-webview-bridge",
+    "crates/prism-kit",
+    "apps/prism-mvp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+prism-math = { path = "crates/prism-math" }
+prism-platform-win32 = { path = "crates/prism-platform-win32" }
+prism-renderer-d3d11 = { path = "crates/prism-renderer-d3d11" }
+prism-core = { path = "crates/prism-core" }
+prism-webview-bridge = { path = "crates/prism-webview-bridge" }
+prism-kit = { path = "crates/prism-kit" }
+
+taffy = { version = "0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+bitflags = "2.13.2"
+png = "0.18.1"
+
+[workspace.dependencies.windows]
+version = "0.62.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

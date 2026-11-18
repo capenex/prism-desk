@@ -1,0 +1,13 @@
+[package]
+name = "prism-webview-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L2 ephemeral detached WebView2 escape hatch with 0 resident memory in pure GPU mode"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+prism-math.workspace = true
+prism-platform-win32.workspace = true

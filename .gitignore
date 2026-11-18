@@ -1,0 +1,27 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+
+# Native binaries, debug symbols & crash logs
+**/*.exe
+**/*.dll
+**/*.lib
+**/*.exp
+**/*.pdb
+**/*.dmp
+prism-crash.log
+**/prism-crash.log
+
+# Temporary verification & live capture artifacts
+scripts/mvp_capture.png
+scripts/live_*.png
+scripts/verify_temp_*
+scripts/*.tmp
+scripts/*.log
+
+# OS & Editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

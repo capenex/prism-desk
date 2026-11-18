@@ -1,0 +1,15 @@
+[package]
+name = "prism-renderer-d3d11"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L1 stateless D3D11 + WARP + DEVICE_REMOVED self-healing + HLSL SDF + DirectWrite glyph atlas renderer"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+prism-math.workspace = true
+windows.workspace = true
+windows-numerics = "0.3.1"
+png.workspace = true

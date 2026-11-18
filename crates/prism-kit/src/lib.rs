@@ -1,0 +1,257 @@
+//! L3 标准审美无状态组件配方（铁律 1 & 铁律 2：100% 由 L2 的 6 大原子原语拼装，零底层特权）
+//! 严格遵循 ui-aesthetic-baseline：北欧冷雾 / 墨夜纯读高结构感、无强毛玻璃与高饱和光污染。
+
+use prism_core::{
+    Align, Div, Element, ImageSvg, Justify, Text, ThemeId, ThemePalette, UiContext, VectorIcon,
+    WidgetId,
+};
+use prism_math::{Color, Edges, LogicalPx, SpringConfig};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonVariant {
+    Primary,
+    Secondary,
+    Subtle,
+    DangerOutline,
+}
+
+/// 二阶弹簧驱动的高颜值按钮（完全由 Div + ImageSvg + Text 组合）
+pub fn button(
+    ctx: &mut UiContext,
+    id: WidgetId,
+    action_tag: u32,
+    label: impl Into<String>,
+    icon: Option<VectorIcon>,
+    variant: ButtonVariant,
+    caption_interactive: bool,
+) -> Div {
+    let pal = ctx.palette();
+    let is_hovered = ctx.hovered_widget == Some(id);
+    let is_pressed = ctx.captured_widget == Some(id) && is_hovered;
+
+    let hover_t = ctx.spring_value(
+        WidgetId::raw(id.0 ^ 0xB770_0001),
+        if is_pressed {
+            1.35
+        } else if is_hovered {
+            1.0
+        } else {
+            0.0
+        },
+        SpringConfig::MICRO_HOVER,
+    );
+    let t = hover_t.clamp(0.0, 1.0);
+
+    let (bg_base, bg_hov, bg_act, border_c, text_c) = match variant {
+        ButtonVariant::Primary => (
+            pal.accent_primary,
+            pal.accent_hover,
+            pal.accent_pressed,
+            pal.accent_primary,
+            pal.accent_on_primary,
+        ),
+        ButtonVariant::Secondary => (
+            pal.bg_elevated,
+            pal.bg_hover,
+            pal.bg_pressed,
+            pal.border_default,
+            pal.text_primary,
+        ),
+        ButtonVariant::Subtle => (
+            pal.bg_subtle,
+            pal.bg_hover,
+            pal.bg_pressed,
+            pal.border_subtle,
+            pal.text_secondary,
+        ),
+        ButtonVariant::DangerOutline => (
+            pal.bg_elevated,
+            pal.status_danger.with_alpha(0.14),
+            pal.status_danger.with_alpha(0.24),
+            pal.status_danger.with_alpha(0.55),
+            pal.status_danger,
+        ),
+    };
+
+    let bg = if is_pressed {
+        bg_hov.lerp_linear(bg_act, (hover_t - 1.0).clamp(0.0, 1.0))
+    } else {
+        bg_base.lerp_linear(bg_hov, t)
+    };
+
+    let mut d = Div::row()
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .gap(7.0)
+        .height(32.0)
+        .padding_xy(12.0, 0.0)
+        .radius(7.0)
+        .bg(bg)
+        .border(1.0, border_c)
+        .on_click(id, action_tag);
+
+    if caption_interactive {
+        d = d.caption_interactive();
+    }
+
+    if let Some(ic) = icon {
+        d = d.child(ImageSvg::icon(ic, 14.0, text_c));
+    }
+
+    d.child(Text::new(label).size(13.0).semibold().color(text_c))
+}
+
+/// 二阶弹簧滑块开关 Switch（快速连点可直观观察瞬时速度平滑继承）
+pub fn spring_switch(
+    ctx: &mut UiContext,
+    id: WidgetId,
+    action_tag: u32,
+    checked: bool,
+) -> Div {
+    let pal = ctx.palette();
+    let slide = ctx.spring_value(
+        WidgetId::raw(id.0 ^ 0x571C_0002),
+        if checked { 1.0 } else { 0.0 },
+        SpringConfig::default(),
+    );
+    let clamped = slide.clamp(0.0, 1.0);
+
+    let track_bg = pal.bg_pressed.lerp_linear(pal.accent_primary, clamped);
+    let track_border = pal.border_default.lerp_linear(pal.accent_primary, clamped);
+    let left_pad = (3.0 + slide * 18.0).clamp(1.5, 22.5);
+
+    let thumb_color = if checked && pal.accent_on_primary.r < 0.2 {
+        Color::WHITE
+    } else {
+        Color::WHITE
+    };
+
+    Div::row()
+        .align(Align::Center)
+        .width(42.0)
+        .height(24.0)
+        .padding(Edges {
+            top: LogicalPx(0.0),
+            right: LogicalPx(0.0),
+            bottom: LogicalPx(0.0),
+            left: LogicalPx(left_pad),
+        })
+        .radius(999.0)
+        .bg(track_bg)
+        .border(1.0, track_border)
+        .on_click(id, action_tag)
+        .child(
+            Div::new()
+                .width(18.0)
+                .height(18.0)
+                .radius(999.0)
+                .bg(thumb_color)
+                .shadow(3.0, 1.0, Color::rgba(0.0, 0.0, 0.0, 0.20)),
+        )
+}
+
+/// 顶栏主题切换胶囊（nordic-frost 北欧冷雾 <-> ink-night 墨夜纯读）
+pub fn theme_capsule_toggle(
+    ctx: &mut UiContext,
+    id: WidgetId,
+    action_tag: u32,
+) -> Div {
+    let pal = ctx.palette();
+    let active = ctx.active_theme_id;
+    let is_hovered = ctx.hovered_widget == Some(id);
+    let hov_t = ctx.spring_value(
+        WidgetId::raw(id.0 ^ 0x7E3E_0009),
+        if is_hovered { 1.0 } else { 0.0 },
+        SpringConfig::MICRO_HOVER,
+    );
+
+    let bg = pal.bg_subtle.lerp_linear(pal.bg_hover, hov_t.clamp(0.0, 1.0));
+    let icon = match active {
+        ThemeId::NordicFrost => VectorIcon::Sun,
+        ThemeId::InkNight => VectorIcon::Moon,
+    };
+
+    Div::row()
+        .align(Align::Center)
+        .gap(7.0)
+        .height(30.0)
+        .padding_xy(11.0, 0.0)
+        .radius(999.0)
+        .bg(bg)
+        .border(1.0, pal.border_default)
+        .caption_interactive()
+        .on_click(id, action_tag)
+        .child(ImageSvg::icon(icon, 14.0, pal.accent_primary))
+        .child(
+            Text::new(format!("{} · {}", active.display_name_zh(), active.slug()))
+                .size(12.5)
+                .semibold()
+                .color(pal.text_primary),
+        )
+}
+
+/// 无边框顶栏右上角窗口控制按钮（最小化 / 最大化 / 关闭）
+pub fn window_control_button(
+    ctx: &mut UiContext,
+    id: WidgetId,
+    action_tag: u32,
+    icon: VectorIcon,
+    is_close: bool,
+) -> Div {
+    let pal = ctx.palette();
+    let hovered = ctx.hovered_widget == Some(id);
+    let t = ctx
+        .spring_value(
+            WidgetId::raw(id.0 ^ 0xC781_00AA),
+            if hovered { 1.0 } else { 0.0 },
+            SpringConfig::MICRO_HOVER,
+        )
+        .clamp(0.0, 1.0);
+
+    let hover_bg = if is_close {
+        Color::from_hex("#DC2626").unwrap_or(pal.status_danger)
+    } else {
+        pal.bg_hover
+    };
+    let bg = Color::TRANSPARENT.lerp_linear(hover_bg, t);
+    let icon_col = if is_close && t > 0.45 {
+        Color::WHITE
+    } else {
+        pal.text_secondary.lerp_linear(pal.text_primary, t)
+    };
+
+    Div::row()
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .width(42.0)
+        .height(32.0)
+        .radius(6.0)
+        .bg(bg)
+        .caption_interactive()
+        .on_click(id, action_tag)
+        .child(ImageSvg::icon(icon, 13.0, icon_col))
+}
+
+/// 高结构感浮卡容器（北欧冷雾纯白浮卡 / 墨夜纯读微抬升护眼卡片）
+pub fn surface_card(pal: &ThemePalette) -> Div {
+    Div::col()
+        .padding_all(18.0)
+        .gap(12.0)
+        .radius(12.0)
+        .bg(pal.bg_card)
+        .border(1.0, pal.border_subtle)
+        .shadow(14.0, 4.0, pal.shadow_card)
+}
+
+/// 低饱和中性胶囊标签 Badge
+pub fn status_badge(text: impl Into<String>, fg: Color, bg: Color, border: Color) -> Element {
+    Div::row()
+        .align(Align::Center)
+        .height(22.0)
+        .padding_xy(8.5, 0.0)
+        .radius(999.0)
+        .bg(bg)
+        .border(1.0, border)
+        .child(Text::new(text).size(11.5).mono().color(fg))
+        .into()
+}

@@ -1,0 +1,6 @@
+# 工具链说明：
+# - 本工程同时兼容 x86_64-pc-windows-gnu（免 VS Build Tools 便携 MinGW 环境）与 x86_64-pc-windows-msvc。
+# - 不在此处硬编码 build.target = "msvc"，尊重宿主环境的默认工具链配置。
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-Wl,--gc-sections"]

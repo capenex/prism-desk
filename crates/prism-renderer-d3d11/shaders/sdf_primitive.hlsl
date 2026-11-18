@@ -1,0 +1,238 @@
+// Prism-Desk Single-Pass Instanced SDF Shader (sdf_primitive.hlsl)
+// 在单次 Instanced DrawCall 中完成：
+// 1. 任意四角独立圆角矩形 (sdRoundedBox)
+// 2. 物理整数像素对齐的 1px 抗锯齿内描边
+// 3. 高斯近似柔和投影衰减 (Analytical Soft Shadow)
+// 4. 胶囊抗锯齿线段 (sdSegment，供 ShaderCanvas 实时阻尼波形与矢量图标直绘)
+// 5. 逐实例像素级裁剪框 (clip_ltrb，彻底避免 Scissor 切换打断合批)
+// 6. 局部鼠标穿透镂空孔洞遮罩与 Win10 模拟圆角遮罩
+// 全程在线性光强空间 + 预乘 Alpha (Linear RGB + Premultiplied Alpha) 内运算！
+
+cbuffer SceneGlobals : register(b0)
+{
+    float2 viewport_size;
+    float  window_corner_radius;
+    float  enable_srgb_manual_encode;
+    float4 punch_hole_ltrb;    // (left, top, right, bottom)
+    float4 punch_hole_params;  // x = radius_px, y = active (1.0 / 0.0), z/w = reserved
+};
+
+struct VSInput
+{
+    // Per-vertex unit quad [0, 1]^2 (Slot 0)
+    float2 quad_uv      : POSITION0;
+
+    // Per-instance attributes (Slot 1)
+    float4 rect_ltrb    : TEXCOORD0; // Mode 0: (L, T, R, B), Mode 1: (x0, y0, x1, y1)
+    float4 clip_ltrb    : TEXCOORD1; // Scissor clip in physical pixels
+    float4 radii        : TEXCOORD2; // Mode 0: (tl, tr, br, bl), Mode 1: (half_thickness, 0, 0, 0)
+    float4 fill_top     : TEXCOORD3; // Premultiplied Linear RGBA
+    float4 fill_bottom  : TEXCOORD4; // Premultiplied Linear RGBA
+    float4 border_color : TEXCOORD5; // Premultiplied Linear RGBA
+    float4 shadow_color : TEXCOORD6; // Premultiplied Linear RGBA
+    float4 params       : TEXCOORD7; // (border_width_px, shadow_blur_px, shadow_offset_y_px, mode)
+};
+
+struct PSInput
+{
+    float4 position     : SV_POSITION;
+    float2 pixel_pos    : TEXCOORD0;
+    nointerpolation float4 rect_ltrb    : TEXCOORD1;
+    nointerpolation float4 clip_ltrb    : TEXCOORD2;
+    nointerpolation float4 radii        : TEXCOORD3;
+    nointerpolation float4 fill_top     : TEXCOORD4;
+    nointerpolation float4 fill_bottom  : TEXCOORD5;
+    nointerpolation float4 border_color : TEXCOORD6;
+    nointerpolation float4 shadow_color : TEXCOORD7;
+    nointerpolation float4 params       : TEXCOORD8;
+};
+
+float sd_rounded_box(float2 p, float2 half_b, float4 r)
+{
+    // r = (tl, tr, br, bl)
+    float2 rx = (p.x > 0.0) ? float2(r.y, r.z) : float2(r.x, r.w);
+    float rad = (p.y > 0.0) ? rx.y : rx.x;
+    rad = min(rad, min(half_b.x, half_b.y));
+    float2 q = abs(p) - half_b + rad;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rad;
+}
+
+float sd_segment(float2 p, float2 a, float2 b)
+{
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float denom = max(dot(ba, ba), 0.0001);
+    float h = saturate(dot(pa, ba) / denom);
+    return length(pa - ba * h);
+}
+
+float3 linear_to_srgb3(float3 l)
+{
+    l = saturate(l);
+    float3 lo = l * 12.92;
+    float3 hi = 1.055 * pow(max(l, 0.00001), 1.0 / 2.4) - 0.055;
+    return (l <= 0.0031308) ? lo : hi;
+}
+
+float4 finalize_output(float4 pm_linear)
+{
+    if (enable_srgb_manual_encode > 0.5)
+    {
+        if (pm_linear.a <= 0.00001)
+            return float4(0.0, 0.0, 0.0, 0.0);
+        float3 unpremul = pm_linear.rgb / pm_linear.a;
+        float3 srgb = linear_to_srgb3(unpremul);
+        return float4(srgb * pm_linear.a, pm_linear.a);
+    }
+    return pm_linear;
+}
+
+PSInput vs_main(VSInput input)
+{
+    PSInput o;
+    float mode = input.params.w;
+
+    float2 bbox_min;
+    float2 bbox_max;
+    if (mode > 0.5 && mode < 1.5)
+    {
+        // Capsule line segment
+        float pad = input.radii.x + 2.5;
+        bbox_min = min(input.rect_ltrb.xy, input.rect_ltrb.zw) - pad;
+        bbox_max = max(input.rect_ltrb.xy, input.rect_ltrb.zw) + pad;
+    }
+    else
+    {
+        // Rounded rect + soft shadow expansion
+        float expand = max(input.params.y * 2.2 + abs(input.params.z), 1.5);
+        bbox_min = input.rect_ltrb.xy - expand;
+        bbox_max = input.rect_ltrb.zw + expand;
+    }
+
+    // Clamp expanded quad to clip rect to save fillrate
+    bbox_min = max(bbox_min, input.clip_ltrb.xy);
+    bbox_max = min(bbox_max, input.clip_ltrb.zw);
+    if (bbox_max.x < bbox_min.x || bbox_max.y < bbox_min.y)
+    {
+        bbox_max = bbox_min;
+    }
+
+    float2 px = lerp(bbox_min, bbox_max, input.quad_uv);
+    float2 ndc = float2(
+        (px.x / max(viewport_size.x, 1.0)) * 2.0 - 1.0,
+        1.0 - (px.y / max(viewport_size.y, 1.0)) * 2.0
+    );
+
+    o.position     = float4(ndc, 0.0, 1.0);
+    o.pixel_pos    = px;
+    o.rect_ltrb    = input.rect_ltrb;
+    o.clip_ltrb    = input.clip_ltrb;
+    o.radii        = input.radii;
+    o.fill_top     = input.fill_top;
+    o.fill_bottom  = input.fill_bottom;
+    o.border_color = input.border_color;
+    o.shadow_color = input.shadow_color;
+    o.params       = input.params;
+    return o;
+}
+
+float4 ps_main(PSInput input) : SV_TARGET
+{
+    float2 p = input.pixel_pos;
+
+    // 1. Per-instance physical scissor clip
+    if (p.x < input.clip_ltrb.x || p.x > input.clip_ltrb.z ||
+        p.y < input.clip_ltrb.y || p.y > input.clip_ltrb.w)
+    {
+        discard;
+    }
+
+    // 2. Optional Win10 window outer rounded corner clip
+    float win_mask = 1.0;
+    if (window_corner_radius > 0.5)
+    {
+        float2 win_half = viewport_size * 0.5;
+        float d_win = sd_rounded_box(p - win_half, win_half, window_corner_radius.xxxx);
+        win_mask = saturate(0.5 - d_win);
+        if (win_mask <= 0.001)
+            discard;
+    }
+
+    float mode = input.params.w;
+    float4 out_pm = float4(0.0, 0.0, 0.0, 0.0);
+
+    if (mode > 0.5 && mode < 1.5)
+    {
+        // Mode 1: Anti-aliased Capsule Line Segment
+        float half_w = max(input.radii.x, 0.5);
+        float d = sd_segment(p, input.rect_ltrb.xy, input.rect_ltrb.zw) - half_w;
+        float cov = saturate(0.5 - d);
+        float t = saturate((p.y - min(input.rect_ltrb.y, input.rect_ltrb.w)) /
+                           max(abs(input.rect_ltrb.w - input.rect_ltrb.y), 1.0));
+        out_pm = lerp(input.fill_top, input.fill_bottom, t) * cov;
+    }
+    else
+    {
+        // Mode 0 (Base UI) or Mode 2 (Overlay UI immune to punch-hole)
+        float2 center = 0.5 * (input.rect_ltrb.xy + input.rect_ltrb.zw);
+        float2 half_size = max(0.5 * (input.rect_ltrb.zw - input.rect_ltrb.xy), float2(0.0, 0.0));
+        float d = sd_rounded_box(p - center, half_size, input.radii);
+
+        // Soft Gaussian-like analytical drop shadow (Linear Premultiplied)
+        float shadow_blur = input.params.y;
+        if (shadow_blur > 0.25 && input.shadow_color.a > 0.001)
+        {
+            float2 shadow_p = p - float2(center.x, center.y + input.params.z);
+            float d_shadow = sd_rounded_box(shadow_p, half_size, input.radii);
+            // Smooth Gaussian bell falloff outside & around edge
+            float sigma = max(shadow_blur * 0.55, 0.5);
+            float s = max(d_shadow, 0.0) / sigma;
+            float shadow_cov = exp(-0.55 * s * s) * saturate(1.0 - max(d_shadow, 0.0) / (shadow_blur * 2.2));
+            // Suppress shadow inside opaque fill to avoid darkening semi-transparent interiors
+            float outside_shape = saturate(0.5 + d);
+            out_pm = input.shadow_color * (shadow_cov * outside_shape);
+        }
+
+        // Fill + Crisp 1px Inner Border
+        float shape_cov = saturate(0.5 - d);
+        if (shape_cov > 0.0005)
+        {
+            float grad_t = saturate((p.y - input.rect_ltrb.y) / max(half_size.y * 2.0, 1.0));
+            float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_t);
+
+            float border_w = input.params.x;
+            float4 body_pm = fill_pm;
+            if (border_w > 0.05 && input.border_color.a > 0.001)
+            {
+                // Inner border edge at d = -border_w
+                float border_mix = saturate(0.5 + (d + border_w));
+                // Composite border over fill in Linear Premultiplied space
+                float4 b = input.border_color;
+                float4 over_fill = b + fill_pm * (1.0 - b.a);
+                body_pm = lerp(fill_pm, over_fill, border_mix);
+            }
+
+            float4 shape_pm = body_pm * shape_cov;
+            // Composite shape over shadow in Linear Premultiplied space
+            out_pm = shape_pm + out_pm * (1.0 - shape_pm.a);
+        }
+    }
+
+    // 3. Punch-out transparent viewport hole for local HTTRANSPARENT pass-through lab (Mode < 1.9)
+    if (punch_hole_params.y > 0.5 && mode < 1.9)
+    {
+        float2 hole_center = 0.5 * (punch_hole_ltrb.xy + punch_hole_ltrb.zw);
+        float2 hole_half = max(0.5 * (punch_hole_ltrb.zw - punch_hole_ltrb.xy) - 0.5, float2(0.0, 0.0));
+        float hole_rad = max(punch_hole_params.x - 0.5, 0.0);
+        float d_hole = sd_rounded_box(p - hole_center, hole_half, hole_rad.xxxx);
+        // Inside hole (d_hole < -0.5) -> hole_keep = 0 -> alpha = 0 (true DirectComposition desktop see-through!)
+        float hole_keep = saturate(0.5 + d_hole);
+        out_pm *= hole_keep;
+    }
+
+    out_pm *= win_mask;
+    if (out_pm.a <= 0.0004)
+        discard;
+
+    return finalize_output(out_pm);
+}

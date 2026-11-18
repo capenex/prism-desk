@@ -1,0 +1,138 @@
+# Prism-Desk Theme Token Specification
+# Theme: Ink Night (墨夜纯读 · 首选深色系)
+# Baseline: ui-aesthetic-baseline (纯色护眼深灰 + 低眩光柔和字色 + 克制雾蓝单色点缀)
+
+[meta]
+id = "ink-night"
+name = "Ink Night"
+display_name_zh = "墨夜纯读"
+mode = "dark"
+schema_version = 1
+
+[palette]
+# 背景层级：纯色护眼深灰底 + 微抬升浮卡，拒绝纯黑 #000000 高反差眩光
+bg_canvas = "#16181D"
+bg_card = "#1B1E25"
+bg_elevated = "#21252E"
+bg_subtle = "#20242D"
+bg_hover = "#262B36"
+bg_pressed = "#2E3442"
+bg_code_inline = "#252934"
+bg_code_block = "#13151A"
+bg_scrim = "#090B0E99"
+
+# 强调色：克制雾蓝单色点缀
+accent_primary = "#7AA2F7"
+accent_hover = "#89B4FA"
+accent_pressed = "#5D87E0"
+accent_subtle = "#1F2940"
+accent_muted = "#2B3B5E"
+accent_on_primary = "#111318"
+
+# 边框梯度：暗调清晰分界线，不发光、不抢正文焦点
+border_subtle = "#252932"
+border_default = "#2E3440"
+border_strong = "#434C5E"
+border_focus = "#7AA2F7"
+border_table_heavy = "#D8DCE3"
+border_table_mid = "#4C566A"
+
+# 多级字色：低眩光柔和主字色 #D8DCE3，长时间夜间阅读不刺眼
+text_primary = "#D8DCE3"
+text_secondary = "#A6B0C0"
+text_muted = "#758094"
+text_disabled = "#4E5666"
+text_code_inline = "#C8D0E0"
+text_link = "#7AA2F7"
+text_inverse = "#16181D"
+
+# 语义状态色（暗底柔和校准）
+status_success = "#73DACA"
+status_warning = "#E0AF68"
+status_danger = "#F7768E"
+status_info = "#7AA2F7"
+
+[radii]
+none = 0.0
+xs = 4.0
+sm = 6.0
+md = 10.0
+lg = 14.0
+xl = 18.0
+pill = 999.0
+
+[layout]
+toolbar_height_px = 46.0
+reading_measure_px = 820.0
+container_padding_x_px = 32.0
+border_width_px = 1.0
+sdf_aa_feather_px = 1.0
+
+[motion]
+# 二阶阻尼弹簧默认物理参数：m * x'' + c * x' + k * (x - x_target) = 0
+# 临界阻尼比 zeta ≈ 0.96，夜间低帧扰动、快速静止进入 0% CPU 休眠
+mass = 1.0
+stiffness = 340.0
+damping = 35.5
+rest_displacement_px = 0.05
+rest_velocity_px_per_sec = 0.20
+
+[motion.presets.micro_hover]
+mass = 1.0
+stiffness = 480.0
+damping = 42.0
+
+[motion.presets.panel_transition]
+mass = 1.0
+stiffness = 280.0
+damping = 32.0
+
+[motion.presets.gentle_settle]
+mass = 1.0
+stiffness = 210.0
+damping = 28.5
+
+[typography]
+# 严禁默认直落生硬 Microsoft YaHei；优先高辨识度西文 + 现代黑体回退栈
+font_stack_ui = [
+  "Atkinson Hyperlegible Next",
+  "Atkinson Hyperlegible",
+  "Noto Sans SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+  "Source Han Sans SC",
+  "PingFang SC",
+  "Segoe UI",
+]
+font_stack_reading = [
+  "Atkinson Hyperlegible Next",
+  "Literata",
+  "Noto Serif SC",
+  "LXGW WenKai",
+  "Noto Sans SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+]
+font_stack_mono = [
+  "Atkinson Hyperlegible Mono",
+  "JetBrains Mono",
+  "Cascadia Mono",
+  "Consolas",
+  "Noto Sans SC",
+]
+
+ui_font_size_px = 14.0
+body_font_size_px = 17.5
+table_min_font_size_px = 15.0
+code_font_size_px = 14.5
+line_height_ui = 1.45
+line_height_body = 1.80
+letter_spacing_zh_em = 0.025
+line_break_mode = "strict"
+cjk_autospace = true
+
+[effects]
+backdrop_blur = false
+neon_glow = false
+shadow_elevation_sm = "0 1px 2px rgba(0, 0, 0, 0.28)"
+shadow_elevation_md = "0 8px 24px rgba(0, 0, 0, 0.36)"

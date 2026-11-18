@@ -1,0 +1,11 @@
+[package]
+name = "prism-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L0 pure math, units, pixel-snapped geometry, linear color, and 2nd-order spring physics"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]

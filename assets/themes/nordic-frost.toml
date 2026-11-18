@@ -1,0 +1,138 @@
+# Prism-Desk Theme Token Specification
+# Theme: Nordic Frost (北欧冷雾 · 首选浅色系)
+# Baseline: ui-aesthetic-baseline (克制、护眼、高结构感，零毛玻璃与霓虹光污染)
+
+[meta]
+id = "nordic-frost"
+name = "Nordic Frost"
+display_name_zh = "北欧冷雾"
+mode = "light"
+schema_version = 1
+
+[palette]
+# 背景层级：冷雾灰白底 + 纯白浮卡
+bg_canvas = "#F1F5F9"
+bg_card = "#FFFFFF"
+bg_elevated = "#FFFFFF"
+bg_subtle = "#E8EEF5"
+bg_hover = "#E2E8F0"
+bg_pressed = "#CBD5E1"
+bg_code_inline = "#E2E8F0"
+bg_code_block = "#F8FAFC"
+bg_scrim = "#0F172A59"
+
+# 强调色：冰川蓝点缀
+accent_primary = "#0284C7"
+accent_hover = "#0369A1"
+accent_pressed = "#075985"
+accent_subtle = "#E0F2FE"
+accent_muted = "#BAE6FD"
+accent_on_primary = "#FFFFFF"
+
+# 边框梯度：干净高结构感细线
+border_subtle = "#E2E8F0"
+border_default = "#CBD5E1"
+border_strong = "#94A3B8"
+border_focus = "#0284C7"
+border_table_heavy = "#0F172A"
+border_table_mid = "#64748B"
+
+# 多级字色：高对比层次且避免死黑刺眼
+text_primary = "#0F172A"
+text_secondary = "#334155"
+text_muted = "#64748B"
+text_disabled = "#94A3B8"
+text_code_inline = "#1E293B"
+text_link = "#0284C7"
+text_inverse = "#F8FAFC"
+
+# 语义状态色（低饱和克制调校）
+status_success = "#0D9488"
+status_warning = "#D97706"
+status_danger = "#DC2626"
+status_info = "#0284C7"
+
+[radii]
+none = 0.0
+xs = 4.0
+sm = 6.0
+md = 10.0
+lg = 14.0
+xl = 18.0
+pill = 999.0
+
+[layout]
+toolbar_height_px = 46.0
+reading_measure_px = 820.0
+container_padding_x_px = 32.0
+border_width_px = 1.0
+sdf_aa_feather_px = 1.0
+
+[motion]
+# 二阶阻尼弹簧默认物理参数：m * x'' + c * x' + k * (x - x_target) = 0
+# 临界阻尼比 zeta = c / (2 * sqrt(m * k)) ≈ 0.96，干脆利落不拖泥带水、无果冻回弹过冲
+mass = 1.0
+stiffness = 340.0
+damping = 35.5
+rest_displacement_px = 0.05
+rest_velocity_px_per_sec = 0.20
+
+[motion.presets.micro_hover]
+mass = 1.0
+stiffness = 480.0
+damping = 42.0
+
+[motion.presets.panel_transition]
+mass = 1.0
+stiffness = 280.0
+damping = 32.0
+
+[motion.presets.gentle_settle]
+mass = 1.0
+stiffness = 210.0
+damping = 28.5
+
+[typography]
+# 严禁默认直落生硬 Microsoft YaHei；优先高辨识度西文 + 现代黑体回退栈
+font_stack_ui = [
+  "Atkinson Hyperlegible Next",
+  "Atkinson Hyperlegible",
+  "Noto Sans SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+  "Source Han Sans SC",
+  "PingFang SC",
+  "Segoe UI",
+]
+font_stack_reading = [
+  "Atkinson Hyperlegible Next",
+  "Literata",
+  "Noto Serif SC",
+  "LXGW WenKai",
+  "Noto Sans SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+]
+font_stack_mono = [
+  "Atkinson Hyperlegible Mono",
+  "JetBrains Mono",
+  "Cascadia Mono",
+  "Consolas",
+  "Noto Sans SC",
+]
+
+ui_font_size_px = 14.0
+body_font_size_px = 17.5
+table_min_font_size_px = 15.0
+code_font_size_px = 14.5
+line_height_ui = 1.45
+line_height_body = 1.80
+letter_spacing_zh_em = 0.025
+line_break_mode = "strict"
+cjk_autospace = true
+
+[effects]
+backdrop_blur = false
+neon_glow = false
+shadow_elevation_sm = "0 1px 2px rgba(15, 23, 42, 0.05)"
+shadow_elevation_md = "0 6px 18px rgba(15, 23, 42, 0.06)"

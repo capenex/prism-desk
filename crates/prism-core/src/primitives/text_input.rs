@@ -1,0 +1,101 @@
+//! 原语 3：TextInput（单行纯文本输入框、选区、剪贴板、Undo 栈、底层真实中文 IME 坐标实时上报）
+
+use crate::context::WidgetId;
+use crate::primitives::Element;
+use prism_math::{Color, LogicalPx};
+
+#[derive(Debug, Clone)]
+pub struct TextInput {
+    pub id: WidgetId,
+    pub placeholder: String,
+    pub default_value: String,
+    pub font_size: LogicalPx,
+    pub height: LogicalPx,
+    pub width: Option<LogicalPx>,
+    pub flex_grow: f32,
+    pub radius: LogicalPx,
+    pub bg: Color,
+    pub border_color: Color,
+    pub border_focus_color: Color,
+    pub text_color: Color,
+    pub placeholder_color: Color,
+    pub selection_bg: Color,
+    pub caret_color: Color,
+}
+
+impl TextInput {
+    pub fn new(id: WidgetId) -> Self {
+        Self {
+            id,
+            placeholder: String::new(),
+            default_value: String::new(),
+            font_size: LogicalPx(14.5),
+            height: LogicalPx(38.0),
+            width: None,
+            flex_grow: 0.0,
+            radius: LogicalPx(8.0),
+            bg: Color::WHITE,
+            border_color: Color::from_rgba8(203, 213, 225, 255),
+            border_focus_color: Color::from_rgba8(2, 132, 199, 255),
+            text_color: Color::from_rgba8(15, 23, 42, 255),
+            placeholder_color: Color::from_rgba8(148, 163, 184, 255),
+            selection_bg: Color::from_rgba8(2, 132, 199, 56),
+            caret_color: Color::from_rgba8(2, 132, 199, 255),
+        }
+    }
+
+    pub fn placeholder(mut self, p: impl Into<String>) -> Self {
+        self.placeholder = p.into();
+        self
+    }
+
+    pub fn default_value(mut self, v: impl Into<String>) -> Self {
+        self.default_value = v.into();
+        self
+    }
+
+    pub fn font_size(mut self, px: f32) -> Self {
+        self.font_size = LogicalPx(px);
+        self
+    }
+
+    pub fn height(mut self, px: f32) -> Self {
+        self.height = LogicalPx(px);
+        self
+    }
+
+    pub fn width(mut self, px: f32) -> Self {
+        self.width = Some(LogicalPx(px));
+        self
+    }
+
+    pub fn flex_grow(mut self, g: f32) -> Self {
+        self.flex_grow = g;
+        self
+    }
+
+    pub fn style_colors(
+        mut self,
+        bg: Color,
+        border: Color,
+        border_focus: Color,
+        text: Color,
+        placeholder: Color,
+        caret: Color,
+    ) -> Self {
+        self.bg = bg;
+        self.border_color = border;
+        self.border_focus_color = border_focus;
+        self.text_color = text;
+        self.placeholder_color = placeholder;
+        self.caret_color = caret;
+        self.selection_bg = caret.with_alpha(0.22);
+        self
+    }
+}
+
+impl From<TextInput> for Element {
+    fn from(ti: TextInput) -> Self {
+        Element::TextInput(ti)
+    }
+}

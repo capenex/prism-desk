@@ -1,0 +1,224 @@
+//! 原语 1：Div（Flex 容器 + 圆角/描边/柔和阴影/渐变背景 + 局部鼠标穿透开关 + 事件）
+
+use crate::context::WidgetId;
+use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle};
+use prism_math::{Color, Corners, Edges, LogicalPx};
+use prism_platform_win32::CursorIcon;
+
+#[derive(Clone)]
+pub struct Div {
+    pub id: Option<WidgetId>,
+    pub layout: LayoutBoxStyle,
+    pub bg_top: Option<Color>,
+    pub bg_bottom: Option<Color>,
+    pub corners: Corners<LogicalPx>,
+    pub border_width: LogicalPx,
+    pub border_color: Color,
+    pub shadow_blur: LogicalPx,
+    pub shadow_offset_y: LogicalPx,
+    pub shadow_color: Color,
+    pub clip_children: bool,
+    pub cursor: CursorIcon,
+    pub action_tag: Option<u32>,
+    pub caption_interactive: bool,
+    /// 开启后该容器成为局部鼠标穿透镂空孔洞（DirectComposition alpha=0 + Win32 HTTRANSPARENT）
+    pub passthrough_hole: bool,
+    pub immune_to_punch_hole: bool,
+    pub children: Vec<Element>,
+}
+
+impl Default for Div {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Div {
+    pub fn new() -> Self {
+        Self {
+            id: None,
+            layout: LayoutBoxStyle::default(),
+            bg_top: None,
+            bg_bottom: None,
+            corners: Corners::<LogicalPx>::ZERO,
+            border_width: LogicalPx::ZERO,
+            border_color: Color::TRANSPARENT,
+            shadow_blur: LogicalPx::ZERO,
+            shadow_offset_y: LogicalPx::ZERO,
+            shadow_color: Color::TRANSPARENT,
+            clip_children: false,
+            cursor: CursorIcon::Default,
+            action_tag: None,
+            caption_interactive: false,
+            passthrough_hole: false,
+            immune_to_punch_hole: false,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn row() -> Self {
+        Self::new().direction(Axis::Row)
+    }
+
+    pub fn col() -> Self {
+        Self::new().direction(Axis::Column)
+    }
+
+    pub fn id(mut self, id: WidgetId) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    pub fn direction(mut self, dir: Axis) -> Self {
+        self.layout.direction = dir;
+        self
+    }
+
+    pub fn justify(mut self, j: Justify) -> Self {
+        self.layout.justify = j;
+        self
+    }
+
+    pub fn align(mut self, a: Align) -> Self {
+        self.layout.align = a;
+        self
+    }
+
+    pub fn gap(mut self, px: f32) -> Self {
+        self.layout.gap = LogicalPx(px);
+        self
+    }
+
+    pub fn flex_grow(mut self, g: f32) -> Self {
+        self.layout.flex_grow = g;
+        self
+    }
+
+    pub fn flex_shrink(mut self, s: f32) -> Self {
+        self.layout.flex_shrink = s;
+        self
+    }
+
+    pub fn width(mut self, px: f32) -> Self {
+        self.layout.width = Some(LogicalPx(px));
+        self
+    }
+
+    pub fn height(mut self, px: f32) -> Self {
+        self.layout.height = Some(LogicalPx(px));
+        self
+    }
+
+    pub fn width_full(mut self) -> Self {
+        self.layout.width_percent = Some(1.0);
+        self
+    }
+
+    pub fn height_full(mut self) -> Self {
+        self.layout.height_percent = Some(1.0);
+        self
+    }
+
+    pub fn min_width(mut self, px: f32) -> Self {
+        self.layout.min_width = Some(LogicalPx(px));
+        self
+    }
+
+    pub fn min_height(mut self, px: f32) -> Self {
+        self.layout.min_height = Some(LogicalPx(px));
+        self
+    }
+
+    pub fn padding(mut self, edges: Edges<LogicalPx>) -> Self {
+        self.layout.padding = edges;
+        self
+    }
+
+    pub fn padding_xy(mut self, x: f32, y: f32) -> Self {
+        self.layout.padding = Edges::xy_px(x, y);
+        self
+    }
+
+    pub fn padding_all(mut self, p: f32) -> Self {
+        self.layout.padding = Edges::all_px(p);
+        self
+    }
+
+    pub fn bg(mut self, c: Color) -> Self {
+        self.bg_top = Some(c);
+        self.bg_bottom = Some(c);
+        self
+    }
+
+    pub fn bg_gradient(mut self, top: Color, bottom: Color) -> Self {
+        self.bg_top = Some(top);
+        self.bg_bottom = Some(bottom);
+        self
+    }
+
+    pub fn radius(mut self, r: f32) -> Self {
+        self.corners = Corners::all_px(r);
+        self
+    }
+
+    pub fn corners(mut self, c: Corners<LogicalPx>) -> Self {
+        self.corners = c;
+        self
+    }
+
+    pub fn border(mut self, width_px: f32, color: Color) -> Self {
+        self.border_width = LogicalPx(width_px);
+        self.border_color = color;
+        self
+    }
+
+    pub fn shadow(mut self, blur_px: f32, offset_y_px: f32, color: Color) -> Self {
+        self.shadow_blur = LogicalPx(blur_px);
+        self.shadow_offset_y = LogicalPx(offset_y_px);
+        self.shadow_color = color;
+        self
+    }
+
+    pub fn clip(mut self) -> Self {
+        self.clip_children = true;
+        self
+    }
+
+    pub fn on_click(mut self, id: WidgetId, action_tag: u32) -> Self {
+        self.id = Some(id);
+        self.action_tag = Some(action_tag);
+        self.cursor = CursorIcon::Pointer;
+        self
+    }
+
+    pub fn caption_interactive(mut self) -> Self {
+        self.caption_interactive = true;
+        self
+    }
+
+    pub fn passthrough_hole(mut self, enabled: bool) -> Self {
+        self.passthrough_hole = enabled;
+        self
+    }
+
+    pub fn immune_to_punch_hole(mut self, immune: bool) -> Self {
+        self.immune_to_punch_hole = immune;
+        self
+    }
+
+    pub fn child(mut self, el: impl Into<Element>) -> Self {
+        self.children.push(el.into());
+        self
+    }
+
+    pub fn children_iter(mut self, iter: impl IntoIterator<Item = Element>) -> Self {
+        self.children.extend(iter);
+        self
+    }
+}
+
+impl From<Div> for Element {
+    fn from(d: Div) -> Self {
+        Element::Div(d)
+    }
+}

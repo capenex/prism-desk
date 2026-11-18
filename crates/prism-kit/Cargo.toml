@@ -1,0 +1,13 @@
+[package]
+name = "prism-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "L3 aesthetic stateless UI component recipes built strictly from the 6 frozen primitives"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+prism-math.workspace = true
+prism-core.workspace = true
