@@ -9,6 +9,7 @@ members = [
     "crates/prism-kit",
     "apps/prism-mvp",
     "apps/lumina-md",
+    "apps/prism-agent",
 ]
 
 [workspace.package]

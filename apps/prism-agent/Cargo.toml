@@ -1,0 +1,16 @@
+[package]
+name = "prism-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prism Coder — Lightweight Pure-GPU Desktop Coding Agent"
+
+[[bin]]
+name = "prism-agent"
+path = "src/main.rs"
+
+[dependencies]
+prism-math.workspace = true
+prism-core.workspace = true
+prism-kit.workspace = true
+prism-webview-bridge.workspace = true

@@ -93,6 +93,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-agent"
+version = "0.1.0"
+dependencies = [
+ "prism-core",
+ "prism-kit",
+ "prism-math",
+ "prism-webview-bridge",
+]
+
+[[package]]
 name = "prism-core"
 version = "0.1.0"
 dependencies = [
