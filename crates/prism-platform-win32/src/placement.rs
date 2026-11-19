@@ -10,7 +10,6 @@ use windows::Win32::Foundation::{ HWND, LPARAM, RECT };
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, SetWindowPos, ShowWindow, SW_MAXIMIZE,
     SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, WINDOWPLACEMENT,
@@ -267,7 +266,7 @@ pub fn sanitize_and_clamp_placement(
         let ih = (iy1 - iy0).max(0);
         if iw >= MIN_VISIBLE_SPAN_PX && ih >= MIN_VISIBLE_SPAN_PX {
             let area = i64::from(iw) * i64::from(ih);
-            if best_mon.map_or(true, |(_, prev_area)| area > prev_area) {
+            if best_mon.is_none_or(|(_, prev_area)| area > prev_area) {
                 best_mon = Some((*mon, area));
             }
         }
@@ -334,9 +333,7 @@ unsafe extern "system" fn enum_monitors_proc(
         ..Default::default()
     };
     if unsafe { GetMonitorInfoW(hmonitor, &mut mi) }.as_bool() {
-        let mut dpi_x = DEFAULT_DPI;
-        let mut dpi_y = DEFAULT_DPI;
-        let _ = unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+        let dpi_x = crate::window::dpi::get_dpi_for_monitor(hmonitor);
         out.push(MonitorWorkArea {
             left: mi.rcWork.left,
             top: mi.rcWork.top,
@@ -387,7 +384,7 @@ pub fn capture_window_placement(hwnd_raw: isize) -> Result<WindowPlacementState,
         }
     }
 
-    let raw_dpi = unsafe { GetDpiForWindow(hwnd) };
+    let raw_dpi = crate::window::dpi::get_dpi_for_window(hwnd);
     let dpi = sanitize_dpi(raw_dpi);
     let width = (rc.right - rc.left).max(1);
     let height = (rc.bottom - rc.top).max(1);

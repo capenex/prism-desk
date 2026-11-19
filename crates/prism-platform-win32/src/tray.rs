@@ -12,7 +12,6 @@ use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, MonitorFromPoint, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, HGDIOBJ, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
@@ -308,14 +307,12 @@ pub fn screen_physical_to_logical(
 pub fn query_cursor_screen_coords() -> (Point<PhysicalPx>, Point<LogicalPx>, ScaleFactor) {
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
-    let mut dpi_x = DEFAULT_DPI;
-    let mut dpi_y = DEFAULT_DPI;
-    unsafe {
-        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        if !hmon.is_invalid() {
-            let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        }
-    }
+    let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
+    let dpi_x = if !hmon.is_invalid() {
+        crate::window::dpi::get_dpi_for_monitor(hmon)
+    } else {
+        DEFAULT_DPI
+    };
     screen_physical_to_logical(pt.x, pt.y, dpi_x)
 }
 
@@ -386,7 +383,12 @@ fn create_hicon_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<HICON,
 
     unsafe {
         let dst = core::slice::from_raw_parts_mut(bits_ptr as *mut u8, expected);
-        for (src_px, dst_px) in rgba.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        for (src_px, dst_px) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+        {
             dst_px[0] = src_px[2]; // B
             dst_px[1] = src_px[1]; // G
             dst_px[2] = src_px[0]; // R

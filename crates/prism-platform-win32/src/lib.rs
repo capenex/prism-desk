@@ -1,3 +1,4 @@
+#[allow(clippy::chunks_exact_to_as_chunks)]
 pub mod clipboard;
 pub mod drop_target;
 pub mod event;
@@ -14,7 +15,7 @@ pub use clipboard::{read_clipboard, write_clipboard, ClipboardError, ClipboardSe
 pub use drop_target::{DropTargetError, OleScopeGuard, WindowDropTarget, WM_PRISM_DROP_NOTIFY};
 pub use event::{
     CursorIcon, FrameSchedule, HitTestRegions, KeyCode, Modifiers, MouseButton, PlatformEvent,
-    RawWindowHandle, WindowCommand,
+    RawWindowHandle, WindowCommand, WindowEvent,
 };
 pub use hotkey::{decode_wm_hotkey, GlobalHotkeyRegistry, HotkeyError};
 pub use placement::{
@@ -34,6 +35,6 @@ pub use tray::{
     TrayIconHost, TrayInteraction, WM_PRISM_TRAY,
 };
 pub use window::{
-    enable_per_monitor_v2_dpi, install_crash_hook, log_diagnostic_error, run_window_loop,
-    FrameOutput, WindowConfig,
+    enable_per_monitor_v2_dpi, install_crash_hook, log_diagnostic_error, query_system_theme,
+    run_window_loop, FrameOutput, SystemThemeInfo, WindowConfig,
 };
