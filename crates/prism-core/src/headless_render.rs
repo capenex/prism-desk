@@ -133,6 +133,7 @@ pub fn render_element_with_backdrop_headless_png(
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+    let layout_start = std::time::Instant::now();
     let mut artifacts = pipe.evaluate_and_emit(
         root,
         vp,
@@ -154,6 +155,7 @@ pub fn render_element_with_backdrop_headless_png(
             &mut artifacts,
         );
     }
+    let layout_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
     emit_window_outer_chrome_border(vp, scale, false, !overlays.is_empty(), ctx, &mut scene);
     if ctx.inspector_open {
         let tel = RendererTelemetry {
@@ -183,7 +185,12 @@ pub fn render_element_with_backdrop_headless_png(
             device_recovery_count: 0,
             resolved_fonts: text_engine.resolved_font_summary(),
         };
-        emit_f12_inspector_overlay(&artifacts.inspector_boxes, vp, scale, 0.21, &tel, &mut scene);
+        let hud_metrics = EngineFrameMetrics {
+            frame_build_ms: 0.21,
+            layout_ms,
+            ..Default::default()
+        };
+        emit_f12_inspector_overlay(&artifacts.inspector_boxes, vp, scale, &hud_metrics, &tel, &mut scene);
     }
     save_headless_png(out_path, &scene, width, height, scale, force_warp)
 }
@@ -200,6 +207,8 @@ pub fn render_app_headless_png<A: PrismApplication>(
 ) -> Result<(), String> {
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
     let backdrop = app.backdrop(ctx);
+    // Phase 2 合流后透传 click_pulse 至离屏场景
+    let _ = app.click_pulse(ctx);
     let metrics = EngineFrameMetrics {
         draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,

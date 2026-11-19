@@ -1,5 +1,6 @@
 //! `TextInput` 原语布局与图元发射子模块（支持 Base 与 Overlay 双渲染层）
 
+use super::compositor::CompositorState;
 use super::{LayoutFrameArtifacts, LayoutPipeline};
 use crate::context::{char_to_byte_idx, UiContext, WidgetId};
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
@@ -20,6 +21,7 @@ impl LayoutPipeline {
         phys_rect: Rect<PhysicalPx>,
         clip_phys: Rect<PhysicalPx>,
         scale: ScaleFactor,
+        comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
@@ -49,6 +51,8 @@ impl LayoutPipeline {
         let is_focused = ctx.is_focused(ti.id);
         let is_borderless =
             ti.borderless || (ti.border_color.a <= 0.001 && ti.border_focus_color.a <= 0.001);
+        let eff_bg = comp.modulate_color(ti.bg);
+        let eff_radius = comp.scale_length(ti.radius);
 
         // 无边框模式绝对不绘制内框描边与焦点内阴影；仅在非 `.borderless()` 且存在非透明底色时绘制纯底色
         if !is_borderless {
@@ -57,33 +61,38 @@ impl LayoutPipeline {
                 if is_focused { 1.0 } else { 0.0 },
                 prism_math::SpringConfig::MICRO_HOVER,
             );
-            let border_c = ti.border_color.lerp_linear(ti.border_focus_color, focus_t);
-            let border_w = PhysicalPx::snap_stroke_width(LogicalPx(1.0 + 0.6 * focus_t), scale);
-            let radii = Corners::all(ti.radius).to_physical_clamped(scale, phys_rect);
+            let border_c =
+                comp.modulate_color(ti.border_color.lerp_linear(ti.border_focus_color, focus_t));
+            let border_w = PhysicalPx::snap_stroke_width(
+                comp.scale_length(LogicalPx(1.0 + 0.6 * focus_t)),
+                scale,
+            );
+            let radii = Corners::all(eff_radius).to_physical_clamped(scale, phys_rect);
+            let shadow_c = comp.modulate_color(ti.border_focus_color.with_alpha(0.14 * focus_t));
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: phys_rect,
                 clip: clip_phys,
                 radii,
-                fill_top: ti.bg,
-                fill_bottom: ti.bg,
+                fill_top: eff_bg,
+                fill_bottom: eff_bg,
                 border_color: border_c,
                 border_width: border_w,
-                shadow_color: ti.border_focus_color.with_alpha(0.14 * focus_t),
-                shadow_blur: PhysicalPx(6.0 * scale.0 * focus_t),
+                shadow_color: shadow_c,
+                shadow_blur: PhysicalPx(6.0 * comp.scale * scale.0 * focus_t),
                 shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
                 ..Default::default()
             });
-        } else if !ti.borderless && ti.bg.a > 0.001 {
-            let radii = Corners::all(ti.radius).to_physical_clamped(scale, phys_rect);
+        } else if !ti.borderless && eff_bg.a > 0.001 {
+            let radii = Corners::all(eff_radius).to_physical_clamped(scale, phys_rect);
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: phys_rect,
                 clip: clip_phys,
                 radii,
-                fill_top: ti.bg,
-                fill_bottom: ti.bg,
+                fill_top: eff_bg,
+                fill_bottom: eff_bg,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
                 shadow_color: Color::TRANSPARENT,
@@ -94,7 +103,7 @@ impl LayoutPipeline {
             });
         }
 
-        let pad_x = 12.0f32;
+        let pad_x = 12.0f32 * comp.scale;
         let inner_logical = Rect::<LogicalPx>::from_xywh(
             logical_rect.x.0 + pad_x,
             logical_rect.y.0 + 1.0,
@@ -184,13 +193,14 @@ impl LayoutPipeline {
                     text_size.height.0 + 2.0,
                 )
                 .snap_to_pixel(scale);
+                let sel_color = comp.modulate_color(ti.selection_bg);
                 scene.sdf_rects.push(SdfRectPrimitive {
                     layer,
                     rect: sel_rect,
                     clip: inner_clip,
                     radii: Corners::all(LogicalPx(3.0)).to_physical_clamped(scale, sel_rect),
-                    fill_top: ti.selection_bg,
-                    fill_bottom: ti.selection_bg,
+                    fill_top: sel_color,
+                    fill_bottom: sel_color,
                     border_color: Color::TRANSPARENT,
                     border_width: PhysicalPx::ZERO,
                     immune_to_punch_hole: is_overlay,
@@ -216,13 +226,14 @@ impl LayoutPipeline {
                 2.0,
             )
             .snap_to_pixel(scale);
+            let ul_color = comp.modulate_color(ti.caret_color);
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: ul_rect,
                 clip: inner_clip,
                 radii: Corners::<PhysicalPx>::ZERO,
-                fill_top: ti.caret_color,
-                fill_bottom: ti.caret_color,
+                fill_top: ul_color,
+                fill_bottom: ul_color,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
@@ -242,7 +253,7 @@ impl LayoutPipeline {
                     text: ti.placeholder.clone(),
                     font_role: FontRole::UiRegular,
                     logical_font_size: ti.font_size,
-                    color: ti.placeholder_color,
+                    color: comp.modulate_color(ti.placeholder_color),
                     max_logical_width: Some(inner_logical.width),
                     ellipsis: true,
                 });
@@ -260,7 +271,7 @@ impl LayoutPipeline {
                 text: display_text,
                 font_role: FontRole::UiRegular,
                 logical_font_size: ti.font_size,
-                color: ti.text_color,
+                color: comp.modulate_color(ti.text_color),
                 max_logical_width: None,
                 ellipsis: false,
             });
@@ -279,13 +290,14 @@ impl LayoutPipeline {
             if state.blink_visible {
                 let mut caret_phys = caret_logical.snap_to_pixel(scale);
                 caret_phys.width = PhysicalPx((1.6 * scale.0).round().max(2.0));
+                let caret_c = comp.modulate_color(ti.caret_color);
                 scene.sdf_rects.push(SdfRectPrimitive {
                     layer,
                     rect: caret_phys,
                     clip: inner_clip,
                     radii: Corners::<PhysicalPx>::ZERO,
-                    fill_top: ti.caret_color,
-                    fill_bottom: ti.caret_color,
+                    fill_top: caret_c,
+                    fill_bottom: caret_c,
                     border_color: Color::TRANSPARENT,
                     border_width: PhysicalPx::ZERO,
                     immune_to_punch_hole: is_overlay,

@@ -181,6 +181,23 @@ pub fn emit_image_svg_on_layer(
     scale: ScaleFactor,
     scene: &mut ScenePrimitiveList,
 ) {
+    emit_image_svg_on_layer_with_opacity(img, layer, logical_rect, clip_phys, scale, 1.0, scene);
+}
+
+/// 按指定渲染层与级联不透明度发射矢量图标、内联 SVG 或 WIC 位图（同步调制 `color_pm` 4 通道与矢量图标 alpha）。
+pub fn emit_image_svg_on_layer_with_opacity(
+    img: &ImageSvg,
+    layer: PaintLayer,
+    logical_rect: Rect<LogicalPx>,
+    clip_phys: Rect<PhysicalPx>,
+    scale: ScaleFactor,
+    opacity_mul: f32,
+    scene: &mut ScenePrimitiveList,
+) {
+    let mul = opacity_mul.clamp(0.0, 1.0);
+    if mul <= 0.004 {
+        return;
+    }
     let phys_rect = logical_rect.snap_to_pixel(scale);
     if phys_rect.width.0 < 1.0 || phys_rect.height.0 < 1.0 {
         return;
@@ -189,17 +206,9 @@ pub fn emit_image_svg_on_layer(
     let target_h = (phys_rect.height.0.round() as u32).max(1);
 
     match &img.source {
-        ImageSource::RgbaBitmap {
-            cache_key,
-            width_px,
-            height_px,
-            pixels,
-            opacity,
-        } => {
-            let op = opacity.clamp(0.0, 1.0);
-            if op <= 0.001 {
-                return;
-            }
+        ImageSource::RgbaBitmap { cache_key, width_px, height_px, pixels, opacity } => {
+            let op = (opacity.clamp(0.0, 1.0) * mul).clamp(0.0, 1.0);
+            if op <= 0.001 { return; }
             scene.bitmaps.push(RasterBitmapPrimitive {
                 layer,
                 cache_key: sanitize_bitmap_atlas_key(*cache_key),
@@ -215,57 +224,30 @@ pub fn emit_image_svg_on_layer(
             });
         }
         ImageSource::EncodedImage { bytes, opacity } => {
-            let op = opacity.clamp(0.0, 1.0);
-            if op <= 0.001 || bytes.is_empty() {
-                return;
-            }
+            let op = (opacity.clamp(0.0, 1.0) * mul).clamp(0.0, 1.0);
+            if op <= 0.001 || bytes.is_empty() { return; }
             let target_sz = Some((target_w, target_h));
-            let key = compute_image_atlas_key(bytes, target_sz);
             scene.bitmaps.push(RasterBitmapPrimitive {
                 layer,
-                cache_key: key,
+                cache_key: compute_image_atlas_key(bytes, target_sz),
                 dst_rect: phys_rect,
                 clip: clip_phys,
                 color_pm: [op, op, op, op],
-                source: BitmapSourceData::EncodedBytes {
-                    bytes: bytes.clone(),
-                    target_size_px: target_sz,
-                },
+                source: BitmapSourceData::EncodedBytes { bytes: bytes.clone(), target_size_px: target_sz },
             });
         }
-        ImageSource::InlineSvg {
-            svg_xml,
-            tint,
-            opacity,
-        } => {
-            let op = opacity.clamp(0.0, 1.0);
-            if op <= 0.001 || svg_xml.is_empty() {
-                return;
-            }
-            let (spec, color_pm) = match tint {
+        ImageSource::InlineSvg { svg_xml, tint, opacity } => {
+            let op = (opacity.clamp(0.0, 1.0) * mul).clamp(0.0, 1.0);
+            if op <= 0.001 || svg_xml.is_empty() { return; }
+            let (tint_rgba, color_pm) = match tint {
                 Some(t_col) => {
                     let effective = t_col.with_alpha((t_col.a * op).clamp(0.0, 1.0));
-                    if effective.a <= 0.001 {
-                        return;
-                    }
-                    (
-                        SvgRasterSpec {
-                            target_width_px: target_w,
-                            target_height_px: target_h,
-                            tint_rgba: Some([255, 255, 255, 255]),
-                        },
-                        effective.to_premultiplied_linear_array(),
-                    )
+                    if effective.a <= 0.001 { return; }
+                    (Some([255, 255, 255, 255]), effective.to_premultiplied_linear_array())
                 }
-                None => (
-                    SvgRasterSpec {
-                        target_width_px: target_w,
-                        target_height_px: target_h,
-                        tint_rgba: None,
-                    },
-                    [op, op, op, op],
-                ),
+                None => (None, [op, op, op, op]),
             };
+            let spec = SvgRasterSpec { target_width_px: target_w, target_height_px: target_h, tint_rgba };
             let key = compute_svg_atlas_key(svg_xml, &spec);
             scene.bitmaps.push(RasterBitmapPrimitive {
                 layer,
@@ -273,14 +255,13 @@ pub fn emit_image_svg_on_layer(
                 dst_rect: phys_rect,
                 clip: clip_phys,
                 color_pm,
-                source: BitmapSourceData::InlineSvg {
-                    svg_xml: svg_xml.clone(),
-                    spec,
-                },
+                source: BitmapSourceData::InlineSvg { svg_xml: svg_xml.clone(), spec },
             });
         }
         ImageSource::Vector { icon, color } => {
-            emit_vector_icon(*icon, *color, layer, phys_rect, clip_phys, scale, scene);
+            let eff_color = color.with_alpha((color.a * mul).clamp(0.0, 1.0));
+            if eff_color.a <= 0.001 { return; }
+            emit_vector_icon(*icon, eff_color, layer, phys_rect, clip_phys, scale, scene);
         }
     }
 }
