@@ -16,9 +16,9 @@ use crate::syntax::{
     highlight_numbered_preview, CodeLang,
 };
 use crate::theme::{
-    apply_visual_tuning, GlassTier, LiuliPalette, MetricsTokens, StylePreset, VisualTuning,
-    BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
-    PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
+    apply_visual_tuning, ContrastProfile, GlassTier, LiuliPalette, MetricsTokens, StylePreset,
+    VisualTuning, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX,
+    MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 use prism_core::{ImageSvg, ThemeId, UiContext, VectorIcon, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
@@ -581,4 +581,45 @@ fn visual_tuning_clamp_apply_and_dual_tab_appearance_actions() {
     let ctx = UiContext::new(ThemeId::InkNight);
     let _tabbed_presets = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Presets, 0.0, 1.0, &actions);
     let _tabbed_tuning = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Tuning, 1.0, 1.0, &actions);
+}
+
+#[test]
+fn contrast_profiles_match_specs_cli_parser_and_appearance_actions() {
+    assert_eq!(VisualTuning::default(), ContrastProfile::High.tuning());
+    assert_eq!(VisualTuning::from_profile(ContrastProfile::Soft), VisualTuning {
+        contrast: 0.96, saturation: 1.05, panel_opacity: 0.94, text_contrast: 1.00, edge_refraction: 0.95,
+    });
+    assert_eq!(VisualTuning::from_profile(ContrastProfile::Medium), VisualTuning {
+        contrast: 1.06, saturation: 1.16, panel_opacity: 0.98, text_contrast: 1.08, edge_refraction: 1.10,
+    });
+    assert_eq!(VisualTuning::from_profile(ContrastProfile::High), VisualTuning {
+        contrast: 1.18, saturation: 1.28, panel_opacity: 1.00, text_contrast: 1.15, edge_refraction: 1.20,
+    });
+    for p in ContrastProfile::ALL {
+        assert_eq!(VisualTuning::from_profile(p).matching_profile(), Some(p));
+        assert_eq!(ContrastProfile::from_cli_name(p.slug()), Some(p));
+        assert_eq!(ContrastProfile::from_cli_name(p.label()), Some(p));
+    }
+    assert_eq!(ContrastProfile::from_cli_name("MEDIUM"), Some(ContrastProfile::Medium));
+    assert_eq!(ContrastProfile::from_cli_name("invalid"), None);
+
+    let mut engine = ThemeEngine::default();
+    let actions = AppearanceActions::from_base(9000);
+    assert!(actions.profile_high < 9096);
+    assert_eq!(engine.contrast_profile(), Some(ContrastProfile::High));
+    assert_eq!(
+        actions.handle_action(actions.profile_medium, &mut engine, None),
+        Some(AppearanceEvent::TuningChanged(ContrastProfile::Medium.tuning()))
+    );
+    assert_eq!(engine.contrast_profile(), Some(ContrastProfile::Medium));
+    assert!(engine.tuning_copy_text().contains("profile=medium"));
+
+    assert_eq!(
+        actions.handle_action(actions.profile_soft, &mut engine, None),
+        Some(AppearanceEvent::TuningChanged(ContrastProfile::Soft.tuning()))
+    );
+    assert_eq!(engine.contrast_profile(), Some(ContrastProfile::Soft));
+    engine.step_contrast(0.05);
+    assert_eq!(engine.contrast_profile(), None);
+    assert!(engine.tuning_copy_text().contains("profile=custom"));
 }

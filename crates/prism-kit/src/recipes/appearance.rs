@@ -6,7 +6,8 @@ use crate::recipes::appearance_tuning::{
 };
 use crate::recipes::controls::{segmented_tabs, segmented_tabs_sliding, TabItem};
 use crate::theme::{
-    DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning, BLUR_PRESETS_PX,
+    ContrastProfile, DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning,
+    BLUR_PRESETS_PX,
 };
 use prism_core::{col, divider, row, Align, Div, Justify, Text, UiContext, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
@@ -26,10 +27,7 @@ pub enum AppearanceTab {
 impl AppearanceTab {
     #[inline]
     pub const fn index(self) -> usize {
-        match self {
-            Self::Presets => 0,
-            Self::Tuning => 1,
-        }
+        match self { Self::Presets => 0, Self::Tuning => 1 }
     }
 }
 
@@ -69,6 +67,9 @@ pub struct AppearanceActions {
     pub refract_inc: u32,
     pub reset_tuning: u32,
     pub copy_tuning: u32,
+    pub profile_soft: u32,
+    pub profile_medium: u32,
+    pub profile_high: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
@@ -122,6 +123,9 @@ impl AppearanceActions {
             refract_inc: base + 62,
             reset_tuning: base + 63,
             copy_tuning: base + 64,
+            profile_soft: base + 65,
+            profile_medium: base + 66,
+            profile_high: base + 67,
         }
     }
 
@@ -145,11 +149,11 @@ impl AppearanceActions {
     }
 
     pub const fn tier_tag(&self, tier: GlassTier) -> u32 {
-        match tier {
-            GlassTier::Airy => self.tier_airy,
-            GlassTier::Balanced => self.tier_balanced,
-            GlassTier::Frosted => self.tier_frosted,
-        }
+        match tier { GlassTier::Airy => self.tier_airy, GlassTier::Balanced => self.tier_balanced, GlassTier::Frosted => self.tier_frosted }
+    }
+
+    pub const fn profile_tag(&self, profile: ContrastProfile) -> u32 {
+        match profile { ContrastProfile::Soft => self.profile_soft, ContrastProfile::Medium => self.profile_medium, ContrastProfile::High => self.profile_high }
     }
 
     /// 业务侧 1 行接入：将点击事件直接分派给 `ThemeEngine` 并返回语义事件
@@ -197,6 +201,12 @@ impl AppearanceActions {
         if tag == self.refract_inc { engine.step_edge_refraction(0.10); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
         if tag == self.reset_tuning { engine.reset_tuning(); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
         if tag == self.copy_tuning { return Some(AppearanceEvent::CopyTuningRequested(engine.tuning_copy_text())); }
+        for profile in ContrastProfile::ALL {
+            if tag == self.profile_tag(profile) {
+                engine.set_contrast_profile(profile);
+                return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+            }
+        }
         if tag >= self.blur_preset_base && tag < self.pick_wallpaper {
             let px = tag - self.blur_preset_base;
             if BLUR_PRESETS_PX.contains(&px) {
@@ -210,17 +220,11 @@ impl AppearanceActions {
 
 /// 构建全视口透明点击遮罩 + 右上锚定外观与调参弹出浮窗（默认停留在「预设」页）
 pub fn appearance_popover(
-    ctx: &UiContext,
-    engine: &ThemeEngine,
-    progress: f32,
-    actions: &AppearanceActions,
+    ctx: &UiContext, engine: &ThemeEngine, progress: f32, actions: &AppearanceActions,
 ) -> Div {
     let default_tier_pos = match engine.preset() {
-        StylePreset::Liuli { tier, .. } => match tier {
-            GlassTier::Airy => 0.0,
-            GlassTier::Balanced => 1.0,
-            GlassTier::Frosted => 2.0,
-        },
+        StylePreset::Liuli { tier: GlassTier::Airy, .. } => 0.0,
+        StylePreset::Liuli { tier: GlassTier::Frosted, .. } => 2.0,
         _ => 1.0,
     };
     appearance_popover_sliding(ctx, engine, progress, default_tier_pos, actions)
@@ -228,15 +232,9 @@ pub fn appearance_popover(
 
 /// 支持通透档位滑动药丸进度 `tier_slide_pos` 的外观浮窗（默认停留在「预设」页）
 pub fn appearance_popover_sliding(
-    ctx: &UiContext,
-    engine: &ThemeEngine,
-    progress: f32,
-    tier_slide_pos: f32,
-    actions: &AppearanceActions,
+    ctx: &UiContext, engine: &ThemeEngine, progress: f32, tier_slide_pos: f32, actions: &AppearanceActions,
 ) -> Div {
-    appearance_popover_tabbed(
-        ctx, engine, progress, AppearanceTab::Presets, 0.0, tier_slide_pos, actions,
-    )
+    appearance_popover_tabbed(ctx, engine, progress, AppearanceTab::Presets, 0.0, tier_slide_pos, actions)
 }
 
 /// 完整双页外观与实时光学调参浮窗（「预设 | 参数精调」，支持零重排滑动 Tab 药丸）

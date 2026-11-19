@@ -111,6 +111,13 @@ pub(crate) fn record_demo_mp4(
     }
 
     app.state.persist_visual_prefs = false;
+    let initial_profile = app
+        .state
+        .theme_engine
+        .contrast_profile()
+        .map(prism_kit::ContrastProfile::slug)
+        .unwrap_or("custom");
+    let initial_contrast = app.state.theme_engine.tuning().contrast;
     let mut ctx = UiContext::new(app.state.preferred_theme_id());
     app.state.theme_engine.sync_ui_context(&mut ctx);
 
@@ -204,7 +211,7 @@ pub(crate) fn record_demo_mp4(
     }
 
     println!(
-        "DEMO_RECORD_OK frames={total_frames} duration={:.2}s size={DEMO_W}x{DEMO_H} fps={DEMO_FPS} final_contrast={contrast_final:.2} out={}",
+        "DEMO_RECORD_OK frames={total_frames} duration={:.2}s size={DEMO_W}x{DEMO_H} fps={DEMO_FPS} profile={initial_profile} initial_contrast={initial_contrast:.2} final_contrast={contrast_final:.2} out={}",
         (total_frames as f32) / (DEMO_FPS as f32),
         out_path.display()
     );

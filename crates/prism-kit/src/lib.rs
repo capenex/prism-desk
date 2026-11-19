@@ -26,10 +26,10 @@ pub use syntax::{
 };
 pub use text_edit::{hit_test_char_index, EditKind, TextEditState, UndoStack};
 pub use theme::{
-    apply_visual_tuning, DesignTheme, GlassTier, LiuliPalette, MetricsTokens, SemanticTokens,
-    StylePreset, SurfaceTokens, SyntaxTokens, VisualTuning, BLUR_PRESETS_PX, CONTRAST_RANGE,
-    EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE,
-    SATURATION_RANGE, TEXT_CONTRAST_RANGE,
+    apply_visual_tuning, ContrastProfile, DesignTheme, GlassTier, LiuliPalette, MetricsTokens,
+    SemanticTokens, StylePreset, SurfaceTokens, SyntaxTokens, VisualTuning, BLUR_PRESETS_PX,
+    CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+    PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
 pub use tooltip::{Placement, TooltipStyle};

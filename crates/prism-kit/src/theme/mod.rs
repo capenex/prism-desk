@@ -16,6 +16,6 @@ pub use tokens::{
     MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
 };
 pub use tuning::{
-    apply_visual_tuning, VisualTuning, CONTRAST_RANGE, EDGE_REFRACTION_RANGE,
+    apply_visual_tuning, ContrastProfile, VisualTuning, CONTRAST_RANGE, EDGE_REFRACTION_RANGE,
     PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };

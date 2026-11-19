@@ -1,8 +1,8 @@
 //! 纯 GPU 按需动效与主题托管引擎（二阶临界阻尼弹簧 + 460ms HLSL 径向波纹 + `ThemeEngine`）
 
 use crate::theme::{
-    apply_visual_tuning, DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning,
-    MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+    apply_visual_tuning, ContrastProfile, DesignTheme, GlassTier, LiuliPalette, StylePreset,
+    VisualTuning, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
 };
 use prism_core::{SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
 use prism_math::{Color, PhysicalPx, Point};
@@ -62,19 +62,11 @@ impl SpringValue {
     }
 
     #[inline]
-    pub const fn value(&self) -> f32 {
-        self.position
-    }
-
+    pub const fn value(&self) -> f32 { self.position }
     #[inline]
-    pub const fn target(&self) -> f32 {
-        self.target
-    }
-
+    pub const fn target(&self) -> f32 { self.target }
     #[inline]
-    pub const fn is_active(&self) -> bool {
-        !self.settled
-    }
+    pub const fn is_active(&self) -> bool { !self.settled }
 
     pub fn set_target(&mut self, next: f32) {
         if (self.target - next).abs() > 1e-5 || (self.position - next).abs() > self.rest_eps {
@@ -300,6 +292,16 @@ impl ThemeEngine {
         self.set_tuning(VisualTuning { edge_refraction: self.tuning.edge_refraction + delta, ..self.tuning });
     }
 
+    #[inline]
+    pub fn set_contrast_profile(&mut self, profile: ContrastProfile) {
+        self.set_tuning(VisualTuning::from_profile(profile));
+    }
+
+    #[inline]
+    pub fn contrast_profile(&self) -> Option<ContrastProfile> {
+        self.tuning.matching_profile()
+    }
+
     pub fn reset_tuning(&mut self) {
         self.set_tuning(VisualTuning::default());
     }
@@ -325,19 +327,11 @@ impl ThemeEngine {
     }
 
     #[inline]
-    pub fn has_custom_wallpaper(&self) -> bool {
-        self.custom_wallpaper_bytes.is_some()
-    }
-
+    pub fn has_custom_wallpaper(&self) -> bool { self.custom_wallpaper_bytes.is_some() }
     #[inline]
-    pub const fn custom_wallpaper_key(&self) -> u64 {
-        self.custom_wallpaper_key
-    }
-
+    pub const fn custom_wallpaper_key(&self) -> u64 { self.custom_wallpaper_key }
     #[inline]
-    pub fn custom_wallpaper_bytes(&self) -> Option<Arc<[u8]>> {
-        self.custom_wallpaper_bytes.clone()
-    }
+    pub fn custom_wallpaper_bytes(&self) -> Option<Arc<[u8]>> { self.custom_wallpaper_bytes.clone() }
 
     /// 返回当前生效的模糊半径（纯色预设下返回上次琉璃档位半径或 `0.0`，供外观面板显示）
     pub fn effective_blur_px(&self) -> f32 {
@@ -427,21 +421,15 @@ impl ThemeEngine {
 
     /// 直接透传给 `PrismApplication::theme_transition`
     #[inline]
-    pub fn theme_transition(&self) -> Option<ThemeTransitionSpec> {
-        self.ripple.current_spec()
-    }
+    pub fn theme_transition(&self) -> Option<ThemeTransitionSpec> { self.ripple.current_spec() }
 
     /// 直接透传给 `PrismApplication::needs_animation_frame`
     #[inline]
-    pub const fn needs_animation_frame(&self) -> bool {
-        self.ripple.is_active()
-    }
+    pub const fn needs_animation_frame(&self) -> bool { self.ripple.is_active() }
 
     /// 在 `PrismApplication::on_tick` 中调用推进波纹状态机
     #[inline]
-    pub fn tick(&mut self, dt_secs: f32) -> bool {
-        self.ripple.advance(dt_secs)
-    }
+    pub fn tick(&mut self, dt_secs: f32) -> bool { self.ripple.advance(dt_secs) }
 
     /// 可选同步 `UiContext` 的传统亮暗 `ThemeId`（兼容既有 `modal`/`toast`/`tooltip`）
     pub fn sync_ui_context(&self, ctx: &mut UiContext) {

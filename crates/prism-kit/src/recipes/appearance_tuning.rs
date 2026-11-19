@@ -2,10 +2,11 @@
 
 use crate::motion::ThemeEngine;
 use crate::recipes::appearance::AppearanceActions;
-use crate::recipes::controls::{primary_button, secondary_button};
+use crate::recipes::controls::{primary_button, secondary_button, segmented_tabs, TabItem};
 use crate::theme::{
-    DesignTheme, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX,
-    MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
+    ContrastProfile, DesignTheme, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE,
+    MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, SATURATION_RANGE,
+    TEXT_CONTRAST_RANGE,
 };
 use prism_core::{col, divider, row, Align, Div, Justify, Text, UiContext, WidgetId};
 use prism_math::Color;
@@ -33,8 +34,32 @@ pub(crate) fn build_tuning_tab(
         0.0
     };
 
+    let active_profile = engine.contrast_profile();
+    let profile_items = [
+        ("kit_tune_profile_soft", actions.profile_soft, ContrastProfile::Soft),
+        ("kit_tune_profile_medium", actions.profile_medium, ContrastProfile::Medium),
+        ("kit_tune_profile_high", actions.profile_high, ContrastProfile::High),
+    ]
+    .map(|(id, tag, p)| TabItem {
+        id: WidgetId::from_label(id),
+        action_tag: tag,
+        label: p.label(),
+        active: active_profile == Some(p),
+    });
+    let profile_status = active_profile.map(ContrastProfile::label).unwrap_or("自定义");
+    let profile_section = col()
+        .gap(5.0)
+        .child(
+            row()
+                .align(Align::Center)
+                .justify(Justify::SpaceBetween)
+                .child(Text::new("对比度档位").size(11.0).color(s.text_muted))
+                .child(Text::new(profile_status).size(11.0).mono().color(s.text_muted)),
+        )
+        .child(segmented_tabs(ctx, theme, &profile_items));
+
     let rows = col()
-        .gap(9.0)
+        .gap(8.0)
         .child(tuning_slider_row(
             ctx, theme, "全局对比度", format!("{:.2}", t.contrast),
             norm_ratio(t.contrast, CONTRAST_RANGE), "kit_tune_contrast",
@@ -74,7 +99,8 @@ pub(crate) fn build_tuning_tab(
     .flex_grow(1.0);
 
     col()
-        .gap(11.0)
+        .gap(9.0)
+        .child(profile_section)
         .child(rows)
         .child(divider(s.hairline, false))
         .child(row().gap(8.0).align(Align::Center).child(reset_btn).child(copy_btn))

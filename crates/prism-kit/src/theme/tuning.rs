@@ -10,6 +10,69 @@ pub const PANEL_OPACITY_RANGE: (f32, f32) = (0.40, 1.40);
 pub const TEXT_CONTRAST_RANGE: (f32, f32) = (0.75, 1.50);
 pub const EDGE_REFRACTION_RANGE: (f32, f32) = (0.00, 2.00);
 
+/// 三档全局对比度快捷预设（柔和护眼 / 中对比度温润通透 / 高对比度高反差）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContrastProfile {
+    Soft,
+    Medium,
+    High,
+}
+
+impl ContrastProfile {
+    pub const ALL: [Self; 3] = [Self::Soft, Self::Medium, Self::High];
+
+    pub const fn tuning(self) -> VisualTuning {
+        match self {
+            Self::Soft => VisualTuning {
+                contrast: 0.96,
+                saturation: 1.05,
+                panel_opacity: 0.94,
+                text_contrast: 1.00,
+                edge_refraction: 0.95,
+            },
+            Self::Medium => VisualTuning {
+                contrast: 1.06,
+                saturation: 1.16,
+                panel_opacity: 0.98,
+                text_contrast: 1.08,
+                edge_refraction: 1.10,
+            },
+            Self::High => VisualTuning {
+                contrast: 1.18,
+                saturation: 1.28,
+                panel_opacity: 1.00,
+                text_contrast: 1.15,
+                edge_refraction: 1.20,
+            },
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Soft => "柔和",
+            Self::Medium => "中对比",
+            Self::High => "高对比",
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Soft => "soft",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_cli_name(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "soft" | "low" | "柔和" => Some(Self::Soft),
+            "medium" | "mid" | "balanced" | "中对比" | "中" => Some(Self::Medium),
+            "high" | "vivid" | "高对比" | "高" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
 /// 实时视觉与光学精调参数（零额外 DrawCall，可实时预览并持久化至本地配置）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisualTuning {
@@ -22,13 +85,7 @@ pub struct VisualTuning {
 
 impl Default for VisualTuning {
     fn default() -> Self {
-        Self {
-            contrast: 1.18,
-            saturation: 1.28,
-            panel_opacity: 1.00,
-            text_contrast: 1.15,
-            edge_refraction: 1.20,
-        }
+        ContrastProfile::High.tuning()
     }
 }
 
@@ -41,6 +98,25 @@ impl VisualTuning {
         text_contrast: 1.00,
         edge_refraction: 1.00,
     };
+
+    /// 由对比度快捷预设生成对应光学精调参数
+    #[inline]
+    pub const fn from_profile(profile: ContrastProfile) -> Self {
+        profile.tuning()
+    }
+
+    /// 检查当前参数是否匹配三档快捷预设之一（容差 `1e-3`）
+    pub fn matching_profile(&self) -> Option<ContrastProfile> {
+        let t = self.clamped();
+        ContrastProfile::ALL.into_iter().find(|p| {
+            let r = p.tuning();
+            (t.contrast - r.contrast).abs() < 1e-3
+                && (t.saturation - r.saturation).abs() < 1e-3
+                && (t.panel_opacity - r.panel_opacity).abs() < 1e-3
+                && (t.text_contrast - r.text_contrast).abs() < 1e-3
+                && (t.edge_refraction - r.edge_refraction).abs() < 1e-3
+        })
+    }
 
     /// 安全钳制所有字段到合法区间（过滤 `NaN`/无穷大）
     #[inline]
@@ -59,9 +135,10 @@ impl VisualTuning {
     pub fn format_summary_string(&self, preset: StylePreset, blur_px: f32) -> String {
         let t = self.clamped();
         let blur = if preset.is_glass() { format!("{:.0}px", blur_px) } else { "off".into() };
+        let profile = t.matching_profile().map(ContrastProfile::slug).unwrap_or("custom");
         format!(
-            "Prism-Desk VisualTuning | preset={} ({}·{}) | blur={} | contrast={:.2} | saturation={:.2} | panel_opacity={:.2} | text_contrast={:.2} | edge_refraction={:.2}",
-            preset.slug(), preset.label(), preset.short_tag(), blur,
+            "Prism-Desk VisualTuning | preset={} ({}·{}) | profile={} | blur={} | contrast={:.2} | saturation={:.2} | panel_opacity={:.2} | text_contrast={:.2} | edge_refraction={:.2}",
+            preset.slug(), preset.label(), preset.short_tag(), profile, blur,
             t.contrast, t.saturation, t.panel_opacity, t.text_contrast, t.edge_refraction,
         )
     }

@@ -24,7 +24,7 @@ use prism_core::{
     EngineFrameMetrics, PrismApplication, SceneBackdrop, ThemeTransitionSpec, UiContext,
     WakeHandle, WindowConfig,
 };
-use prism_kit::theme::{GlassTier, LiuliPalette, StylePreset};
+use prism_kit::theme::{ContrastProfile, GlassTier, LiuliPalette, StylePreset};
 use prism_math::{PhysicalPx, Point, ScaleFactor, Size};
 use prism_renderer_d3d11::{
     render_headless_transition_rgba8, DirectWriteTextEngine, ScenePrimitiveList,
@@ -51,6 +51,10 @@ impl PrismCoderApp {
             cli.open_popover,
             cli.open_tuning,
         );
+        if let Some(cp) = cli.contrast_profile {
+            state.theme_engine.set_contrast_profile(cp);
+            state.refresh_preview_spans_cache();
+        }
         if let Some(p) = cli.popover_progress {
             state.apply_popover_progress(p);
         }
@@ -123,6 +127,7 @@ struct CliArgs {
     preset: Option<StylePreset>,
     palette: Option<LiuliPalette>,
     glass: Option<GlassTier>,
+    contrast_profile: Option<ContrastProfile>,
     popover_progress: Option<f32>,
     wallpaper: Option<PathBuf>,
     open_popover: bool,
@@ -162,6 +167,10 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
             }
             "--glass" if i + 1 < args.len() => {
                 cli.glass = GlassTier::from_cli_name(&args[i + 1]);
+                i += 2;
+            }
+            "--contrast-profile" if i + 1 < args.len() => {
+                cli.contrast_profile = ContrastProfile::from_cli_name(&args[i + 1]);
                 i += 2;
             }
             "--headless-png" => {
@@ -556,21 +565,22 @@ mod tests {
 
     #[test]
     fn open_tuning_cli_and_tuning_copy_action_wire_clipboard_and_toast() {
-        let raw: Vec<String> = ["--open-tuning", "--palette", "ice-sky"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let raw: Vec<String> = ["--open-tuning", "--palette", "ice-sky", "--contrast-profile", "medium"]
+            .into_iter().map(str::to_string).collect();
         let cli = parse_cli_args_from(&raw);
         assert!(cli.open_popover && cli.open_tuning);
+        assert_eq!(cli.contrast_profile, Some(ContrastProfile::Medium));
 
         let mut app = PrismCoderApp::new_with_cli(&cli);
         assert_eq!(app.state.appearance_tab, prism_kit::recipes::AppearanceTab::Tuning);
+        assert_eq!(app.state.theme_engine.contrast_profile(), Some(ContrastProfile::Medium));
         let mut ctx = UiContext::new(app.state.preferred_theme_id());
         let mut sink = AppCommandSink::default();
         let metrics = EngineFrameMetrics::default();
         assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
 
         let c0 = app.state.theme_engine.tuning().contrast;
+        assert!((c0 - 1.06).abs() < 1e-4);
         app.on_actions(
             &[
                 DispatchedAction {
@@ -586,6 +596,13 @@ mod tests {
             &mut sink,
         );
         assert!(app.state.theme_engine.tuning().contrast > c0);
+        assert_eq!(app.state.theme_engine.contrast_profile(), None);
+        app.on_actions(
+            &[DispatchedAction { widget_id: prism_core::WidgetId::from_label("kit_tune_profile_soft"), action_tag: APPEARANCE_ACTIONS.profile_soft }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert_eq!(app.state.theme_engine.contrast_profile(), Some(ContrastProfile::Soft));
         assert!(sink.system_actions.iter().any(|a| matches!(a, prism_core::SystemAction::SetClipboardText(s) if s.contains("contrast="))));
         assert!(!app.state.toasts.is_empty());
 
