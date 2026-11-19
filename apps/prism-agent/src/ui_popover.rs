@@ -70,16 +70,23 @@ pub fn build_appearance_popover(
 
     let blur_section = build_blur_section(state, ctx, tk);
 
+    let p = state.animator.popover_t();
+    let top_pad = 52.0 - (1.0 - p) * 14.0;
+    let card_bg = tk.popover_bg.with_alpha(tk.popover_bg.a * p);
+    let card_border = tk.popover_border.with_alpha(tk.popover_border.a * p);
+    let card_shadow = tk.popover_shadow.with_alpha(tk.popover_shadow.a * p);
+
     let card = col()
         .width(288.0)
         .padding_all(14.0)
         .gap(13.0)
         .radius(14.0)
-        .bg(tk.popover_bg)
-        .backdrop_glass(tk.popover_glass)
-        .specular_rim(tk.popover_rim)
-        .border(1.0, tk.popover_border)
-        .shadow(30.0, 14.0, tk.popover_shadow)
+        .bg(card_bg)
+        .backdrop_glass(tk.popover_glass * p)
+        .specular_rim(tk.popover_rim * p)
+        .hover_sheen(tk.card_hover_sheen * p)
+        .border(1.0, card_border)
+        .shadow(30.0, 14.0, card_shadow)
         .immune_to_punch_hole(true)
         .on_click(WidgetId::from_label("appearance_popover_card"), ACT_POPOVER_NOOP)
         .child(header)
@@ -90,7 +97,7 @@ pub fn build_appearance_popover(
     col()
         .width_full()
         .height_full()
-        .padding_ltrb(0.0, 52.0, 16.0, 0.0)
+        .padding_ltrb(0.0, top_pad, 16.0, 0.0)
         .justify(Justify::Start)
         .align(Align::End)
         .on_click(WidgetId::from_label("appearance_popover_backdrop"), ACT_CLOSE_POPOVER)
@@ -106,11 +113,11 @@ fn theme_option(
 ) -> Div {
     let wid = WidgetId::from_label(&format!("pop_theme_{}", pal.slug()));
     let active = state.glass_palette == pal;
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let (sw_top, sw_bot, sw_border) = pal.swatch_gradient();
 
     let mut btn = row()
-        .height(32.0)
+        .height(34.0)
         .padding_xy(10.0, 0.0)
         .gap(8.0)
         .radius(8.0)
@@ -130,7 +137,9 @@ fn theme_option(
     let lbl = if active {
         Text::new(pal.popover_label_zh()).size(12.0).semibold().color(tk.text_primary)
     } else {
-        Text::new(pal.popover_label_zh()).size(12.0).color(tk.text_secondary)
+        Text::new(pal.popover_label_zh())
+            .size(12.0)
+            .color(if hov { tk.text_primary } else { tk.text_secondary })
     };
 
     btn.child(
@@ -153,15 +162,17 @@ fn tier_option(
 ) -> Div {
     let wid = WidgetId::from_label(&format!("pop_tier_{}", tier.slug()));
     let active = state.glass_tier == tier;
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let lbl = if active {
         Text::new(tier.short_label_zh()).size(12.0).semibold().color(tk.text_primary)
     } else {
-        Text::new(tier.short_label_zh()).size(12.0).color(tk.text_muted)
+        Text::new(tier.short_label_zh())
+            .size(12.0)
+            .color(if hov { tk.text_primary } else { tk.text_muted })
     };
     row()
         .flex_grow(1.0)
-        .height(26.0)
+        .height(28.0)
         .radius(6.0)
         .center()
         .bg(if active {
@@ -201,11 +212,11 @@ fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThem
     for px in BLUR_PRESETS_PX {
         let wid = WidgetId::from_label(&format!("pop_blur_{px}"));
         let active = cur == px;
-        let hov = ctx.hovered_widget == Some(wid);
+        let hov = ctx.is_hovered(wid);
         presets_row = presets_row.child(
             row()
                 .flex_grow(1.0)
-                .height(22.0)
+                .height(26.0)
                 .radius(6.0)
                 .center()
                 .bg(if active {
@@ -220,7 +231,7 @@ fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThem
                     Text::new(format!("{px}"))
                         .size(11.0)
                         .mono()
-                        .color(if active { tk.text_primary } else { tk.text_muted }),
+                        .color(if active || hov { tk.text_primary } else { tk.text_muted }),
                 ),
         );
     }
@@ -240,10 +251,10 @@ fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThem
 
 fn blur_step_btn(ctx: &mut UiContext, tk: &GlassThemeTokens, id: &str, tag: u32, lbl: &str) -> Div {
     let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     row()
-        .width(24.0)
-        .height(22.0)
+        .width(26.0)
+        .height(26.0)
         .flex_shrink(0.0)
         .radius(6.0)
         .center()

@@ -5,6 +5,7 @@ use crate::agent_worker::{
     spawn_agent_task, AgentConfig, ApiProvider, ChatTurn, SpawnTaskRequest, WorkerUpdate,
     WorkspaceFile,
 };
+use crate::animator::AgentAnimator;
 use crate::glass_themes::{
     build_glass_tokens, build_solid_fallback_tokens, GlassPalette, GlassThemeTokens, GlassTier,
     MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
@@ -12,12 +13,12 @@ use crate::glass_themes::{
 pub use crate::state_seed::*;
 use prism_core::{
     AppCommandSink, AppEvent, DispatchedAction, KeyCode, SceneBackdrop, SystemAction,
-    TextInputState, ThemeId, UiContext, WakeHandle, WidgetId, WindowCommand,
+    TextInputState, ThemeId, ThemeTransitionSpec, UiContext, WakeHandle, WidgetId, WindowCommand,
 };
 use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput, ModalMotion, ModalSpec, MODAL_SPRING};
 use prism_kit::toast::toast_widget_id;
 use prism_kit::{ToastKind, ToastQueue};
-use prism_math::{LogicalPx, Size, Spring};
+use prism_math::{LogicalPx, Point, ScaleFactor, Size, Spring};
 use prism_webview_bridge::{open_detached_rich_window, EphemeralWindowReaper, RichContentSource};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -53,9 +54,11 @@ pub struct AgentAppState {
     pub popover_open: bool,
     pub settings_open: bool,
     pub modal_spring: Spring,
+    pub animator: AgentAnimator,
     pub config: AgentConfig,
     pub draft_provider: ApiProvider,
     pub last_viewport: Size<LogicalPx>,
+    pub last_scale_factor: ScaleFactor,
     pub worker_tx: Sender<WorkerUpdate>,
     pub worker_rx: Receiver<WorkerUpdate>,
     pub wake_handle: Option<WakeHandle>,
@@ -91,8 +94,10 @@ impl AgentAppState {
             glass_enabled: true, glass_palette: GlassPalette::TwilightInk,
             glass_tier: GlassTier::Balanced, blur_radius_px: GlassTier::Balanced.blur_radius_px(),
             popover_open: false, settings_open: false,
-            modal_spring: Spring::with_config(0.0, MODAL_SPRING), config, draft_provider,
+            modal_spring: Spring::with_config(0.0, MODAL_SPRING),
+            animator: AgentAnimator::default(), config, draft_provider,
             last_viewport: Size::new(LogicalPx(1280.0), LogicalPx(820.0)),
+            last_scale_factor: ScaleFactor::new(1.0),
             worker_tx, worker_rx, wake_handle: None,
             reaper: EphemeralWindowReaper::default(), toasts: ToastQueue::new(3),
         }
@@ -109,7 +114,10 @@ impl AgentAppState {
         if let Some(p) = palette { self.glass_palette = p; self.glass_enabled = true; }
         if let Some(t) = tier { self.glass_tier = t; self.blur_radius_px = t.blur_radius_px(); self.glass_enabled = true; }
         if light && palette.is_none() && tier.is_none() { self.glass_enabled = false; }
-        if open_popover { self.popover_open = true; }
+        if open_popover {
+            self.popover_open = true;
+            self.animator.snap_popover_open(true);
+        }
     }
 
     pub fn preferred_theme_id(&self) -> ThemeId {
@@ -151,6 +159,7 @@ impl AgentAppState {
         self.all_files = scan_workspace_files(&self.workspace_root);
         self.page_from_end = 0;
         self.right_panel_open = true;
+        self.animator.snap_inspector_open(true);
         self.right_tab = RightTab::Steps;
     }
 
@@ -188,6 +197,7 @@ impl AgentAppState {
         self.page_from_end = 0;
         self.is_running = true;
         self.active_turn_id = Some(turn_id);
+        self.animator.trigger_new_message_entrance();
         spawn_agent_task(SpawnTaskRequest {
             root: self.workspace_root.clone(), config: self.config.clone(), prior_turns: prior,
             prompt, attached_file: attached, turn_id, tx: self.worker_tx.clone(), wake: self.wake_handle,
@@ -219,17 +229,23 @@ impl AgentAppState {
 
     pub fn handle_event(&mut self, event: &AppEvent, ctx: &mut UiContext, sink: &mut AppCommandSink) {
         match event {
-            AppEvent::Resized { logical_size, .. } => self.last_viewport = *logical_size,
+            AppEvent::Resized { logical_size, scale_factor, .. } => {
+                self.last_viewport = *logical_size;
+                self.last_scale_factor = *scale_factor;
+            }
             AppEvent::UserWake => self.poll_worker(),
             AppEvent::KeyDown { key, .. } => {
                 if *key == KeyCode::F12 { ctx.inspector_open = !ctx.inspector_open; }
-                else if *key == KeyCode::Escape && self.popover_open { self.popover_open = false; }
+                else if *key == KeyCode::Escape && self.popover_open {
+                    self.popover_open = false;
+                    self.animator.set_popover_open(false);
+                }
                 else if *key == KeyCode::Escape && self.settings_open {
                     let spec = self.settings_modal_spec();
                     if should_dismiss(&spec, modal_card_rect(&spec, 340.0, self.last_viewport), ModalInput::EscapePressed).is_some() {
                         self.close_settings();
                     }
-                } else if *key == KeyCode::Enter && !self.settings_open && ctx.focused_widget == Some(WidgetId::from_label(ID_COMPOSER_INPUT)) {
+                } else if *key == KeyCode::Enter && !self.settings_open && ctx.is_focused(WidgetId::from_label(ID_COMPOSER_INPUT)) {
                     let txt = ctx.text_inputs.get(&WidgetId::from_label(ID_COMPOSER_INPUT)).map(|s| s.text.clone()).unwrap_or_default();
                     self.submit_prompt(&txt, ctx);
                 }
@@ -244,11 +260,21 @@ impl AgentAppState {
     }
 
     fn set_palette(&mut self, pal: GlassPalette, ctx: &mut UiContext, sink: &mut AppCommandSink) {
+        let changed = self.glass_palette != pal || !self.glass_enabled;
         self.glass_palette = pal;
         self.glass_enabled = true;
         let tid = self.preferred_theme_id();
         ctx.active_theme_id = tid;
         sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(tid.is_dark()));
+        if changed {
+            let fallback = Point::new(
+                LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)),
+                LogicalPx(26.0),
+            );
+            let origin_phys = ctx.pointer_pos.unwrap_or(fallback).to_physical(self.last_scale_factor);
+            let ring_color = build_glass_tokens(pal, self.glass_tier, self.blur_radius_px).accent;
+            self.animator.trigger_theme_ripple(origin_phys, ring_color);
+        }
     }
 
     fn dispatch_action(&mut self, tag: u32, widget_id: WidgetId, ctx: &mut UiContext, sink: &mut AppCommandSink) {
@@ -271,6 +297,7 @@ impl AgentAppState {
                 self.selected_preview = read_file_preview(&self.workspace_root, &file.rel_path, PREVIEW_MAX_LINES);
                 self.selected_file = Some(file.rel_path);
                 self.right_panel_open = true;
+                self.animator.set_inspector_open(true);
                 self.right_tab = RightTab::Preview;
             }
             return;
@@ -283,8 +310,14 @@ impl AgentAppState {
             ACT_WIN_MIN => sink.window_commands.push(WindowCommand::Minimize),
             ACT_WIN_MAX => sink.window_commands.push(WindowCommand::ToggleMaximize),
             ACT_WIN_CLOSE => { self.reaper.reap_all(); sink.window_commands.push(WindowCommand::Close); }
-            ACT_TOGGLE_POPOVER => self.popover_open = !self.popover_open,
-            ACT_CLOSE_POPOVER => self.popover_open = false,
+            ACT_TOGGLE_POPOVER => {
+                self.popover_open = !self.popover_open;
+                self.animator.set_popover_open(self.popover_open);
+            }
+            ACT_CLOSE_POPOVER => {
+                self.popover_open = false;
+                self.animator.set_popover_open(false);
+            }
             ACT_POPOVER_NOOP => {}
             ACT_PALETTE_TWILIGHT => self.set_palette(GlassPalette::TwilightInk, ctx, sink),
             ACT_PALETTE_ICE => self.set_palette(GlassPalette::IceSky, ctx, sink),
@@ -296,7 +329,10 @@ impl AgentAppState {
             ACT_GLASS_FROSTED => { self.glass_tier = GlassTier::Frosted; self.blur_radius_px = GlassTier::Frosted.blur_radius_px(); }
             ACT_BLUR_DEC => self.blur_radius_px = (self.blur_radius_px - 2.0).clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
             ACT_BLUR_INC => self.blur_radius_px = (self.blur_radius_px + 2.0).clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
-            ACT_TOGGLE_RIGHT_PANEL => self.right_panel_open = !self.right_panel_open,
+            ACT_TOGGLE_RIGHT_PANEL => {
+                self.right_panel_open = !self.right_panel_open;
+                self.animator.set_inspector_open(self.right_panel_open);
+            }
             ACT_RIGHT_TAB_PREVIEW => self.right_tab = RightTab::Preview,
             ACT_RIGHT_TAB_STEPS => self.right_tab = RightTab::Steps,
             ACT_ATTACH_SELECTED => if let Some(sel) = &self.selected_file {
@@ -324,6 +360,7 @@ impl AgentAppState {
             },
             ACT_OPEN_SETTINGS => {
                 self.popover_open = false;
+                self.animator.set_popover_open(false);
                 self.draft_provider = self.config.provider;
                 self.sync_settings_inputs(ctx);
                 self.settings_open = true;
@@ -376,12 +413,20 @@ impl AgentAppState {
         }
     }
 
-    pub fn tick(&mut self, dt_secs: f32, sink: &mut AppCommandSink) {
+    pub fn tick(&mut self, dt_secs: f32, _sink: &mut AppCommandSink) {
         self.poll_worker();
-        let modal_moving = self.modal_spring.advance(dt_secs);
+        let _ = self.animator.advance(dt_secs);
+        let _ = self.modal_spring.advance(dt_secs);
         if self.toasts.needs_tick() { let _ = self.toasts.tick(dt_secs); }
         self.reaper.poll_cleanup();
-        if modal_moving || self.toasts.needs_tick() { sink.force_continuous_tick = true; }
+    }
+
+    pub fn active_theme_transition(&self) -> Option<ThemeTransitionSpec> {
+        self.animator.theme_transition()
+    }
+
+    pub fn needs_animation_frame(&self) -> bool {
+        self.animator.is_active() || !self.modal_spring.is_settled() || self.toasts.needs_tick()
     }
 
     pub fn close_settings(&mut self) { self.settings_open = false; self.modal_spring.set_target(0.0); }

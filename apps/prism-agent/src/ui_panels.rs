@@ -23,7 +23,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
     let tk_row = *tk;
 
     let refresh_id = WidgetId::from_label("btn_refresh_files");
-    let refresh_hov = hovered_id == Some(refresh_id);
+    let refresh_hov = ctx.is_hovered(refresh_id);
     let header = row()
         .flex_shrink(0.0)
         .padding_xy(6.0, 0.0)
@@ -37,7 +37,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
         )
         .child(
             row()
-                .height(24.0)
+                .height(26.0)
                 .padding_xy(6.0, 0.0)
                 .radius(6.0)
                 .align(Align::Center)
@@ -50,19 +50,29 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                 ),
         );
 
+    let filter_id = WidgetId::from_label(ID_FILTER_INPUT);
+    let filter_focused = ctx.is_focused(filter_id);
     let search_box = row()
-        .height(30.0)
+        .height(32.0)
         .flex_shrink(0.0)
         .padding_ltrb(10.0, 0.0, 4.0, 0.0)
         .gap(0.0)
         .radius(8.0)
         .align(Align::Center)
         .bg(tk.input_subtle)
+        .border(
+            1.0,
+            if filter_focused {
+                tk.accent_soft_border
+            } else {
+                Color::TRANSPARENT
+            },
+        )
         .child(ImageSvg::svg_tinted(SEARCH_ICON_SVG, 13.0, tk.text_muted))
         .child(
-            TextInput::new(WidgetId::from_label(ID_FILTER_INPUT))
-                .height(28.0)
-                .font_size(12.0)
+            TextInput::new(filter_id)
+                .height(30.0)
+                .font_size(12.2)
                 .placeholder("过滤文件...")
                 .flex_grow(1.0)
                 .style_colors(
@@ -72,12 +82,13 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                     tk.text_primary,
                     tk.text_muted,
                     tk.accent,
-                ),
+                )
+                .borderless(),
         );
 
-    let vlist = VirtualList::new(WidgetId::from_label(ID_FILE_VLIST), total, 30.0, move |idx| {
+    let vlist = VirtualList::new(WidgetId::from_label(ID_FILE_VLIST), total, 32.0, move |idx| {
         let Some(f) = files.get(idx) else {
-            return Div::new().height(28.0).into();
+            return Div::new().height(30.0).into();
         };
         let row_id = WidgetId::from_label(&format!("file_row_{idx}"));
         let is_sel = selected_rel.as_deref() == Some(f.rel_path.as_str());
@@ -96,9 +107,9 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                 .ellipsis()
         };
 
-        // 严格防撞车双栏：左名 flex_grow(1.0)+min_width(0.0)+clip() + gap(10.0) + 右行数 flex_shrink(0.0)
+        // 严格防撞车 + 防切底双栏：左名 height(26.0) 保下伸部 100% 完整，右行数 flex_shrink(0.0)
         row()
-            .height(28.0)
+            .height(30.0)
             .padding_xy(9.0, 0.0)
             .gap(10.0)
             .radius(8.0)
@@ -115,6 +126,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                 row()
                     .flex_grow(1.0)
                     .min_width(0.0)
+                    .height(26.0)
                     .align(Align::Center)
                     .clip()
                     .child(name_txt),
@@ -166,9 +178,9 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
 
 fn quick_cmd_row(ctx: &mut UiContext, tk: &GlassThemeTokens, id: &str, tag: u32, title: &str) -> Div {
     let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     row()
-        .height(28.0)
+        .height(30.0)
         .padding_xy(9.0, 0.0)
         .radius(8.0)
         .align(Align::Center)
@@ -185,6 +197,7 @@ pub fn build_right_inspector(
     state: &AgentAppState,
     ctx: &mut UiContext,
     tk: &GlassThemeTokens,
+    panel_width: f32,
 ) -> Div {
     let seg_tabs = row()
         .flex_shrink(0.0)
@@ -201,13 +214,14 @@ pub fn build_right_inspector(
     };
 
     col()
-        .width(296.0)
+        .width(panel_width)
         .flex_shrink(0.0)
         .min_height(0.0)
         .padding_all(12.0)
         .gap(10.0)
         .bg(tk.inspector_bg)
         .backdrop_glass(tk.surface_glass)
+        .clip()
         .child(seg_tabs)
         .child(content)
 }
@@ -224,6 +238,8 @@ fn build_preview_tab(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassTheme
             row()
                 .flex_grow(1.0)
                 .min_width(0.0)
+                .height(24.0)
+                .align(Align::Center)
                 .clip()
                 .child(Text::new(title).size(12.0).mono().semibold().color(tk.text_primary).ellipsis()),
         )
@@ -243,12 +259,14 @@ fn build_preview_tab(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassTheme
         .flex_grow(1.0)
         .min_width(0.0)
         .min_height(0.0)
-        .padding_xy(10.0, 10.0)
+        .padding_xy(12.0, 12.0)
         .radius(12.0)
         .bg(tk.code_block_bg)
+        .hover_sheen(tk.card_hover_sheen)
         .border(1.0, tk.code_block_border)
+        .shadow(22.0, 8.0, tk.bubble_shadow)
         .clip()
-        .child(Text::spans(spans).size(10.8).mono().color(tk.syntax.code_fg).wrap());
+        .child(Text::spans(spans).size(11.0).mono().color(tk.syntax.code_fg).wrap());
 
     let actions = row()
         .flex_shrink(0.0)
@@ -275,30 +293,34 @@ fn build_steps_tab(state: &AgentAppState, tk: &GlassThemeTokens) -> Div {
         .collect();
     let blocked_cnt = all_tools.iter().filter(|(_, tl)| !tl.ok).count();
 
-    let mut steps_col = col().flex_grow(1.0).gap(6.0).min_height(0.0).clip();
+    let mut steps_col = col().flex_grow(1.0).gap(8.0).min_height(0.0).clip();
     for (r, t) in all_tools.iter().rev().take(8).rev() {
         let dot_c = if t.ok { tk.status_green } else { tk.status_err };
         let fg = if t.ok { tk.tool_fg } else { tk.status_err };
         steps_col = steps_col.child(
             col()
                 .flex_shrink(0.0)
-                .padding_xy(10.0, 7.0)
-                .gap(3.0)
-                .radius(9.0)
+                .padding_xy(10.0, 9.0)
+                .gap(5.0)
+                .radius(10.0)
                 .bg(tk.code_block_bg)
+                .hover_sheen(tk.card_hover_sheen * 0.75)
                 .border(1.0, tk.code_block_border)
+                .shadow(18.0, 6.0, tk.bubble_shadow)
                 .child(
                     row()
                         .align(Align::Center)
                         .gap(6.0)
                         .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c))
-                        .child(Text::new(format!("R{r} · {} · {}ms", t.tool, t.duration_ms)).size(11.2).mono().color(fg)),
+                        .child(Text::new(format!("R{r} · {} · {}ms", t.tool, t.duration_ms)).size(11.5).mono().color(fg)),
                 )
                 .child(
                     row()
                         .min_width(0.0)
+                        .height(22.0)
+                        .align(Align::Center)
                         .clip()
-                        .child(Text::new(t.detail.as_str()).size(11.0).color(tk.text_secondary).ellipsis()),
+                        .child(Text::new(t.detail.as_str()).size(11.5).color(tk.text_secondary).ellipsis()),
                 ),
         );
     }
@@ -326,17 +348,17 @@ fn seg_tab_btn(
     active: bool,
 ) -> Div {
     let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let txt = if active {
         Text::new(lbl).size(12.0).semibold().color(tk.text_primary)
     } else {
         Text::new(lbl)
             .size(12.0)
-            .color(if hov { tk.text_secondary } else { tk.text_muted })
+            .color(if hov { tk.text_primary } else { tk.text_muted })
     };
     row()
         .flex_grow(1.0)
-        .height(26.0)
+        .height(28.0)
         .radius(6.0)
         .center()
         .bg(if active {
@@ -359,9 +381,9 @@ fn soft_action_btn(
     expand: bool,
 ) -> Div {
     let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let mut btn = row()
-        .height(28.0)
+        .height(30.0)
         .radius(8.0)
         .center()
         .bg(if hov { tk.active_fill } else { tk.hover_fill })
@@ -370,20 +392,20 @@ fn soft_action_btn(
     btn.child(
         Text::new(lbl)
             .size(12.0)
-            .color(if expand { tk.text_primary } else { tk.text_secondary }),
+            .color(if expand || hov { tk.text_primary } else { tk.text_secondary }),
     )
 }
 
 fn stat_row(tk: &GlassThemeTokens, lbl: &str, val: String) -> Div {
     row()
         .flex_shrink(0.0)
-        .padding_xy(10.0, 6.0)
+        .padding_xy(10.0, 8.0)
         .radius(8.0)
         .bg(tk.hover_fill)
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new(lbl).size(11.5).color(tk.text_secondary))
-        .child(Text::new(val).size(11.5).mono().semibold().color(tk.text_primary))
+        .child(Text::new(lbl).size(12.0).color(tk.text_secondary))
+        .child(Text::new(val).size(12.0).mono().semibold().color(tk.text_primary))
 }
 
 fn compact_rel_label(rel: &str) -> String {

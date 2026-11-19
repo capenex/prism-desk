@@ -141,6 +141,9 @@ pub struct GlassThemeTokens {
     pub accent_hover: Color,
     pub accent_fg: Color,
     pub accent_soft: Color,
+    pub accent_soft_border: Color,
+    pub focus_shadow: Color,
+    pub card_hover_sheen: f32,
     pub hairline: Color,
     pub text_primary: Color,
     pub text_secondary: Color,
@@ -234,7 +237,9 @@ pub fn build_glass_tokens(
         glass_enabled: true, is_light: s.is_light,
         backdrop, ui_palette, root_bg: Color::TRANSPARENT,
         accent: s.accent, accent_hover, accent_fg: s.accent_fg,
-        accent_soft: s.accent_soft, hairline: s.hairline,
+        accent_soft: s.accent_soft, accent_soft_border: s.accent_soft_border,
+        focus_shadow: s.focus_shadow, card_hover_sheen: if s.is_light { 0.48 } else { 0.58 },
+        hairline: s.hairline,
         text_primary: s.text_primary, text_secondary: s.text_secondary, text_muted: s.text_muted,
         hover_fill: s.hover_fill, active_fill: s.active_fill, input_subtle: s.input_subtle,
         scrollbar_thumb: rgba(150, 165, 185, if s.is_light { 0.34 } else { 0.26 }),
@@ -293,6 +298,7 @@ pub fn build_solid_fallback_tokens(
     tk.composer_rim = 0.0;
     tk.popover_glass = 0.0;
     tk.popover_rim = 0.0;
+    tk.card_hover_sheen = 0.0;
     tk
 }
 
@@ -312,7 +318,8 @@ mod tests {
                 assert!(tk.agent_bubble_rim >= 0.18 && tk.agent_bubble_rim <= 0.28);
                 assert!(tk.composer_rim >= 0.18 && tk.composer_rim <= 0.28);
                 assert!(tk.popover_rim >= 0.18 && tk.popover_rim <= 0.28);
-                assert!(tk.hairline.a <= 0.10);
+                assert!(tk.hairline.a <= 0.065);
+                assert!(tk.card_hover_sheen >= 0.45 && tk.card_hover_sheen <= 0.60);
             }
         }
     }

@@ -12,5 +12,7 @@ path = "src/main.rs"
 [dependencies]
 prism-math.workspace = true
 prism-core.workspace = true
+prism-renderer-d3d11.workspace = true
 prism-kit.workspace = true
 prism-webview-bridge.workspace = true
+png.workspace = true

@@ -38,10 +38,11 @@ pub fn build_main_view(
         .child(divider(tk.hairline, true))
         .child(build_center_stage(state, ctx, &tk));
 
-    if state.right_panel_open {
+    if state.animator.inspector_visible() {
+        let insp_w = state.animator.inspector_width_px();
         body = body
             .child(divider(tk.hairline, true))
-            .child(build_right_inspector(state, ctx, &tk));
+            .child(build_right_inspector(state, ctx, &tk, insp_w));
     }
 
     col()
@@ -114,7 +115,7 @@ fn build_topbar(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeToken
 fn appearance_ghost_btn(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
     let wid = WidgetId::from_label("btn_appearance_popover");
     let active = state.popover_open;
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let fg = if active || hov { tk.text_primary } else { tk.text_secondary };
     row()
         .height(28.0)
@@ -138,7 +139,7 @@ fn appearance_ghost_btn(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassTh
 fn inspector_ghost_btn(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
     let wid = WidgetId::from_label("btn_toggle_inspector");
     let active = state.right_panel_open;
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let fg = if active || hov { tk.text_primary } else { tk.text_secondary };
     row()
         .height(28.0)
@@ -168,7 +169,7 @@ fn win_chrome_btn(
     danger: bool,
 ) -> Div {
     let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
+    let hov = ctx.is_hovered(wid);
     let bg = if hov && danger {
         tk.close_hover_bg
     } else if hov {
@@ -216,7 +217,7 @@ fn build_footer(
     );
 
     row()
-        .height(26.0)
+        .height(28.0)
         .flex_shrink(0.0)
         .padding_xy(14.0, 0.0)
         .bg(tk.footer_bg)
@@ -247,7 +248,7 @@ pub fn build_overlays(
     let pal = tk.ui_palette;
     let mut out = Vec::with_capacity(3);
 
-    if state.popover_open {
+    if state.popover_open || state.animator.popover_visible() {
         out.push(build_appearance_popover(state, ctx, &tk).into());
     }
 

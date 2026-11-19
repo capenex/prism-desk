@@ -96,9 +96,11 @@ dependencies = [
 name = "prism-agent"
 version = "0.1.0"
 dependencies = [
+ "png",
  "prism-core",
  "prism-kit",
  "prism-math",
+ "prism-renderer-d3d11",
  "prism-webview-bridge",
 ]
 

@@ -3,6 +3,7 @@
 //! Prism Coder — 基于 Prism 纯 GPU「琉璃 Liuli」毛玻璃引擎的轻量桌面编程助手 (`apps/prism-agent`)
 
 mod agent_worker;
+mod animator;
 mod gemini_loop;
 mod glass_palettes;
 mod glass_themes;
@@ -15,15 +16,19 @@ mod ui_panels;
 mod ui_popover;
 mod ui_view;
 
-use crate::glass_themes::{GlassPalette, GlassTier};
+use crate::glass_themes::{build_glass_tokens, GlassPalette, GlassTier};
 use crate::state::AgentAppState;
 use crate::ui_view::{build_main_view, build_overlays};
 use prism_core::{
-    render_app_headless_png, run_app, AppCommandSink, AppEvent, DispatchedAction, Element,
-    EngineFrameMetrics, PrismApplication, SceneBackdrop, UiContext, WakeHandle, WindowConfig,
+    interaction::InteractionSystem, layout_engine::LayoutPipeline, render_app_headless_png,
+    run_app, AppCommandSink, AppEvent, DispatchedAction, Element, EngineFrameMetrics,
+    PrismApplication, SceneBackdrop, ThemeTransitionSpec, UiContext, WakeHandle, WindowConfig,
 };
-use prism_math::ScaleFactor;
-use std::path::PathBuf;
+use prism_math::{PhysicalPx, Point, ScaleFactor, Size};
+use prism_renderer_d3d11::{
+    render_headless_transition_rgba8, DirectWriteTextEngine, ScenePrimitiveList,
+};
+use std::path::{Path, PathBuf};
 
 struct PrismCoderApp {
     state: AgentAppState,
@@ -72,6 +77,14 @@ impl PrismApplication for PrismCoderApp {
     fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
         self.state.active_backdrop()
     }
+
+    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> {
+        self.state.active_theme_transition()
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.state.needs_animation_frame()
+    }
 }
 
 #[derive(Default)]
@@ -81,6 +94,7 @@ struct CliArgs {
     model: Option<String>,
     base_url: Option<String>,
     headless_png: Option<PathBuf>,
+    demo_ripple: Option<PathBuf>,
     palette: Option<GlassPalette>,
     glass: Option<GlassTier>,
     open_popover: bool,
@@ -126,6 +140,15 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
                 cli.headless_png = Some(PathBuf::from(path));
                 i += if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) { 2 } else { 1 };
             }
+            "--demo-ripple" => {
+                let path = args
+                    .get(i + 1)
+                    .filter(|s| !s.starts_with("--"))
+                    .cloned()
+                    .unwrap_or_else(|| "scripts/v07_ripple_midframe.png".into());
+                cli.demo_ripple = Some(PathBuf::from(path));
+                i += if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) { 2 } else { 1 };
+            }
             "--open-popover" => {
                 cli.open_popover = true;
                 i += 1;
@@ -151,12 +174,103 @@ fn parse_cli_args() -> CliArgs {
     parse_cli_args_from(&args)
 }
 
+fn build_scene_for_app(
+    app: &mut PrismCoderApp,
+    width: u32,
+    height: u32,
+    scale: ScaleFactor,
+    transition: Option<ThemeTransitionSpec>,
+) -> Result<ScenePrimitiveList, String> {
+    let mut ctx = UiContext::new(app.state.preferred_theme_id());
+    let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+    let backdrop = app.backdrop(&ctx);
+    let metrics = EngineFrameMetrics {
+        draw_calls: if backdrop.is_some() { 3 } else { 2 },
+        scale_factor: scale,
+        viewport_logical: vp.to_logical(scale),
+        ..Default::default()
+    };
+    let root = app.view(&mut ctx, &metrics);
+    let overlays = app.overlays(&mut ctx, &metrics);
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut text_engine = DirectWriteTextEngine::new()?;
+    let mut scene = ScenePrimitiveList {
+        clear_color: ctx.palette().bg_canvas,
+        backdrop,
+        theme_transition: transition,
+        window_corner_clip_px: (8.0 * scale.0).round(),
+        ..Default::default()
+    };
+    let mut artifacts = pipe.evaluate_and_emit(
+        &root, vp, scale, &mut ctx, &mut interaction, &mut text_engine, &mut scene,
+    );
+    if !overlays.is_empty() {
+        pipe.evaluate_overlays_and_emit(
+            &overlays, vp, scale, &mut ctx, &mut interaction, &mut text_engine, &mut scene,
+            &mut artifacts,
+        );
+    }
+    Ok(scene)
+}
+
+fn save_rgba8_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(rgba.len() / 3);
+    {
+        let mut enc = png::Encoder::new(&mut bytes, width, height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().map_err(|e| format!("PNG header error: {e}"))?;
+        writer.write_image_data(rgba).map_err(|e| format!("PNG encode error: {e}"))?;
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+fn render_demo_ripple_midframe(cli: &CliArgs, out_path: &Path, force_warp: bool) -> Result<(), String> {
+    let (w, h, scale) = (1280u32, 820u32, ScaleFactor::new(1.0));
+    let mut prev_cli = CliArgs {
+        workspace: cli.workspace.clone(),
+        palette: Some(GlassPalette::TwilightInk),
+        glass: Some(GlassTier::Balanced),
+        ..Default::default()
+    };
+    let mut prev_app = PrismCoderApp::new_with_cli(&prev_cli);
+    let prev_scene = build_scene_for_app(&mut prev_app, w, h, scale, None)?;
+
+    prev_cli.palette = Some(GlassPalette::IceSky);
+    let mut curr_app = PrismCoderApp::new_with_cli(&prev_cli);
+    let ring_color = build_glass_tokens(
+        GlassPalette::IceSky,
+        GlassTier::Balanced,
+        GlassTier::Balanced.blur_radius_px(),
+    )
+    .accent;
+    let spec = ThemeTransitionSpec {
+        origin: Point::new(PhysicalPx(1060.0), PhysicalPx(28.0)),
+        progress: 0.48,
+        ring_color,
+        capture_prev: true,
+    };
+    let curr_scene = build_scene_for_app(&mut curr_app, w, h, scale, Some(spec))?;
+    let rgba = render_headless_transition_rgba8(&prev_scene, &curr_scene, w, h, scale, force_warp)?;
+    save_rgba8_png(out_path, &rgba, w, h)
+}
+
 fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
-    let out_path = cli.headless_png.as_ref()?;
     let force_warp = std::env::var("PRISM_FORCE_WARP")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
+    if let Some(out_path) = cli.demo_ripple.as_ref() {
+        return Some(render_demo_ripple_midframe(cli, out_path, force_warp));
+    }
+
+    let out_path = cli.headless_png.as_ref()?;
     let mut app = PrismCoderApp::new_with_cli(cli);
     if !cli.batch_prompts.is_empty() {
         app.state.run_batch_prompts_sync(&cli.batch_prompts);
@@ -275,6 +389,7 @@ mod tests {
     fn cli_parses_new_and_legacy_palette_glass_and_popover_flags() {
         let raw: Vec<String> = [
             "--palette", "sakura-day", "--glass", "frosted", "--open-popover", "--headless-png", "out.png",
+            "--demo-ripple", "ripple.png",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -284,6 +399,36 @@ mod tests {
         assert_eq!(cli.glass, Some(GlassTier::Frosted));
         assert!(cli.open_popover);
         assert_eq!(cli.headless_png, Some(PathBuf::from("out.png")));
+        assert_eq!(cli.demo_ripple, Some(PathBuf::from("ripple.png")));
+    }
+
+    #[test]
+    fn palette_switch_triggers_ripple_and_idle_animation_pump_stops() {
+        use crate::state::ACT_PALETTE_ICE;
+        let mut app = PrismCoderApp::new_with_cli(&CliArgs::default());
+        let mut ctx = UiContext::new(app.state.preferred_theme_id());
+        let mut sink = AppCommandSink::default();
+        assert!(!app.needs_animation_frame());
+        assert!(app.theme_transition(&ctx).is_none());
+
+        app.on_actions(
+            &[DispatchedAction {
+                widget_id: prism_core::WidgetId::from_label("pop_theme_ice-sky"),
+                action_tag: ACT_PALETTE_ICE,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(app.needs_animation_frame());
+        app.on_tick(0.008, &mut ctx, &mut sink);
+        let first = app.theme_transition(&ctx).expect("capture frame");
+        assert!(first.capture_prev && first.progress == 0.0);
+
+        for _ in 0..45 {
+            app.on_tick(0.016, &mut ctx, &mut sink);
+        }
+        assert!(app.theme_transition(&ctx).is_none());
+        assert!(!app.needs_animation_frame());
     }
 
     #[test]

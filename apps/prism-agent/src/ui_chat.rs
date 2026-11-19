@@ -18,7 +18,7 @@ const ARROW_RIGHT_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="cu
 
 pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
     let clear_id = WidgetId::from_label("btn_clear_chat");
-    let clear_hov = ctx.hovered_widget == Some(clear_id);
+    let clear_hov = ctx.is_hovered(clear_id);
     let micro_header = row()
         .flex_shrink(0.0)
         .padding_ltrb(24.0, 12.0, 24.0, 4.0)
@@ -44,7 +44,7 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
         )
         .child(
             row()
-                .height(24.0)
+                .height(26.0)
                 .padding_xy(8.0, 0.0)
                 .radius(7.0)
                 .align(Align::Center)
@@ -70,8 +70,9 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                     .bg(tk.agent_bubble_bg)
                     .backdrop_glass(tk.agent_bubble_glass)
                     .specular_rim(tk.agent_bubble_rim)
+                    .hover_sheen(tk.card_hover_sheen)
                     .border(1.0, tk.agent_bubble_border)
-                    .shadow(24.0, 10.0, tk.bubble_shadow)
+                    .shadow(26.0, 10.0, tk.bubble_shadow)
                     .child(Text::new("会话已清空").size(13.5).semibold().color(tk.text_primary))
                     .child(
                         Text::new("输入编程指令、@引用工作区文件，或点击左侧快捷指令立即开始。")
@@ -83,18 +84,21 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
             .into()
     } else {
         let turns_snapshot = state.turns.clone();
+        let total_turns = turns_snapshot.len();
+        let newest_offset = state.animator.newest_msg_offset_px();
         let tk_v = *tk;
         VirtualList::new_variable(
             WidgetId::from_label(ID_CHAT_VLIST),
-            turns_snapshot.len(),
+            total_turns,
             260.0,
             move |idx| {
                 let Some(turn) = turns_snapshot.get(idx) else {
                     return Div::new().height(20.0).into();
                 };
+                let extra_top = if idx + 1 == total_turns { newest_offset } else { 0.0 };
                 col()
                     .min_width(0.0)
-                    .padding_ltrb(24.0, 8.0, 24.0, 8.0)
+                    .padding_ltrb(24.0, 8.0 + extra_top, 24.0, 8.0)
                     .child(build_turn_pair(turn, idx, hovered_id, &tk_v))
                     .into()
             },
@@ -144,8 +148,8 @@ fn build_turn_pair(
     hovered_id: Option<WidgetId>,
     tk: &GlassThemeTokens,
 ) -> Div {
-    // 1. 用户气泡（元数据移至气泡外上方，右对齐，max ~72%，非对称圆角）
-    let mut user_meta = row().padding_xy(4.0, 0.0).align(Align::Center).gap(6.0);
+    // 1. 用户气泡（元数据移至气泡外上方，右对齐，max ~72%，非对称圆角 + 鼠标追光玻璃反光）
+    let mut user_meta = row().padding_xy(4.0, 2.0).align(Align::Center).gap(6.0);
     if let Some(att) = &turn.attached_file {
         user_meta = user_meta.child(
             Text::new(format!("@{att}"))
@@ -169,13 +173,14 @@ fn build_turn_pair(
     };
     let user_bubble = col()
         .min_width(0.0)
-        .padding_xy(16.0, 11.0)
+        .padding_xy(16.0, 12.0)
         .corners(user_bubble_corners())
         .bg(tk.user_bubble_bg)
         .backdrop_glass(tk.user_bubble_glass)
         .specular_rim(tk.user_bubble_rim)
+        .hover_sheen(tk.card_hover_sheen)
         .border(1.0, tk.user_bubble_border)
-        .shadow(22.0, 8.0, tk.bubble_shadow)
+        .shadow(24.0, 9.0, tk.bubble_shadow)
         .child(
             Text::spans(parse_inline_markdown(turn.prompt.as_str(), &user_md))
                 .size(13.5)
@@ -203,7 +208,7 @@ fn build_turn_pair(
         "running...".into()
     };
     let agent_meta = row()
-        .padding_xy(4.0, 0.0)
+        .padding_xy(4.0, 2.0)
         .align(Align::Center)
         .gap(6.0)
         .child(Text::new("Prism Coder").size(11.0).semibold().color(tk.accent))
@@ -225,8 +230,9 @@ fn build_turn_pair(
         .bg(tk.agent_bubble_bg)
         .backdrop_glass(tk.agent_bubble_glass)
         .specular_rim(tk.agent_bubble_rim)
+        .hover_sheen(tk.card_hover_sheen)
         .border(1.0, tk.agent_bubble_border)
-        .shadow(26.0, 10.0, tk.bubble_shadow);
+        .shadow(28.0, 10.0, tk.bubble_shadow);
 
     if !turn.tools.is_empty() {
         let mut tool_rows = col().gap(4.0);
@@ -273,7 +279,7 @@ fn build_turn_pair(
             .clip()
             .child(
                 row()
-                    .height(28.0)
+                    .height(30.0)
                     .padding_xy(12.0, 0.0)
                     .bg(tk.code_header_bg)
                     .align(Align::Center)
@@ -286,8 +292,10 @@ fn build_turn_pair(
                     )
                     .child(
                         row()
-                            .padding_xy(6.0, 2.0)
+                            .height(24.0)
+                            .padding_xy(8.0, 0.0)
                             .radius(5.0)
+                            .align(Align::Center)
                             .bg(if copy_hov { tk.hover_fill } else { Color::TRANSPARENT })
                             .on_click(copy_id, ACT_COPY_CODE_BASE + turn_idx as u32)
                             .child(
@@ -300,7 +308,7 @@ fn build_turn_pair(
             .child(
                 col()
                     .min_width(0.0)
-                    .padding_xy(13.0, 10.0)
+                    .padding_xy(13.0, 11.0)
                     .child(Text::spans(code_spans).size(11.5).mono().color(tk.syntax.code_fg).wrap()),
             );
         agent_bubble = agent_bubble.child(code_card);
@@ -323,8 +331,10 @@ fn build_turn_pair(
 }
 
 fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
-    let input = TextInput::new(WidgetId::from_label(ID_COMPOSER_INPUT))
-        .height(32.0)
+    let composer_id = WidgetId::from_label(ID_COMPOSER_INPUT);
+    let composer_focused = ctx.is_focused(composer_id);
+    let input = TextInput::new(composer_id)
+        .height(34.0)
         .font_size(13.0)
         .placeholder("输入编程指令或 @引用文件（Enter 发送）...")
         .flex_grow(1.0)
@@ -335,12 +345,13 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
             tk.text_primary,
             tk.text_muted,
             tk.accent,
-        );
+        )
+        .borderless();
 
     let send_id = WidgetId::from_label("btn_send");
-    let send_hov = ctx.hovered_widget == Some(send_id);
+    let send_hov = ctx.is_hovered(send_id);
     let send_btn = row()
-        .height(32.0)
+        .height(34.0)
         .padding_xy(14.0, 0.0)
         .gap(6.0)
         .radius(12.0)
@@ -357,6 +368,11 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
         )
         .child(ImageSvg::svg_tinted(ARROW_RIGHT_SVG, 12.0, tk.accent_fg));
 
+    let (cap_border_w, cap_border_c, cap_shadow_y, cap_shadow_c) = if composer_focused {
+        (1.5, tk.accent_soft_border, 8.0, tk.focus_shadow)
+    } else {
+        (1.0, tk.composer_border, 10.0, tk.bubble_shadow)
+    };
     let capsule = row()
         .width_full()
         .padding_ltrb(14.0, 8.0, 10.0, 8.0)
@@ -366,15 +382,16 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
         .bg(tk.composer_bg)
         .backdrop_glass(tk.composer_glass)
         .specular_rim(tk.composer_rim)
-        .border(1.0, tk.composer_border)
-        .shadow(28.0, 12.0, tk.bubble_shadow)
+        .hover_sheen(tk.card_hover_sheen)
+        .border(cap_border_w, cap_border_c)
+        .shadow(26.0, cap_shadow_y, cap_shadow_c)
         .child(input)
         .child(send_btn);
 
     let mut wrap = col().flex_shrink(0.0).padding_ltrb(22.0, 6.0, 22.0, 16.0).gap(6.0);
     if let Some(att) = &state.attached_file {
         let rm_id = WidgetId::from_label("btn_clear_att");
-        let rm_hov = ctx.hovered_widget == Some(rm_id);
+        let rm_hov = ctx.is_hovered(rm_id);
         wrap = wrap.child(
             row()
                 .padding_xy(6.0, 0.0)
@@ -383,11 +400,17 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
                 .child(Text::new(format!("已附加 @{att}")).size(11.0).mono().color(tk.accent))
                 .child(
                     row()
-                        .padding_xy(6.0, 2.0)
+                        .height(24.0)
+                        .padding_xy(8.0, 0.0)
                         .radius(5.0)
+                        .align(Align::Center)
                         .bg(if rm_hov { tk.hover_fill } else { Color::TRANSPARENT })
                         .on_click(rm_id, ACT_CLEAR_ATTACHED)
-                        .child(Text::new("移除").size(11.0).color(tk.text_muted)),
+                        .child(
+                            Text::new("移除")
+                                .size(11.0)
+                                .color(if rm_hov { tk.text_primary } else { tk.text_muted }),
+                        ),
                 ),
         );
     }
