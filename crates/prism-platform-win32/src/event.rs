@@ -1,6 +1,7 @@
 //! 平台无关标准化事件枚举：严禁向 L2/L3 暴露 HWND / WPARAM / LPARAM。
 
 use crate::stage2_contract::{DropFilesEvent, HotkeyEvent, TrayEvent};
+use crate::window::theme::SystemThemeInfo;
 use bitflags::bitflags;
 use prism_math::{LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 
@@ -115,9 +116,13 @@ pub enum PlatformEvent {
     },
     Hotkey(HotkeyEvent),
     DropFiles(DropFilesEvent),
+    SystemThemeChanged(SystemThemeInfo),
     RedrawRequested,
     CloseRequested,
 }
+
+/// 平台窗口事件别名（v0.4 契约公开导出）
+pub type WindowEvent = PlatformEvent;
 
 /// 每帧回调向平台层返回的调度指令与窗口几何热区配置
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

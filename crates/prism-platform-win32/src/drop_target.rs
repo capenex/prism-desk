@@ -23,7 +23,6 @@ use windows::Win32::System::Ole::{
     ReleaseStgMedium, RevokeDragDrop, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows_core::{implement, Ref, Result as WinResult};
@@ -152,7 +151,7 @@ pub fn client_physical_to_logical(client_x: i32, client_y: i32, dpi: u32) -> Poi
 fn ole_screen_pt_to_window_logical(hwnd: HWND, pt: &POINTL) -> Point<LogicalPx> {
     let mut client_pt = POINT { x: pt.x, y: pt.y };
     let _ = unsafe { ScreenToClient(hwnd, &mut client_pt) };
-    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let dpi = crate::window::dpi::get_dpi_for_window(hwnd);
     client_physical_to_logical(client_pt.x, client_pt.y, dpi)
 }
 
