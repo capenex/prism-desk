@@ -6,7 +6,7 @@ use crate::stage1_contract::{
     sanitize_bitmap_atlas_key, AtlasSamplingMode, PositionedGlyph, SvgRasterSpec,
 };
 use crate::svg_raster::rasterize_svg;
-use crate::text_engine::{DirectWriteTextEngine, FontRole};
+use crate::text_engine::{DirectWriteTextEngine, FontRole, RichTextSpan};
 use crate::wic_image::decode_image_bytes;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use std::collections::HashSet;
@@ -60,6 +60,19 @@ pub struct TextRunPrimitive {
     pub ellipsis: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct RichTextRunPrimitive {
+    pub layer: PaintLayer,
+    pub origin: Point<PhysicalPx>,
+    pub clip: Rect<PhysicalPx>,
+    pub spans: Vec<RichTextSpan>,
+    pub base_font_role: FontRole,
+    pub logical_font_size: LogicalPx,
+    pub base_color: Color,
+    pub max_logical_width: Option<LogicalPx>,
+    pub ellipsis: bool,
+}
+
 /// 位图与 SVG 图集通道数据源：仅在 GPU `GlyphTextureAtlas` 未命中时按需触发解码或解析抗锯齿光栅化。
 #[derive(Debug, Clone)]
 pub enum BitmapSourceData {
@@ -108,6 +121,7 @@ pub struct ScenePrimitiveList {
     pub sdf_rects: Vec<SdfRectPrimitive>,
     pub sdf_segments: Vec<SdfSegmentPrimitive>,
     pub texts: Vec<TextRunPrimitive>,
+    pub rich_texts: Vec<RichTextRunPrimitive>,
     pub bitmaps: Vec<RasterBitmapPrimitive>,
 }
 
@@ -118,6 +132,7 @@ impl ScenePrimitiveList {
         self.sdf_rects.clear();
         self.sdf_segments.clear();
         self.texts.clear();
+        self.rich_texts.clear();
         self.bitmaps.clear();
     }
 }
@@ -153,28 +168,16 @@ impl CompiledFrameBatches {
         for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Base) {
             self.all_sdf.push(encode_rect(r));
         }
-        for seg in scene
-            .sdf_segments
-            .iter()
-            .filter(|x| x.layer == PaintLayer::Base)
-        {
+        for seg in scene.sdf_segments.iter().filter(|x| x.layer == PaintLayer::Base) {
             self.all_sdf.push(encode_segment(seg));
         }
         self.base_sdf_count = self.all_sdf.len();
 
         // 2. Overlay 层 SDF 实例
-        for r in scene
-            .sdf_rects
-            .iter()
-            .filter(|x| x.layer == PaintLayer::Overlay)
-        {
+        for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Overlay) {
             self.all_sdf.push(encode_rect(r));
         }
-        for seg in scene
-            .sdf_segments
-            .iter()
-            .filter(|x| x.layer == PaintLayer::Overlay)
-        {
+        for seg in scene.sdf_segments.iter().filter(|x| x.layer == PaintLayer::Overlay) {
             self.all_sdf.push(encode_segment(seg));
         }
         self.overlay_sdf_count = self.all_sdf.len() - self.base_sdf_count;
@@ -338,36 +341,73 @@ impl CompiledFrameBatches {
                 )
                 .is_ok()
             {
-                let base_color_pm = t.color.to_premultiplied_linear_array();
-                let text_alpha = t.color.a.clamp(0.0, 1.0);
-                let clip_ltrb = t.clip.to_ltrb_array();
-
-                for g in &self.glyph_scratch {
-                    let color_pm = match g.color_override_pm {
-                        Some(override_pm) => [
-                            override_pm[0] * text_alpha,
-                            override_pm[1] * text_alpha,
-                            override_pm[2] * text_alpha,
-                            override_pm[3] * text_alpha,
-                        ],
-                        None => match g.sampling_mode {
-                            AtlasSamplingMode::GrayscaleMask => base_color_pm,
-                            AtlasSamplingMode::StraightRgba
-                            | AtlasSamplingMode::PremultipliedRgba => {
-                                [text_alpha, text_alpha, text_alpha, text_alpha]
-                            }
-                        },
-                    };
-                    self.all_glyphs.push(GlyphInstanceGpu {
-                        dst_ltrb: g.dst_ltrb,
-                        uv_ltrb: g.uv_ltrb,
-                        clip_ltrb,
-                        color_pm,
-                        params: [g.sampling_mode.as_shader_param(), 0.0, 0.0, 0.0],
-                    });
-                }
+                push_glyph_scratch(&self.glyph_scratch, t.color, t.clip, &mut self.all_glyphs);
             }
         }
+
+        // 3. 段内富文本（RichTextSpan）复用同一 Glyph Pass，严格 0 额外 DrawCall
+        for rt in scene.rich_texts.iter().filter(|x| x.layer == layer) {
+            self.glyph_scratch.clear();
+            if text_engine
+                .shape_and_cache_rich_glyphs_into(
+                    &gpu.context,
+                    atlas,
+                    frame_id,
+                    &rt.spans,
+                    rt.base_font_role,
+                    rt.logical_font_size,
+                    rt.base_color,
+                    scale,
+                    rt.origin,
+                    rt.max_logical_width,
+                    rt.ellipsis,
+                    &mut self.glyph_scratch,
+                )
+                .is_ok()
+            {
+                push_glyph_scratch(
+                    &self.glyph_scratch,
+                    rt.base_color,
+                    rt.clip,
+                    &mut self.all_glyphs,
+                );
+            }
+        }
+    }
+}
+
+fn push_glyph_scratch(
+    glyphs: &[PositionedGlyph],
+    base_color: Color,
+    clip: Rect<PhysicalPx>,
+    out: &mut Vec<GlyphInstanceGpu>,
+) {
+    let base_color_pm = base_color.to_premultiplied_linear_array();
+    let text_alpha = base_color.a.clamp(0.0, 1.0);
+    let clip_ltrb = clip.to_ltrb_array();
+
+    for g in glyphs {
+        let color_pm = match g.color_override_pm {
+            Some(override_pm) => [
+                override_pm[0] * text_alpha,
+                override_pm[1] * text_alpha,
+                override_pm[2] * text_alpha,
+                override_pm[3] * text_alpha,
+            ],
+            None => match g.sampling_mode {
+                AtlasSamplingMode::GrayscaleMask => base_color_pm,
+                AtlasSamplingMode::StraightRgba | AtlasSamplingMode::PremultipliedRgba => {
+                    [text_alpha, text_alpha, text_alpha, text_alpha]
+                }
+            },
+        };
+        out.push(GlyphInstanceGpu {
+            dst_ltrb: g.dst_ltrb,
+            uv_ltrb: g.uv_ltrb,
+            clip_ltrb,
+            color_pm,
+            params: [g.sampling_mode.as_shader_param(), 0.0, 0.0, 0.0],
+        });
     }
 }
 
