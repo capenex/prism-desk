@@ -5,6 +5,9 @@ use crate::theme::{
 };
 use prism_core::{SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
 use prism_math::{Color, PhysicalPx, Point};
+use std::sync::Arc;
+
+pub use crate::motion_states::{ClickPulseState, TabSlideState, CLICK_PULSE_DURATION_SECS};
 
 /// HLSL 径向波纹切主题总时长（秒）
 pub const RIPPLE_DURATION_SECS: f32 = 0.46;
@@ -42,19 +45,19 @@ impl SpringValue {
         }
     }
 
-    /// 侧栏展开/收起常用阻尼参数
+    /// 侧栏展开/收起常用阻尼参数（果断收尾零拖尾）
     pub const fn panel(initial: f32) -> Self {
-        Self::new(initial, 320.0, 35.8, 0.35, 1.5)
+        Self::new(initial, 380.0, 39.0, 0.45, 4.0)
     }
 
-    /// 浮窗出现/隐退常用快响应阻尼参数
+    /// 浮窗出现/隐退常用快响应阻尼参数（果断收尾零拖尾）
     pub const fn popover(initial: f32) -> Self {
-        Self::new(initial, 420.0, 41.0, 0.003, 0.015)
+        Self::new(initial, 480.0, 43.8, 0.008, 0.04)
     }
 
-    /// 新消息气泡上浮入场常用阻尼参数
+    /// 新消息气泡上浮入场常用阻尼参数（果断收尾零拖尾）
     pub const fn entrance(initial: f32) -> Self {
-        Self::new(initial, 300.0, 34.6, 0.2, 1.0)
+        Self::new(initial, 340.0, 36.9, 0.35, 3.0)
     }
 
     #[inline]
@@ -214,8 +217,8 @@ impl ThemeRippleState {
     }
 }
 
-/// 开箱主题托管引擎（整合当前 `StylePreset`、可选模糊覆盖、解析缓存与径向切主题波纹）
-#[derive(Debug, Clone, Copy)]
+/// 开箱主题托管引擎（整合当前 `StylePreset`、可选模糊覆盖、自定义壁纸槽位、解析缓存与径向切主题波纹）
+#[derive(Debug, Clone)]
 pub struct ThemeEngine {
     preset: StylePreset,
     blur_override: Option<f32>,
@@ -223,6 +226,8 @@ pub struct ThemeEngine {
     last_liuli_tier: GlassTier,
     cached_theme: DesignTheme,
     ripple: ThemeRippleState,
+    custom_wallpaper_key: u64,
+    custom_wallpaper_bytes: Option<Arc<[u8]>>,
 }
 
 impl Default for ThemeEngine {
@@ -245,6 +250,8 @@ impl ThemeEngine {
             last_liuli_tier,
             cached_theme,
             ripple: ThemeRippleState::default(),
+            custom_wallpaper_key: 0,
+            custom_wallpaper_bytes: None,
         }
     }
 
@@ -256,6 +263,37 @@ impl ThemeEngine {
     #[inline]
     pub const fn blur_override(&self) -> Option<f32> {
         self.blur_override
+    }
+
+    /// 绑定自定义本地壁纸槽位（传 `None` 时自动清空）
+    pub fn set_custom_wallpaper(&mut self, key: u64, bytes: Option<Arc<[u8]>>) {
+        if bytes.is_some() {
+            self.custom_wallpaper_key = key;
+            self.custom_wallpaper_bytes = bytes;
+        } else {
+            self.clear_custom_wallpaper();
+        }
+    }
+
+    /// 清空自定义壁纸，回退至默认三层山脊渐变底图
+    pub fn clear_custom_wallpaper(&mut self) {
+        self.custom_wallpaper_key = 0;
+        self.custom_wallpaper_bytes = None;
+    }
+
+    #[inline]
+    pub fn has_custom_wallpaper(&self) -> bool {
+        self.custom_wallpaper_bytes.is_some()
+    }
+
+    #[inline]
+    pub const fn custom_wallpaper_key(&self) -> u64 {
+        self.custom_wallpaper_key
+    }
+
+    #[inline]
+    pub fn custom_wallpaper_bytes(&self) -> Option<Arc<[u8]>> {
+        self.custom_wallpaper_bytes.clone()
     }
 
     /// 返回当前生效的模糊半径（纯色预设下返回上次琉璃档位半径或 `0.0`，供外观面板显示）
@@ -275,10 +313,11 @@ impl ThemeEngine {
         &self.cached_theme
     }
 
-    /// 直接透传给 `PrismApplication::backdrop`
+    /// 直接透传给 `PrismApplication::backdrop`（Phase 2 将追加 `.with_wallpaper(...)`）
     #[inline]
-    pub const fn backdrop(&self) -> Option<SceneBackdrop> {
-        self.cached_theme.surface.backdrop
+    #[allow(clippy::clone_on_copy)]
+    pub fn backdrop(&self) -> Option<SceneBackdrop> {
+        self.cached_theme.surface.backdrop.clone()
     }
 
     /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 纯 GPU 径向波纹转场

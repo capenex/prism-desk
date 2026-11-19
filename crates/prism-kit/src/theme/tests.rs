@@ -1,12 +1,16 @@
 //! L3 设计系统全量单元测试（几何护栏 / 4 大预设家族 / ThemeEngine 动效 / 语法高亮 / 6 大 Recipes）
 
-use crate::motion::{SpringValue, ThemeEngine, ThemeRippleState};
+use crate::motion::{
+    ClickPulseState, SpringValue, TabSlideState, ThemeEngine, ThemeRippleState,
+    CLICK_PULSE_DURATION_SECS,
+};
 use crate::recipes::{
     agent_bubble, agent_markdown_body, appearance_popover, ghost_button, ghost_icon_button,
     primary_button, prompt_composer, search_input, secondary_button, segmented_tabs,
-    sidebar_file_row, syntax_code_block, user_bubble, AppearanceActions, AppearanceEvent,
-    CodeBlockProps, ComposerProps, TabItem,
+    segmented_tabs_sliding, sidebar_file_row, syntax_code_block, user_bubble, AppearanceActions,
+    AppearanceEvent, CodeBlockProps, ComposerProps, TabItem,
 };
+use std::sync::Arc;
 use crate::syntax::{
     highlight_code_block, highlight_code_block_by_hint, highlight_code_line,
     highlight_numbered_preview, CodeLang,
@@ -247,7 +251,7 @@ fn all_six_recipes_and_appearance_actions_build_cleanly_across_presets() {
     ] {
         let engine = ThemeEngine::new(preset);
         engine.sync_ui_context(&mut ctx);
-        let theme = *engine.theme();
+        let theme = engine.theme().clone();
 
         let _tabs = segmented_tabs(
             &ctx,
@@ -346,4 +350,168 @@ fn all_six_recipes_and_appearance_actions_build_cleanly_across_presets() {
         Some(AppearanceEvent::ClosePopover)
     );
     assert_eq!(actions.handle_action(123456, &mut engine, None), None);
+}
+
+#[test]
+fn spring_presets_converge_decisively_without_long_tail() {
+    let dt_120hz = 1.0 / 120.0;
+
+    let mut panel = SpringValue::panel(0.0);
+    panel.set_target(296.0);
+    let mut panel_frames = 0u32;
+    while panel.advance(dt_120hz) && panel_frames < 200 {
+        panel_frames += 1;
+    }
+    assert!(!panel.is_active());
+    assert_eq!(panel.value(), 296.0);
+    assert!(
+        panel_frames <= 75,
+        "panel spring should settle decisively <= 75 frames @120Hz, got {panel_frames}"
+    );
+
+    let mut pop = SpringValue::popover(0.0);
+    pop.set_target(1.0);
+    let mut pop_frames = 0u32;
+    while pop.advance(dt_120hz) && pop_frames < 200 {
+        pop_frames += 1;
+    }
+    assert!(!pop.is_active());
+    assert_eq!(pop.value(), 1.0);
+    assert!(
+        pop_frames <= 55,
+        "popover spring should settle decisively <= 55 frames @120Hz, got {pop_frames}"
+    );
+
+    let mut ent = SpringValue::entrance(18.0);
+    ent.set_target(0.0);
+    let mut ent_frames = 0u32;
+    while ent.advance(dt_120hz) && ent_frames < 200 {
+        ent_frames += 1;
+    }
+    assert!(!ent.is_active());
+    assert_eq!(ent.value(), 0.0);
+    assert!(
+        ent_frames <= 60,
+        "entrance spring should settle decisively <= 60 frames @120Hz, got {ent_frames}"
+    );
+}
+
+#[test]
+fn click_pulse_state_lifecycle_and_retrigger() {
+    let mut pulse = ClickPulseState::default();
+    assert!(!pulse.is_active());
+    assert!(pulse.current_params().is_none());
+    assert!(!pulse.advance(0.016));
+
+    // 极弱强度不激活
+    let pt = Point::new(PhysicalPx(120.0), PhysicalPx(80.0));
+    pulse.trigger(pt, Color::WHITE, 0.0);
+    assert!(!pulse.is_active());
+
+    // 正常触发并在 280ms 内平滑推进至结束
+    pulse.trigger(pt, Color::from_rgba8(56, 189, 248, 255), 0.85);
+    assert!(pulse.is_active());
+    let (o0, p0, _, s0) = pulse.current_params().expect("initial pulse params");
+    assert_eq!(o0, pt);
+    assert_eq!(p0, 0.0);
+    assert!((s0 - 0.85).abs() < 1e-5);
+
+    assert!(pulse.advance(0.05));
+    let (_, p1, _, _) = pulse.current_params().expect("mid pulse params");
+    assert!((p1 - 0.05 / CLICK_PULSE_DURATION_SECS).abs() < 1e-4);
+
+    // 中途再次触发重置 progress
+    let pt2 = Point::new(PhysicalPx(300.0), PhysicalPx(200.0));
+    pulse.trigger(pt2, Color::WHITE, 0.6);
+    let (o2, p2, _, _) = pulse.current_params().expect("retriggered pulse params");
+    assert_eq!(o2, pt2);
+    assert_eq!(p2, 0.0);
+
+    for _ in 0..10 {
+        pulse.advance(0.04);
+    }
+    assert!(!pulse.is_active());
+    assert!(pulse.current_params().is_none());
+}
+
+#[test]
+fn tab_slide_state_tracks_retarget_and_snap() {
+    let mut tab = TabSlideState::new(0);
+    assert!(!tab.is_active());
+    assert_eq!(tab.value(), 0.0);
+    assert_eq!(tab.target_index(), 0);
+
+    tab.set_index(2);
+    assert!(tab.is_active());
+    assert_eq!(tab.target_index(), 2);
+    assert!(tab.advance(0.016));
+    assert!(tab.value() > 0.0 && tab.value() < 2.0);
+
+    let mut frames = 0u32;
+    while tab.advance(1.0 / 120.0) && frames < 200 {
+        frames += 1;
+    }
+    assert!(!tab.is_active());
+    assert_eq!(tab.value(), 2.0);
+    assert!(frames <= 65, "tab slide should settle quickly, got {frames}");
+
+    tab.snap_index(1);
+    assert!(!tab.is_active());
+    assert_eq!(tab.value(), 1.0);
+    assert_eq!(tab.target_index(), 1);
+}
+
+#[test]
+fn theme_engine_wallpaper_slot_and_appearance_wallpaper_actions() {
+    let mut engine = ThemeEngine::default();
+    assert!(!engine.has_custom_wallpaper());
+    assert_eq!(engine.custom_wallpaper_key(), 0);
+    assert!(engine.custom_wallpaper_bytes().is_none());
+
+    let bytes: Arc<[u8]> = Arc::from([1u8, 2, 3, 4]);
+    engine.set_custom_wallpaper(42, Some(bytes.clone()));
+    assert!(engine.has_custom_wallpaper());
+    assert_eq!(engine.custom_wallpaper_key(), 42);
+    assert_eq!(engine.custom_wallpaper_bytes().as_deref(), Some(&[1u8, 2, 3, 4][..]));
+
+    // 传入 None 自动清空槽位
+    engine.set_custom_wallpaper(99, None);
+    assert!(!engine.has_custom_wallpaper());
+    assert_eq!(engine.custom_wallpaper_key(), 0);
+
+    // 验证 AppearanceActions 壁纸 tag 分配与分发无冲突
+    let actions = AppearanceActions::from_base(9000);
+    assert_eq!(actions.clear_wallpaper, 9015);
+    assert_eq!(actions.pick_wallpaper, 9050);
+    for px in BLUR_PRESETS_PX {
+        assert_ne!(actions.blur_preset_base + px, actions.clear_wallpaper);
+        assert_ne!(actions.blur_preset_base + px, actions.pick_wallpaper);
+    }
+
+    assert_eq!(
+        actions.handle_action(actions.pick_wallpaper, &mut engine, None),
+        Some(AppearanceEvent::PickWallpaperRequested)
+    );
+
+    engine.set_custom_wallpaper(77, Some(bytes));
+    assert!(engine.has_custom_wallpaper());
+    assert_eq!(
+        actions.handle_action(actions.clear_wallpaper, &mut engine, None),
+        Some(AppearanceEvent::WallpaperCleared)
+    );
+    assert!(!engine.has_custom_wallpaper());
+    assert_eq!(engine.custom_wallpaper_key(), 0);
+
+    // 验证 segmented_tabs_sliding（固定宽度物理滑块 + 动态宽度交叉渐变 + 空项边界）
+    let ctx = UiContext::new(ThemeId::InkNight);
+    let theme = engine.theme().clone();
+    let items = [
+        TabItem { id: WidgetId::from_label("st0"), action_tag: 1, label: "清透", active: true },
+        TabItem { id: WidgetId::from_label("st1"), action_tag: 2, label: "平衡", active: false },
+        TabItem { id: WidgetId::from_label("st2"), action_tag: 3, label: "浓霜", active: false },
+    ];
+    let _fixed = segmented_tabs_sliding(&ctx, &theme, &items, 0.65, Some(268.0));
+    let _fluid = segmented_tabs_sliding(&ctx, &theme, &items, 1.35, None);
+    let _empty = segmented_tabs_sliding(&ctx, &theme, &[], 0.0, Some(200.0));
+    let _pop_with_wp = appearance_popover(&ctx, &engine, 1.0, &actions);
 }

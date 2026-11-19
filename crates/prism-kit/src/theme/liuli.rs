@@ -151,6 +151,7 @@ pub fn resolve_liuli_theme(
         GlassTier::Frosted => s.frosted,
     };
 
+    #[allow(clippy::needless_update)]
     let backdrop = SceneBackdrop {
         base_top: s.sky_top,
         base_bottom: s.sky_bot,
@@ -160,6 +161,7 @@ pub fn resolve_liuli_theme(
         blur_radius_px: blur,
         grain_strength: tier.grain_strength(),
         window_opacity: 1.0,
+        ..Default::default()
     };
 
     let mut kit_palette = if s.is_light {

@@ -27,8 +27,10 @@ pub struct AppearanceActions {
     pub tier_frosted: u32,
     pub blur_dec: u32,
     pub blur_inc: u32,
+    pub clear_wallpaper: u32,
     /// 快捷模糊值 tag 基准：实际 tag = `blur_preset_base + px`（覆盖 `12..=32`）
     pub blur_preset_base: u32,
+    pub pick_wallpaper: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
@@ -38,6 +40,8 @@ pub enum AppearanceEvent {
     PresetChanged(StylePreset),
     TierChanged(GlassTier),
     BlurChanged(f32),
+    WallpaperCleared,
+    PickWallpaperRequested,
     ConsumedNoop,
 }
 
@@ -60,7 +64,9 @@ impl AppearanceActions {
             tier_frosted: base + 12,
             blur_dec: base + 13,
             blur_inc: base + 14,
+            clear_wallpaper: base + 15,
             blur_preset_base: base + 16,
+            pick_wallpaper: base + 50,
         }
     }
 
@@ -130,6 +136,13 @@ impl AppearanceActions {
             engine.step_blur(2.0);
             return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px()));
         }
+        if action_tag == self.clear_wallpaper {
+            engine.clear_custom_wallpaper();
+            return Some(AppearanceEvent::WallpaperCleared);
+        }
+        if action_tag == self.pick_wallpaper {
+            return Some(AppearanceEvent::PickWallpaperRequested);
+        }
         if action_tag >= self.blur_preset_base {
             let px = action_tag - self.blur_preset_base;
             if BLUR_PRESETS_PX.contains(&px) {
@@ -190,31 +203,23 @@ pub fn appearance_popover(
 
     let active_tier = active_liuli.map(|(_, t)| t);
     let tier_items = [
-        TabItem {
-            id: WidgetId::from_label("kit_pop_tier_airy"),
-            action_tag: actions.tier_airy,
-            label: GlassTier::Airy.label(),
-            active: active_tier == Some(GlassTier::Airy),
-        },
-        TabItem {
-            id: WidgetId::from_label("kit_pop_tier_balanced"),
-            action_tag: actions.tier_balanced,
-            label: GlassTier::Balanced.label(),
-            active: active_tier == Some(GlassTier::Balanced),
-        },
-        TabItem {
-            id: WidgetId::from_label("kit_pop_tier_frosted"),
-            action_tag: actions.tier_frosted,
-            label: GlassTier::Frosted.label(),
-            active: active_tier == Some(GlassTier::Frosted),
-        },
-    ];
+        ("kit_pop_tier_airy", actions.tier_airy, GlassTier::Airy),
+        ("kit_pop_tier_balanced", actions.tier_balanced, GlassTier::Balanced),
+        ("kit_pop_tier_frosted", actions.tier_frosted, GlassTier::Frosted),
+    ]
+    .map(|(id, tag, tier)| TabItem {
+        id: WidgetId::from_label(id),
+        action_tag: tag,
+        label: tier.label(),
+        active: active_tier == Some(tier),
+    });
     let tier_section = col()
         .gap(6.0)
         .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
         .child(segmented_tabs(ctx, theme, &tier_items));
 
     let blur_section = build_blur_section(ctx, engine, theme, actions);
+    let wallpaper_section = build_wallpaper_section(ctx, engine, theme, actions);
 
     // 分组 2：纯色极简 3 套（北欧冷雾 / 墨夜极简 / 京都和纸）
     let mut solid_row = row().gap(6.0);
@@ -248,6 +253,7 @@ pub fn appearance_popover(
         .child(liuli_section)
         .child(tier_section)
         .child(blur_section)
+        .child(wallpaper_section)
         .child(divider(s.hairline, false))
         .child(solid_section);
 
@@ -452,4 +458,64 @@ fn blur_step_btn(
         .bg(if hov { s.active_fill } else { s.hover_fill })
         .on_click(wid, tag)
         .child(Text::new(lbl).size(12.0).semibold().color(s.text_primary))
+}
+
+fn build_wallpaper_section(
+    ctx: &UiContext,
+    engine: &ThemeEngine,
+    theme: &DesignTheme,
+    actions: &AppearanceActions,
+) -> Div {
+    let s = &theme.semantic;
+    let has_wp = engine.has_custom_wallpaper();
+    let status = if has_wp {
+        "背景壁纸：自定义壁纸"
+    } else {
+        "背景壁纸：默认三层山脊"
+    };
+    row()
+        .align(Align::Center)
+        .justify(Justify::SpaceBetween)
+        .gap(6.0)
+        .child(
+            Text::new(status)
+                .size(11.0)
+                .color(if has_wp { s.text_primary } else { s.text_muted })
+                .ellipsis(),
+        )
+        .child(
+            row()
+                .flex_shrink(0.0)
+                .gap(4.0)
+                .child(wp_mini_btn(ctx, theme, "kit_pop_wp_pick", actions.pick_wallpaper, "选择", true))
+                .child(wp_mini_btn(ctx, theme, "kit_pop_wp_clear", actions.clear_wallpaper, "清除", has_wp)),
+        )
+}
+
+fn wp_mini_btn(
+    ctx: &UiContext,
+    theme: &DesignTheme,
+    id: &str,
+    tag: u32,
+    lbl: &str,
+    enabled: bool,
+) -> Div {
+    let s = &theme.semantic;
+    let wid = WidgetId::from_label(id);
+    let hov = ctx.is_hovered(wid);
+    let fg = if !enabled {
+        s.text_muted
+    } else if hov {
+        s.text_primary
+    } else {
+        s.text_secondary
+    };
+    row()
+        .height(24.0)
+        .padding_xy(8.0, 0.0)
+        .radius(theme.metrics.radius_sm)
+        .center()
+        .bg(if enabled && hov { s.active_fill } else { s.hover_fill })
+        .on_click(wid, tag)
+        .child(Text::new(lbl).size(11.0).color(fg))
 }

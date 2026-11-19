@@ -5,6 +5,7 @@ pub mod context_menu;
 pub mod inline_md;
 pub mod modal;
 pub mod motion;
+pub mod motion_states;
 pub mod recipes;
 pub mod syntax;
 pub mod text_edit;
@@ -15,7 +16,10 @@ pub mod tooltip;
 pub use context_menu::{MenuEntry, MenuNav};
 pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
 pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
-pub use motion::{SpringValue, ThemeEngine, ThemeRippleState, RIPPLE_DURATION_SECS};
+pub use motion::{
+    ClickPulseState, SpringValue, TabSlideState, ThemeEngine, ThemeRippleState,
+    CLICK_PULSE_DURATION_SECS, RIPPLE_DURATION_SECS,
+};
 pub use syntax::{
     highlight_code_block, highlight_code_block_by_hint, highlight_code_line,
     highlight_numbered_preview, CodeLang,
