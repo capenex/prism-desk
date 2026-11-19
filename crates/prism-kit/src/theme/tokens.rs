@@ -104,7 +104,7 @@ pub struct SyntaxTokens {
 }
 
 /// GPU 表面材质与光影参数 Token（模式 A 恒锁 `window_opacity = 1.0`）
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceTokens {
     /// `Some` 启用纯 GPU 毛玻璃底图（3 DrawCalls）；`None` 纯色直出（2 DrawCalls）
     pub backdrop: Option<SceneBackdrop>,
@@ -197,7 +197,7 @@ pub struct SemanticTokens {
 }
 
 /// 开箱即用的完整设计系统解析结果（聚合几何 / 表面 / 语义 / 语法 / 传统 Kit 调色板）
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct DesignTheme {
     pub is_light: bool,
     pub is_glass: bool,
@@ -231,7 +231,8 @@ impl DesignTheme {
 
     /// 快捷返回底图配置（纯色预设恒为 `None`）
     #[inline]
-    pub const fn backdrop(&self) -> Option<SceneBackdrop> {
-        self.surface.backdrop
+    #[allow(clippy::clone_on_copy)]
+    pub fn backdrop(&self) -> Option<SceneBackdrop> {
+        self.surface.backdrop.clone()
     }
 }

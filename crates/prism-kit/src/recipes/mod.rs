@@ -13,5 +13,5 @@ pub use chat::{
 pub use composer::{prompt_composer, ComposerProps};
 pub use controls::{
     ghost_button, ghost_icon_button, primary_button, search_input, secondary_button,
-    segmented_tabs, sidebar_file_row, sidebar_file_row_with_hover, TabItem,
+    segmented_tabs, segmented_tabs_sliding, sidebar_file_row, sidebar_file_row_with_hover, TabItem,
 };
