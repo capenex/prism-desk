@@ -121,6 +121,14 @@ pub struct PunchOutHole {
     pub radius: PhysicalPx,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClickPulseSpec {
+    pub origin: Point<PhysicalPx>,
+    pub progress: f32,
+    pub color: Color,
+    pub strength: f32,
+}
+
 /// 纯无状态渲染输入包：完全不知道按钮、输入框或列表等 UI 概念
 #[derive(Debug, Clone, Default)]
 pub struct ScenePrimitiveList {
@@ -129,6 +137,7 @@ pub struct ScenePrimitiveList {
     pub window_corner_clip_px: f32,
     pub punch_out_hole: Option<PunchOutHole>,
     pub cursor_pos: Option<Point<PhysicalPx>>,
+    pub click_pulse: Option<ClickPulseSpec>,
     pub theme_transition: Option<ThemeTransitionSpec>,
     pub sdf_rects: Vec<SdfRectPrimitive>,
     pub sdf_segments: Vec<SdfSegmentPrimitive>,
@@ -142,6 +151,7 @@ impl ScenePrimitiveList {
         self.backdrop = None;
         self.punch_out_hole = None;
         self.cursor_pos = None;
+        self.click_pulse = None;
         self.theme_transition = None;
         self.window_corner_clip_px = 0.0;
         self.sdf_rects.clear();
@@ -161,6 +171,7 @@ pub struct CompiledFrameBatches {
     pub base_glyph_count: usize,
     pub overlay_glyph_count: usize,
     pub all_glyphs: Vec<GlyphInstanceGpu>,
+    pub last_text_shape_ms: f32,
 
     glyph_scratch: Vec<PositionedGlyph>,
     failed_bitmap_keys: HashSet<u64>,
@@ -181,6 +192,7 @@ impl CompiledFrameBatches {
 
         let grain_strength = scene
             .backdrop
+            .as_ref()
             .map(|b| b.grain_strength.clamp(0.0, 1.0))
             .unwrap_or(0.0);
 
@@ -205,12 +217,14 @@ impl CompiledFrameBatches {
         // 3 & 4. 原子化构建 Base + Overlay 两层字形与位图图集实例：
         // 若当前帧动态字符串导致图集满载（overflowed），绝不在帧中途踩踏旧 UV，
         // 而是整页清空图集后完整重建当前帧实例缓冲，保证单帧全部实例 100% 指向同一代有效图集纹素！
+        let shape_start = std::time::Instant::now();
         self.compile_glyph_layers(scene, scale, frame_id, gpu, atlas, text_engine);
         if atlas.take_overflowed() {
             atlas.clear_all_gpu(&gpu.context);
             self.compile_glyph_layers(scene, scale, frame_id, gpu, atlas, text_engine);
             let _ = atlas.take_overflowed();
         }
+        self.last_text_shape_ms = shape_start.elapsed().as_secs_f32() * 1000.0;
     }
 
     fn compile_glyph_layers(

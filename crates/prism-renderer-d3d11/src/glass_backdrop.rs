@@ -4,12 +4,14 @@
 //! - 半分辨率 ping-pong `blur_a`/`blur_b` 执行 13-tap 可分离高斯模糊（支持 2 轮大半径平滑迭代）；
 //! - 脏键 `(width, height, backdrop_bits)` 未变化时零额外离屏 Pass，稳态帧仅 1 次 Blit DrawCall！
 
+use crate::backdrop_wallpaper::{WallpaperTextureCache, BACKDROP_WALLPAPER_PS_DXBC};
 use crate::device::GpuDeviceContext;
 use crate::device_helpers::{
     create_dummy_1x1_srv, create_dynamic_cb, create_opaque_blend_state, create_ps, create_vs,
     upload_dynamic_buffer,
 };
 use prism_math::Color;
+use std::sync::Arc;
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -24,8 +26,8 @@ const BACKDROP_BLUR_PS_DXBC: &[u8] =
 const BACKDROP_BLIT_PS_DXBC: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/backdrop_blit_ps.cso"));
 
-/// 场景级纯 GPU 氛围毛玻璃底图参数（支持暗/亮/冰蓝/樱粉/琥珀/翠绿等任意色彩方案）
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// 场景级纯 GPU 氛围毛玻璃底图参数（支持三层山脊极光底图或自定义 WIC 本地壁纸）
+#[derive(Debug, Clone)]
 pub struct SceneBackdrop {
     pub base_top: Color,
     pub base_bottom: Color,
@@ -35,6 +37,31 @@ pub struct SceneBackdrop {
     pub blur_radius_px: f32,
     pub grain_strength: f32,
     pub window_opacity: f32,
+    pub wallpaper_bytes: Option<Arc<[u8]>>,
+    pub wallpaper_key: u64,
+}
+
+impl SceneBackdrop {
+    pub fn with_wallpaper(mut self, key: u64, bytes: Option<Arc<[u8]>>) -> Self {
+        self.wallpaper_key = key;
+        self.wallpaper_bytes = bytes;
+        self
+    }
+}
+
+impl PartialEq for SceneBackdrop {
+    fn eq(&self, other: &Self) -> bool {
+        self.base_top == other.base_top
+            && self.base_bottom == other.base_bottom
+            && self.orb_a == other.orb_a
+            && self.orb_b == other.orb_b
+            && self.orb_c == other.orb_c
+            && self.blur_radius_px == other.blur_radius_px
+            && self.grain_strength == other.grain_strength
+            && self.window_opacity == other.window_opacity
+            && self.wallpaper_key == other.wallpaper_key
+            && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
+    }
 }
 
 impl Default for SceneBackdrop {
@@ -48,6 +75,8 @@ impl Default for SceneBackdrop {
             blur_radius_px: 22.0,
             grain_strength: 0.35,
             window_opacity: 0.96,
+            wallpaper_bytes: None,
+            wallpaper_key: 0,
         }
     }
 }
@@ -112,11 +141,12 @@ impl RenderTexture {
     }
 }
 
-type DirtyKey = (u32, u32, [u32; 21]);
+type DirtyKey = (u32, u32, [u32; 21], u64, bool);
 
 pub struct GlassBackdropCache {
     backdrop_vs: ID3D11VertexShader,
     backdrop_gen_ps: ID3D11PixelShader,
+    backdrop_wallpaper_ps: ID3D11PixelShader,
     backdrop_blur_ps: ID3D11PixelShader,
     backdrop_blit_ps: ID3D11PixelShader,
     backdrop_cb: ID3D11Buffer,
@@ -131,6 +161,7 @@ pub struct GlassBackdropCache {
     blur_a: Option<RenderTexture>,
     blur_b: Option<RenderTexture>,
 
+    wallpaper_cache: WallpaperTextureCache,
     dirty_key: Option<DirtyKey>,
     recompute_count: u64,
 }
@@ -139,6 +170,7 @@ impl GlassBackdropCache {
     pub fn new(device: &ID3D11Device) -> Result<Self, String> {
         let backdrop_vs = create_vs(device, BACKDROP_VS_DXBC)?;
         let backdrop_gen_ps = create_ps(device, BACKDROP_GEN_PS_DXBC)?;
+        let backdrop_wallpaper_ps = create_ps(device, BACKDROP_WALLPAPER_PS_DXBC)?;
         let backdrop_blur_ps = create_ps(device, BACKDROP_BLUR_PS_DXBC)?;
         let backdrop_blit_ps = create_ps(device, BACKDROP_BLIT_PS_DXBC)?;
         let backdrop_cb = create_dynamic_cb(device, core::mem::size_of::<BackdropParamsCpu>())?;
@@ -148,6 +180,7 @@ impl GlassBackdropCache {
         Ok(Self {
             backdrop_vs,
             backdrop_gen_ps,
+            backdrop_wallpaper_ps,
             backdrop_blur_ps,
             backdrop_blit_ps,
             backdrop_cb,
@@ -160,6 +193,7 @@ impl GlassBackdropCache {
             sharp: None,
             blur_a: None,
             blur_b: None,
+            wallpaper_cache: WallpaperTextureCache::default(),
             dirty_key: None,
             recompute_count: 0,
         })
@@ -167,6 +201,10 @@ impl GlassBackdropCache {
 
     pub fn recompute_count(&self) -> u64 {
         self.recompute_count
+    }
+
+    pub fn wallpaper_decode_count(&self) -> u64 {
+        self.wallpaper_cache.decode_count()
     }
 
     pub fn dummy_srv(&self) -> &ID3D11ShaderResourceView {
@@ -228,12 +266,17 @@ impl GlassBackdropCache {
     }
 
     fn recompute_cache(
-        &self,
+        &mut self,
         gpu: &GpuDeviceContext,
         backdrop: &SceneBackdrop,
         width: u32,
         height: u32,
     ) -> Result<u32, String> {
+        let wallpaper = self.wallpaper_cache.resolve(
+            &gpu.device,
+            backdrop.wallpaper_key,
+            backdrop.wallpaper_bytes.as_deref(),
+        );
         let sharp = self.sharp.as_ref().ok_or("sharp target missing")?;
         let blur_a = self.blur_a.as_ref().ok_or("blur_a target missing")?;
         let blur_b = self.blur_b.as_ref().ok_or("blur_b target missing")?;
@@ -253,15 +296,28 @@ impl GlassBackdropCache {
             ctx.VSSetShader(&self.backdrop_vs, None);
             ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
 
-            // Pass 0: 生成全分辨率线性空间氛围底图 -> sharp_tex
-            upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
-            ctx.PSSetShaderResources(0, Some(&null_srv));
-            ctx.OMSetRenderTargets(Some(&[Some(sharp.rtv.clone())]), None);
-            ctx.RSSetViewports(Some(&[full_vp]));
-            ctx.PSSetConstantBuffers(1, Some(&[Some(self.backdrop_cb.clone())]));
-            ctx.PSSetShader(&self.backdrop_gen_ps, None);
-            ctx.Draw(3, 0);
-            ctx.OMSetRenderTargets(None, None);
+            // Pass 0: 生成全分辨率线性空间底图（自定义 WIC 壁纸或三层山脊回落）-> sharp_tex
+            if let Some((wp_srv, img_aspect)) = wallpaper {
+                params.extra_params[2] = img_aspect;
+                upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
+                ctx.OMSetRenderTargets(Some(&[Some(sharp.rtv.clone())]), None);
+                ctx.RSSetViewports(Some(&[full_vp]));
+                ctx.PSSetConstantBuffers(1, Some(&[Some(self.backdrop_cb.clone())]));
+                ctx.PSSetShaderResources(0, Some(&[Some(wp_srv)]));
+                ctx.PSSetShader(&self.backdrop_wallpaper_ps, None);
+                ctx.Draw(3, 0);
+                ctx.PSSetShaderResources(0, Some(&null_srv));
+                ctx.OMSetRenderTargets(None, None);
+            } else {
+                upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
+                ctx.PSSetShaderResources(0, Some(&null_srv));
+                ctx.OMSetRenderTargets(Some(&[Some(sharp.rtv.clone())]), None);
+                ctx.RSSetViewports(Some(&[full_vp]));
+                ctx.PSSetConstantBuffers(1, Some(&[Some(self.backdrop_cb.clone())]));
+                ctx.PSSetShader(&self.backdrop_gen_ps, None);
+                ctx.Draw(3, 0);
+                ctx.OMSetRenderTargets(None, None);
+            }
             passes += 1;
 
             // 可分离 13-tap 高斯模糊（半分辨率 ping-pong，大半径自动执行 2 轮无条纹迭代）
@@ -397,5 +453,5 @@ fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
         bits[i * 4 + 3] = f32_bits(col.a);
     }
     bits[20] = f32_bits(b.blur_radius_px);
-    (width, height, bits)
+    (width, height, bits, b.wallpaper_key, b.wallpaper_bytes.is_some())
 }

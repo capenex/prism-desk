@@ -1,4 +1,5 @@
 pub mod atlas;
+mod backdrop_wallpaper;
 pub mod batcher;
 pub mod device;
 mod device_helpers;
@@ -20,8 +21,9 @@ mod v07_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use batcher::{
-    BitmapSourceData, PaintLayer, PunchOutHole, RasterBitmapPrimitive, RichTextRunPrimitive,
-    ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive, TextRunPrimitive,
+    BitmapSourceData, ClickPulseSpec, PaintLayer, PunchOutHole, RasterBitmapPrimitive,
+    RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive,
+    TextRunPrimitive,
 };
 pub use device::RendererBackend;
 pub use glass_backdrop::{GlassBackdropCache, SceneBackdrop};
@@ -61,6 +63,8 @@ pub struct RendererTelemetry {
     pub atlas_entries: usize,
     pub device_recovery_count: u32,
     pub resolved_fonts: String,
+    pub text_shape_ms: f32,
+    pub gpu_submit_ms: f32,
 }
 
 pub struct D3d11Renderer {
@@ -77,6 +81,7 @@ pub struct D3d11Renderer {
     pending_simulated_device_loss: bool,
     device_recovery_count: u32,
     last_draw_calls: u32,
+    last_gpu_submit_ms: f32,
 }
 
 impl D3d11Renderer {
@@ -105,6 +110,7 @@ impl D3d11Renderer {
             pending_simulated_device_loss: false,
             device_recovery_count: 0,
             last_draw_calls: 0,
+            last_gpu_submit_ms: 0.0,
         })
     }
 
@@ -200,6 +206,7 @@ impl D3d11Renderer {
             }
         };
 
+        let gpu_start = std::time::Instant::now();
         let draw_calls = theme_transition::execute_scene_with_transition(
             &mut self.gpu,
             &rtv,
@@ -213,6 +220,7 @@ impl D3d11Renderer {
         )?;
 
         let hr = self.swapchain.present(vsync);
+        let gpu_ms = gpu_start.elapsed().as_secs_f32() * 1000.0;
         if hr.is_err() && is_device_lost_hresult(hr) {
             // 遭遇显卡休眠唤醒 / 驱动重启 DEVICE_REMOVED：100ms 内自愈重建并立即补绘当前帧！
             self.recover_from_device_loss(w, h)?;
@@ -225,6 +233,7 @@ impl D3d11Renderer {
                 &mut self.text_engine,
             );
             if let Some(new_rtv) = self.swapchain.rtv.clone() {
+                let retry_start = std::time::Instant::now();
                 let retry_dc = theme_transition::execute_scene_with_transition(
                     &mut self.gpu,
                     &new_rtv,
@@ -237,11 +246,13 @@ impl D3d11Renderer {
                     h,
                 )?;
                 let _ = self.swapchain.present(vsync);
+                self.last_gpu_submit_ms = retry_start.elapsed().as_secs_f32() * 1000.0;
                 self.last_draw_calls = retry_dc;
                 return Ok(retry_dc);
             }
         }
 
+        self.last_gpu_submit_ms = gpu_ms;
         self.last_draw_calls = draw_calls;
         Ok(draw_calls)
     }
@@ -258,6 +269,8 @@ impl D3d11Renderer {
             atlas_entries: self.atlas.entry_count(),
             device_recovery_count: self.device_recovery_count,
             resolved_fonts: self.text_engine.resolved_font_summary(),
+            text_shape_ms: self.batches.last_text_shape_ms,
+            gpu_submit_ms: self.last_gpu_submit_ms,
         }
     }
 
@@ -315,6 +328,22 @@ pub(crate) fn execute_passes_on_rtv(
         .cursor_pos
         .map(|p| [p.x.0, p.y.0, 1.0, 0.0])
         .unwrap_or([0.0; 4]);
+    let (click_pulse_params, click_pulse_color) = match scene.click_pulse {
+        Some(pulse) if pulse.strength > 0.001 && pulse.progress < 1.0 => {
+            let lin = pulse.color.to_linear();
+            let eff_strength = (pulse.strength * pulse.color.a.clamp(0.0, 1.0)).clamp(0.0, 2.0);
+            (
+                [
+                    pulse.origin.x.0,
+                    pulse.origin.y.0,
+                    pulse.progress.clamp(0.0, 1.0),
+                    eff_strength,
+                ],
+                [lin.r, lin.g, lin.b, 1.0],
+            )
+        }
+        _ => ([0.0; 4], [0.0; 4]),
+    };
 
     let globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
@@ -323,6 +352,8 @@ pub(crate) fn execute_passes_on_rtv(
         punch_hole_ltrb: hole_ltrb,
         punch_hole_params: hole_params,
         cursor_params,
+        click_pulse_params,
+        click_pulse_color,
     };
     gpu.upload_globals(&globals)?;
     gpu.upload_sdf_instances(&batches.all_sdf)?;

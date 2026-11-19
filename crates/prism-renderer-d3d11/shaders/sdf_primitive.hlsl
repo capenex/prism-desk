@@ -16,6 +16,8 @@ cbuffer SceneGlobals : register(b0)
     float4 punch_hole_ltrb;    // (left, top, right, bottom)
     float4 punch_hole_params;  // x = radius_px, y = active (1.0 / 0.0), z/w = reserved
     float4 cursor_params;      // xy = physical mouse px, z = active (1.0 / 0.0), w = reserved
+    float4 click_pulse_params; // xy = origin px, z = progress (0..1), w = strength
+    float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
 };
 
 Texture2D<float4> g_blurred_backdrop : register(t0);
@@ -215,12 +217,44 @@ float4 ps_main(PSInput input) : SV_TARGET
             float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_y);
             float4 body_pm = fill_pm;
 
-            // Hardware Frosted Glass Backdrop sampling in Linear RGB space
+            // Hardware Frosted Glass Backdrop + Liquid Bevel Refraction & Micro Dispersion (Linear RGB)
             float glass_strength = saturate(input.glass_params.x);
             if (glass_strength > 0.005)
             {
-                float2 screen_uv = p / max(viewport_size, float2(1.0, 1.0));
-                float4 blur_sample = g_blurred_backdrop.Sample(g_linear_sampler, screen_uv);
+                float2 vp_safe = max(viewport_size, float2(1.0, 1.0));
+                float2 inv_vp = 1.0 / vp_safe;
+                float2 screen_uv = p * inv_vp;
+                float4 blur_sample;
+
+                float bevel_w = clamp(min(half_size.x, half_size.y) * 0.28, 6.0, 14.0);
+                float bevel = saturate(1.0 - max(-d, 0.0) / bevel_w);
+                if (bevel > 0.005)
+                {
+                    // 1px central-difference analytical SDF outward normal
+                    float2 rel = p - center;
+                    float dx = sd_rounded_box(rel + float2(0.5, 0.0), half_size, input.radii)
+                             - sd_rounded_box(rel - float2(0.5, 0.0), half_size, input.radii);
+                    float dy = sd_rounded_box(rel + float2(0.0, 0.5), half_size, input.radii)
+                             - sd_rounded_box(rel - float2(0.0, 0.5), half_size, input.radii);
+                    float2 grad = float2(dx, dy);
+                    float g_len = length(grad);
+                    grad = (g_len > 0.0001) ? (grad / g_len) : float2(0.0, 0.0);
+
+                    // Convex lens refraction along -grad + restrained RGB micro chromatic dispersion
+                    float refract_px = (bevel * bevel) * 4.2 * glass_strength;
+                    float2 base_uv = saturate(screen_uv - grad * (refract_px * inv_vp));
+                    float2 disp_uv = grad * (0.9 * bevel * glass_strength * inv_vp);
+
+                    float4 s_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
+                    float  s_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).r;
+                    float  s_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).b;
+                    blur_sample = float4(s_r, s_g.g, s_b, s_g.a);
+                }
+                else
+                {
+                    blur_sample = g_blurred_backdrop.SampleLevel(g_linear_sampler, screen_uv, 0.0);
+                }
+
                 float eff_glass = glass_strength * saturate(blur_sample.a);
                 if (eff_glass > 0.001)
                 {
@@ -252,8 +286,8 @@ float4 ps_main(PSInput input) : SV_TARGET
                 body_pm = lerp(body_pm, over_body, border_mix);
             }
 
-            // Top-edge-only specular glass catchlight (strict CSS `inset 0 1px 0 rgba(255,255,255,alpha)`):
-            // Shines solely along the ~1.25px top inner lip and fades smoothly to zero on left, right, and bottom edges.
+            // Dual-surface specular glass rim:
+            // Crisp 1.25px top lip + soft 1.5px bottom ambient bounce (~25% gain), zero side white-box glare.
             float specular_rim = saturate(input.glass_params.y);
             if (specular_rim > 0.005)
             {
@@ -265,9 +299,19 @@ float4 ps_main(PSInput input) : SV_TARGET
                 );
                 float up_facing = saturate((d_shift - d) / rim_h);
                 float top_band = saturate(0.5 + d_shift) * up_facing * up_facing;
+
+                float bot_h = 1.5;
+                float d_shift_bot = sd_rounded_box(
+                    p - float2(center.x, center.y - bot_h),
+                    half_size,
+                    input.radii
+                );
+                float down_facing = saturate((d_shift_bot - d) / bot_h);
+                float bottom_band = saturate(0.5 + d_shift_bot) * down_facing * down_facing;
+
                 float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                 float rim_gain = lerp(0.36, 0.82, smoothstep(0.14, 0.58, body_lum));
-                float spec_alpha = saturate(top_band * specular_rim * rim_gain);
+                float spec_alpha = saturate((top_band + bottom_band * 0.25) * specular_rim * rim_gain);
                 if (spec_alpha > 0.001)
                 {
                     float4 spec_pm = float4(float3(1.0, 1.0, 1.0) * spec_alpha, spec_alpha);
@@ -275,8 +319,8 @@ float4 ps_main(PSInput input) : SV_TARGET
                 }
             }
 
-            // Mouse-tracking Liquid Glass / Fluent Reveal micro-sheen (0 extra DrawCalls):
-            // Soft radial Gaussian falloff (R ~ 150px) inside card + restrained rim/top-lip reveal near cursor.
+            // Mouse-tracking Liquid Glass / Fluent Reveal light edge (0 extra DrawCalls):
+            // Soft interior light pool (R=150px) + focused flowing highlight ribbon along 2.0px rounded border (R=96px).
             float hover_sheen = saturate(input.glass_params.w);
             if (hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
@@ -284,17 +328,52 @@ float4 ps_main(PSInput input) : SV_TARGET
                 float dist_sq = dot(delta_c, delta_c);
                 const float sheen_r = 150.0;
                 float radial = exp(-dist_sq / (2.0 * sheen_r * sheen_r));
-                float edge_band = saturate(1.0 - max(-d, 0.0) / 2.2);
-                float top_bias = 1.0 + 0.35 * saturate(1.0 - (p.y - input.rect_ltrb.y) / 6.0);
+                const float border_r = 96.0;
+                float border_radial = exp(-dist_sq / (2.0 * border_r * border_r));
+                float edge_band = saturate(1.0 - max(-d, 0.0) / 2.0);
+                float edge_ribbon = edge_band * edge_band;
+                float top_bias = 1.0 + 0.28 * saturate(1.0 - (p.y - input.rect_ltrb.y) / 6.0);
                 float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                 float lum_t = smoothstep(0.12, 0.60, body_lum);
                 float fill_sheen = radial * hover_sheen * lerp(0.065, 0.18, lum_t);
-                float rim_sheen = radial * edge_band * top_bias * hover_sheen * lerp(0.15, 0.30, lum_t);
+                float rim_sheen = border_radial * edge_ribbon * top_bias * hover_sheen * lerp(0.32, 0.54, lum_t);
                 float sheen_alpha = saturate(fill_sheen + rim_sheen);
                 if (sheen_alpha > 0.001)
                 {
                     float4 sheen_pm = float4(float3(1.0, 1.0, 1.0) * sheen_alpha, sheen_alpha);
                     body_pm = sheen_pm + body_pm * (1.0 - sheen_pm.a);
+                }
+            }
+
+            // Soft 280ms glass click highlight pulse (strictly clipped inside shape_cov, 0 extra DrawCalls)
+            if (click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+            {
+                float2 pulse_origin = click_pulse_params.xy;
+                bool hit_rect =
+                    pulse_origin.x >= (input.rect_ltrb.x - 10.0) &&
+                    pulse_origin.x <= (input.rect_ltrb.z + 10.0) &&
+                    pulse_origin.y >= (input.rect_ltrb.y - 10.0) &&
+                    pulse_origin.y <= (input.rect_ltrb.w + 10.0);
+                bool visible_surface = (body_pm.a > 0.02 || glass_strength > 0.005);
+                if (hit_rect && visible_surface)
+                {
+                    float prog = saturate(click_pulse_params.z);
+                    float inv_p = 1.0 - prog;
+                    float ease_out = 1.0 - inv_p * inv_p * inv_p;
+                    float max_r = max(max(half_size.x, half_size.y) * 1.45, 6.0);
+                    float ring_r = lerp(6.0, max_r, ease_out);
+                    float dist_o = length(p - pulse_origin);
+                    float band_w = max(ring_r * 0.34, 14.0);
+                    float ring_off = (dist_o - ring_r) / band_w;
+                    float ring = exp(-(ring_off * ring_off));
+                    float core_bloom = (1.0 - smoothstep(0.0, ring_r + band_w * 0.5, dist_o)) * 0.32;
+                    float fade = inv_p * inv_p * click_pulse_params.w;
+                    float pulse_alpha = saturate((ring * 0.78 + core_bloom) * fade);
+                    if (pulse_alpha > 0.001)
+                    {
+                        float4 pulse_pm = float4(click_pulse_color.rgb * pulse_alpha, pulse_alpha);
+                        body_pm = pulse_pm + body_pm * (1.0 - pulse_pm.a);
+                    }
                 }
             }
 
