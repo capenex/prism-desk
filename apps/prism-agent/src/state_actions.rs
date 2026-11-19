@@ -1,0 +1,328 @@
+//! 交互事件与动作分发（按钮点击脉冲、外观浮窗联动、壁纸对话框、快捷键）
+
+use crate::agent_worker::{read_file_preview, scan_workspace_files};
+use crate::state::{AgentAppState, RightTab, PREVIEW_MAX_LINES};
+use crate::state_seed::*;
+use crate::wallpaper_dialog::open_wallpaper_file_dialog;
+use prism_core::{
+    AppCommandSink, AppEvent, DispatchedAction, KeyCode, SystemAction, UiContext, WidgetId,
+    WindowCommand,
+};
+use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput};
+use prism_kit::recipes::AppearanceEvent;
+use prism_kit::theme::StylePreset;
+use prism_kit::toast::toast_widget_id;
+use prism_kit::ToastKind;
+use prism_math::{LogicalPx, Point};
+
+impl AgentAppState {
+    pub fn handle_event(&mut self, event: &AppEvent, ctx: &mut UiContext, sink: &mut AppCommandSink) {
+        match event {
+            AppEvent::Resized { logical_size, scale_factor, .. } => {
+                self.last_viewport = *logical_size;
+                self.last_scale_factor = *scale_factor;
+            }
+            AppEvent::UserWake => self.poll_worker(),
+            AppEvent::KeyDown { key, .. } => {
+                if *key == KeyCode::F12 {
+                    ctx.inspector_open = !ctx.inspector_open;
+                } else if *key == KeyCode::Escape && self.popover_open {
+                    self.popover_open = false;
+                    self.animator.set_popover_open(false);
+                } else if *key == KeyCode::Escape && self.settings_open {
+                    let spec = self.settings_modal_spec();
+                    if should_dismiss(
+                        &spec,
+                        modal_card_rect(&spec, 340.0, self.last_viewport),
+                        ModalInput::EscapePressed,
+                    )
+                    .is_some()
+                    {
+                        self.close_settings();
+                    }
+                } else if *key == KeyCode::Enter
+                    && !self.settings_open
+                    && ctx.is_focused(WidgetId::from_label(ID_COMPOSER_INPUT))
+                {
+                    let txt = ctx
+                        .text_inputs
+                        .get(&WidgetId::from_label(ID_COMPOSER_INPUT))
+                        .map(|s| s.text.clone())
+                        .unwrap_or_default();
+                    self.submit_prompt(&txt, ctx);
+                }
+            }
+            AppEvent::CloseRequested => {
+                self.reaper.reap_all();
+                sink.window_commands.push(WindowCommand::Close);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn handle_actions(
+        &mut self,
+        actions: &[DispatchedAction],
+        ctx: &mut UiContext,
+        sink: &mut AppCommandSink,
+    ) {
+        for act in actions {
+            self.dispatch_action(act.action_tag, act.widget_id, ctx, sink);
+        }
+    }
+
+    fn dispatch_action(
+        &mut self,
+        tag: u32,
+        widget_id: WidgetId,
+        ctx: &mut UiContext,
+        sink: &mut AppCommandSink,
+    ) {
+        let fallback = Point::new(
+            LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)),
+            LogicalPx(26.0),
+        );
+        let origin_phys = ctx
+            .pointer_pos
+            .unwrap_or(fallback)
+            .to_physical(self.last_scale_factor);
+
+        if tag >= ACT_SELECT_TURN_BASE {
+            let idx = (tag - ACT_SELECT_TURN_BASE) as usize;
+            if idx < self.turns.len() {
+                self.page_from_end = self.turns.len() - 1 - idx;
+            }
+            self.trigger_click_pulse(origin_phys);
+            return;
+        }
+        if tag >= ACT_COPY_CODE_BASE {
+            let idx = (tag - ACT_COPY_CODE_BASE) as usize;
+            if let Some(code) = self.turns.get(idx).and_then(|t| t.code.as_ref()) {
+                sink.system_actions
+                    .push(SystemAction::SetClipboardText(code.content.clone()));
+                self.toasts.push(ToastKind::Success, "已复制代码块到系统剪贴板");
+            }
+            self.trigger_click_pulse(origin_phys);
+            return;
+        }
+        if tag >= ACT_FILE_ROW_BASE {
+            let idx = (tag - ACT_FILE_ROW_BASE) as usize;
+            if let Some(file) = self.filtered_files(ctx).get(idx).cloned() {
+                self.selected_preview =
+                    read_file_preview(&self.workspace_root, &file.rel_path, PREVIEW_MAX_LINES);
+                self.selected_file = Some(file.rel_path);
+                self.refresh_preview_spans_cache();
+                self.right_panel_open = true;
+                self.animator.set_inspector_open(true);
+                self.right_tab = RightTab::Preview;
+                self.animator.set_right_tab_index(0);
+            }
+            self.trigger_click_pulse(origin_phys);
+            return;
+        }
+        if let Some(ev) = APPEARANCE_ACTIONS.handle_action(tag, &mut self.theme_engine, Some(origin_phys)) {
+            self.handle_appearance_event(ev, origin_phys, ctx, sink);
+            return;
+        }
+        match tag {
+            ACT_WIN_MIN => sink.window_commands.push(WindowCommand::Minimize),
+            ACT_WIN_MAX => sink.window_commands.push(WindowCommand::ToggleMaximize),
+            ACT_WIN_CLOSE => {
+                self.reaper.reap_all();
+                sink.window_commands.push(WindowCommand::Close);
+            }
+            ACT_TOGGLE_POPOVER => {
+                self.popover_open = !self.popover_open;
+                self.animator.set_popover_open(self.popover_open);
+                self.trigger_click_pulse(origin_phys);
+            }
+            ACT_TOGGLE_RIGHT_PANEL => {
+                self.right_panel_open = !self.right_panel_open;
+                self.animator.set_inspector_open(self.right_panel_open);
+                self.trigger_click_pulse(origin_phys);
+            }
+            ACT_RIGHT_TAB_PREVIEW => {
+                self.right_tab = RightTab::Preview;
+                self.animator.set_right_tab_index(0);
+                self.trigger_click_pulse(origin_phys);
+            }
+            ACT_RIGHT_TAB_STEPS => {
+                self.right_tab = RightTab::Steps;
+                self.animator.set_right_tab_index(1);
+                self.trigger_click_pulse(origin_phys);
+            }
+            ACT_ATTACH_SELECTED => {
+                self.trigger_click_pulse(origin_phys);
+                if let Some(sel) = &self.selected_file {
+                    self.attached_file = Some(sel.clone());
+                    self.toasts.push(ToastKind::Info, format!("已附加上下文 @{sel}"));
+                }
+            }
+            ACT_COPY_PREVIEW => {
+                self.trigger_click_pulse(origin_phys);
+                sink.system_actions
+                    .push(SystemAction::SetClipboardText(self.selected_preview.clone()));
+                self.toasts.push(ToastKind::Success, "已复制右侧预览内容");
+            }
+            ACT_CLEAR_ATTACHED => self.attached_file = None,
+            ACT_REFRESH_FILES => {
+                self.trigger_click_pulse(origin_phys);
+                self.all_files = scan_workspace_files(&self.workspace_root);
+                self.toasts.push(
+                    ToastKind::Info,
+                    format!("已重新索引 {} 个源码文件", self.all_files.len()),
+                );
+            }
+            ACT_PRESET_SCAN => {
+                self.trigger_click_pulse(origin_phys);
+                self.submit_prompt("扫描当前工作区项目结构与文件分布", ctx);
+            }
+            ACT_PRESET_CHECK => {
+                self.trigger_click_pulse(origin_phys);
+                self.submit_prompt("运行 cargo check 检查工作区编译健康度", ctx);
+            }
+            ACT_PRESET_PE => {
+                self.trigger_click_pulse(origin_phys);
+                self.submit_prompt("检查当前工作区 PE 导入表与编译兼容性状态", ctx);
+            }
+            ACT_SEND_PROMPT => {
+                self.trigger_click_pulse(origin_phys);
+                let txt = ctx
+                    .text_inputs
+                    .get(&WidgetId::from_label(ID_COMPOSER_INPUT))
+                    .map(|s| s.text.clone())
+                    .unwrap_or_default();
+                self.submit_prompt(&txt, ctx);
+            }
+            ACT_CLEAR_CHAT => {
+                self.trigger_click_pulse(origin_phys);
+                if !self.is_running {
+                    self.turns.clear();
+                    self.page_from_end = 0;
+                    self.toasts.push(ToastKind::Info, "已清空当前对话流");
+                }
+            }
+            ACT_OPEN_SETTINGS => {
+                self.popover_open = false;
+                self.animator.set_popover_open(false);
+                self.draft_provider = self.config.provider;
+                self.sync_settings_inputs(ctx);
+                self.settings_open = true;
+                self.modal_spring.set_target(1.0);
+            }
+            ACT_SETTINGS_CLOSE | ACT_SETTINGS_BACKDROP => self.close_settings(),
+            ACT_SETTINGS_PROVIDER_CYCLE => self.draft_provider = self.draft_provider.next(),
+            ACT_SETTINGS_CLEAR_KEY => {
+                self.config.api_key.clear();
+                if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) {
+                    inp.text.clear();
+                    inp.cursor_chars = 0;
+                }
+            }
+            ACT_SETTINGS_SAVE => {
+                self.config = build_saved_config(ctx, &self.config, self.draft_provider);
+                self.close_settings();
+                self.toasts.push(
+                    ToastKind::Success,
+                    format!("配置已保存 · {}", self.config.effective_mode_label()),
+                );
+            }
+            ACT_OPEN_RICH_REPORT => {
+                let sel = self.selected_file.as_deref().map(|p| (p, self.selected_preview.as_str()));
+                match open_session_report(
+                    &self.workspace_root,
+                    &self.turns,
+                    sel,
+                    ctx.active_theme_id.slug(),
+                    &mut self.reaper,
+                ) {
+                    Ok(id) => {
+                        self.toasts.push(ToastKind::Success, format!("已打开独立报告窗 #{id}"));
+                    }
+                    Err(e) => {
+                        self.toasts.push(ToastKind::Error, format!("打开报告窗失败: {e}"));
+                    }
+                }
+            }
+            ACT_DISMISS_TOAST => {
+                let base = WidgetId::from_label(ID_TOAST_BASE);
+                let tid = self
+                    .toasts
+                    .visible()
+                    .find(|t| toast_widget_id(base, t.id) == widget_id)
+                    .map(|t| t.id);
+                if let Some(tid) = tid {
+                    self.toasts.dismiss(tid);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_appearance_event(
+        &mut self,
+        ev: AppearanceEvent,
+        origin_phys: Point<prism_math::PhysicalPx>,
+        ctx: &mut UiContext,
+        sink: &mut AppCommandSink,
+    ) {
+        match ev {
+            AppearanceEvent::ClosePopover => {
+                self.popover_open = false;
+                self.animator.set_popover_open(false);
+            }
+            AppearanceEvent::PresetChanged(preset) => {
+                if let StylePreset::Liuli { tier, .. } = preset {
+                    self.animator.set_tier(tier);
+                }
+                self.theme_engine.sync_ui_context(ctx);
+                self.refresh_preview_spans_cache();
+                sink.window_commands
+                    .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::TierChanged(tier) => {
+                self.animator.set_tier(tier);
+                self.theme_engine.sync_ui_context(ctx);
+                self.refresh_preview_spans_cache();
+                sink.window_commands
+                    .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::BlurChanged(_) => {
+                self.theme_engine.sync_ui_context(ctx);
+                self.refresh_preview_spans_cache();
+                sink.window_commands
+                    .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::WallpaperCleared => {
+                self.toasts.push(ToastKind::Info, "已恢复默认三层山脊壁纸");
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::PickWallpaperRequested => {
+                self.trigger_click_pulse(origin_phys);
+                match open_wallpaper_file_dialog() {
+                    Ok(Some(path)) => match self.apply_wallpaper_path(&path) {
+                        Ok(name) => {
+                            self.theme_engine.sync_ui_context(ctx);
+                            sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(
+                                !self.theme_engine.theme().is_light,
+                            ));
+                            self.toasts
+                                .push(ToastKind::Success, format!("已切换自定义壁纸 · {name}"));
+                        }
+                        Err(e) => {
+                            self.toasts.push(ToastKind::Error, e);
+                        }
+                    },
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.toasts.push(ToastKind::Error, e);
+                    }
+                }
+            }
+            AppearanceEvent::ConsumedNoop => {}
+        }
+    }
+}

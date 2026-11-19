@@ -5,7 +5,9 @@ pub mod chat;
 pub mod composer;
 pub mod controls;
 
-pub use appearance::{appearance_popover, AppearanceActions, AppearanceEvent};
+pub use appearance::{
+    appearance_popover, appearance_popover_sliding, AppearanceActions, AppearanceEvent,
+};
 pub use chat::{
     agent_bubble, agent_bubble_corners, agent_markdown_body, syntax_code_block,
     syntax_code_block_with_hover, user_bubble, user_bubble_corners, CodeBlockProps,

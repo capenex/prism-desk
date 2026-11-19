@@ -38,8 +38,8 @@ pub use prism_platform_win32::{
     WindowConfig, WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
-    save_headless_png, FontRole, RendererBackend, RendererTelemetry, SceneBackdrop,
-    ThemeTransitionSpec,
+    save_headless_png, ClickPulseSpec, FontRole, RendererBackend, RendererTelemetry,
+    SceneBackdrop, ThemeTransitionSpec,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
@@ -52,21 +52,12 @@ use headless_render::emit_window_outer_chrome_border;
 use host_io::HostIoRuntime;
 use interaction::InteractionSystem;
 use layout_engine::LayoutPipeline;
-use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
+use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
     log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule, PlatformEvent,
 };
 use prism_renderer_d3d11::{D3d11Renderer, ScenePrimitiveList};
 use std::time::Instant;
-
-/// 纯 GPU 点击高光脉冲规格（Phase 1 同构定义，Phase 2 合流后改为 `pub use prism_renderer_d3d11::ClickPulseSpec;`）
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ClickPulseSpec {
-    pub origin: Point<PhysicalPx>,
-    pub progress: f32,
-    pub color: Color,
-    pub strength: f32,
-}
 
 /// 实时传递给业务层展示状态栏的引擎帧级诊断快照（无任何底层平台句柄泄漏）
 #[derive(Debug, Clone)]
@@ -357,8 +348,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             .or(interaction.pointer_pos)
             .map(|pt| pt.to_physical(scale_factor));
         scene.theme_transition = app.theme_transition(&ui_ctx);
-        // Phase 2 合流后接通 scene.click_pulse = app.click_pulse(&ui_ctx);
-        let _ = app.click_pulse(&ui_ctx);
+        scene.click_pulse = app.click_pulse(&ui_ctx);
 
         let layout_start = Instant::now();
         let mut artifacts = layout_pipe.evaluate_and_emit(
@@ -417,9 +407,8 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             Ok(dc) => {
                 let tel = rend.telemetry();
                 metrics.draw_calls = dc;
-                // Phase 2 合流后接通 tel.text_shape_ms 与 tel.gpu_submit_ms
-                metrics.text_shape_ms = 0.0;
-                metrics.gpu_submit_ms = 0.0;
+                metrics.text_shape_ms = tel.text_shape_ms;
+                metrics.gpu_submit_ms = tel.gpu_submit_ms;
                 metrics.backend_label = tel.backend.label();
                 metrics.adapter_name = tel.adapter_name;
                 metrics.uses_direct_composition = tel.uses_direct_composition;

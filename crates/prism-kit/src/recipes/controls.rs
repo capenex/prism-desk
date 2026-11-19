@@ -60,7 +60,7 @@ pub fn segmented_tabs(ctx: &UiContext, theme: &DesignTheme, items: &[TabItem<'_>
 }
 
 /// 物理平滑滑动药丸分段标签（配合 `TabSlideState::value()` 使用）
-/// - `track_width_px = Some(w)`：底层 `height(0.0)` 滑动药丸随 `active_pos` 物理平移（Phase 2 1 行切 `.visual_offset`）
+/// - `track_width_px = Some(w)`：底层 `height(0.0)` 滑动药丸通过 `.visual_offset` 100% 零重排物理平移
 /// - `track_width_px = None`：自适应宽度下按邻近权重 `1 - |active_pos - i|` 平滑交叉渐变
 pub fn segmented_tabs_sliding(
     ctx: &UiContext,
@@ -91,11 +91,9 @@ pub fn segmented_tabs_sliding(
         let slot_w = ((inner_w - total_gap) / n as f32).max(0.0);
         let pill_x = pos * (slot_w + pad);
 
-        // Phase 1 暂用 padding_ltrb，Phase 2 1 行切为 pill.visual_offset(pill_x, 0.0)
         let pill_layer = row()
             .height(0.0)
             .align(Align::Start)
-            .padding_ltrb(pill_x, 0.0, 0.0, 0.0)
             .child(
                 Div::new()
                     .width(slot_w)
@@ -103,7 +101,8 @@ pub fn segmented_tabs_sliding(
                     .flex_shrink(0.0)
                     .radius(thumb_r)
                     .bg(s.tab_active_bg)
-                    .shadow(4.0, 1.0, s.tab_active_shadow),
+                    .shadow(4.0, 1.0, s.tab_active_shadow)
+                    .visual_offset(pill_x, 0.0),
             );
 
         let mut btn_row = row().gap(pad);

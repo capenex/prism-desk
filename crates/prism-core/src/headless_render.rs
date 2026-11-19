@@ -8,8 +8,8 @@ use crate::primitives::Element;
 use crate::{EngineFrameMetrics, PrismApplication};
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Rect, ScaleFactor, Size};
 use prism_renderer_d3d11::{
-    save_headless_png, PaintLayer, RendererBackend, RendererTelemetry, SceneBackdrop,
-    ScenePrimitiveList, SdfRectPrimitive,
+    save_headless_png, ClickPulseSpec, PaintLayer, RendererBackend, RendererTelemetry,
+    SceneBackdrop, ScenePrimitiveList, SdfRectPrimitive,
 };
 
 /// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
@@ -123,12 +123,31 @@ pub fn render_element_with_backdrop_headless_png(
     force_warp: bool,
     out_path: &std::path::Path,
 ) -> Result<(), String> {
+    render_element_with_backdrop_and_pulse_headless_png(
+        root, overlays, backdrop, None, ctx, width, height, scale, force_warp, out_path,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_element_with_backdrop_and_pulse_headless_png(
+    root: &Element,
+    overlays: &[Element],
+    backdrop: Option<SceneBackdrop>,
+    click_pulse: Option<ClickPulseSpec>,
+    ctx: &mut UiContext,
+    width: u32,
+    height: u32,
+    scale: ScaleFactor,
+    force_warp: bool,
+    out_path: &std::path::Path,
+) -> Result<(), String> {
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
     let mut scene = ScenePrimitiveList {
         clear_color: ctx.palette().bg_canvas,
         backdrop,
         cursor_pos: ctx.pointer_pos.map(|pt| pt.to_physical(scale)),
+        click_pulse,
         ..Default::default()
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
@@ -184,6 +203,8 @@ pub fn render_element_with_backdrop_headless_png(
             atlas_entries: 180 + scene.bitmaps.len(),
             device_recovery_count: 0,
             resolved_fonts: text_engine.resolved_font_summary(),
+            text_shape_ms: 0.0,
+            gpu_submit_ms: 0.0,
         };
         let hud_metrics = EngineFrameMetrics {
             frame_build_ms: 0.21,
@@ -195,7 +216,7 @@ pub fn render_element_with_backdrop_headless_png(
     save_headless_png(out_path, &scene, width, height, scale, force_warp)
 }
 
-/// 直接离屏渲染完整 `PrismApplication`（自动采集 `view`、`overlays` 与 `backdrop`），确保离屏 PNG 与实机 100% 一致
+/// 直接离屏渲染完整 `PrismApplication`（自动采集 `view`、`overlays`、`backdrop` 与 `click_pulse`），确保离屏 PNG 与实机 100% 一致
 pub fn render_app_headless_png<A: PrismApplication>(
     app: &mut A,
     ctx: &mut UiContext,
@@ -207,8 +228,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
 ) -> Result<(), String> {
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
     let backdrop = app.backdrop(ctx);
-    // Phase 2 合流后透传 click_pulse 至离屏场景
-    let _ = app.click_pulse(ctx);
+    let click_pulse = app.click_pulse(ctx);
     let metrics = EngineFrameMetrics {
         draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,
@@ -217,7 +237,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
     };
     let root = app.view(ctx, &metrics);
     let overlays = app.overlays(ctx, &metrics);
-    render_element_with_backdrop_headless_png(
-        &root, &overlays, backdrop, ctx, width, height, scale, force_warp, out_path,
+    render_element_with_backdrop_and_pulse_headless_png(
+        &root, &overlays, backdrop, click_pulse, ctx, width, height, scale, force_warp, out_path,
     )
 }

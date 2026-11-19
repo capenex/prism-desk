@@ -66,7 +66,7 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
         let turns_snapshot = state.turns.clone();
         let total_turns = turns_snapshot.len();
         let newest_offset = state.animator.newest_msg_offset_px();
-        let theme_v = *theme;
+        let theme_v = theme.clone();
         VirtualList::new_variable(
             WidgetId::from_label(ID_CHAT_VLIST),
             total_turns,
@@ -75,12 +75,15 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
                 let Some(turn) = turns_snapshot.get(idx) else {
                     return Div::new().height(20.0).into();
                 };
-                let extra_top = if idx + 1 == total_turns { newest_offset } else { 0.0 };
-                col()
+                let mut turn_wrap = col()
                     .min_width(0.0)
-                    .padding_ltrb(24.0, 8.0 + extra_top, 24.0, 8.0)
-                    .child(build_turn_pair(turn, idx, hovered_id, &theme_v))
-                    .into()
+                    .padding_ltrb(24.0, 8.0, 24.0, 8.0)
+                    .child(build_turn_pair(turn, idx, hovered_id, &theme_v));
+                if idx + 1 == total_turns && newest_offset > 0.01 {
+                    let alpha = 1.0 - (newest_offset / 26.0).clamp(0.0, 1.0);
+                    turn_wrap = turn_wrap.visual_offset(0.0, newest_offset).opacity(alpha);
+                }
+                turn_wrap.into()
             },
         )
         .flex_grow(1.0)

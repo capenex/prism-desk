@@ -6,25 +6,23 @@ use crate::agent_worker::{
 };
 use crate::animator::AgentAnimator;
 pub use crate::state_seed::*;
+use crate::wallpaper_dialog::load_wallpaper_file;
 use prism_core::{
-    AppCommandSink, AppEvent, DispatchedAction, KeyCode, SceneBackdrop, SystemAction,
-    TextInputState, TextSpan, ThemeId, ThemeTransitionSpec, UiContext, WakeHandle, WidgetId,
-    WindowCommand,
+    AppCommandSink, ClickPulseSpec, SceneBackdrop, TextInputState, TextSpan, ThemeId,
+    ThemeTransitionSpec, UiContext, WakeHandle, WidgetId,
 };
-use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput, ModalMotion, ModalSpec, MODAL_SPRING};
-use prism_kit::motion::ThemeEngine;
-use prism_kit::recipes::AppearanceEvent;
+use prism_kit::modal::{ModalMotion, ModalSpec, MODAL_SPRING};
+use prism_kit::motion::{ClickPulseState, ThemeEngine};
 use prism_kit::syntax::highlight_numbered_preview;
 use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset};
-use prism_kit::toast::toast_widget_id;
 use prism_kit::{ToastKind, ToastQueue};
-use prism_math::{LogicalPx, Point, ScaleFactor, Size, Spring};
+use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size, Spring};
 use prism_webview_bridge::EphemeralWindowReaper;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-const PREVIEW_MAX_LINES: usize = 34;
+pub(crate) const PREVIEW_MAX_LINES: usize = 34;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PreviewSpansCacheKey {
@@ -71,6 +69,7 @@ pub struct AgentAppState {
     pub settings_open: bool,
     pub modal_spring: Spring,
     pub animator: AgentAnimator,
+    pub click_pulse: ClickPulseState,
     pub config: AgentConfig,
     pub draft_provider: ApiProvider,
     pub last_viewport: Size<LogicalPx>,
@@ -112,7 +111,8 @@ impl AgentAppState {
             theme_engine: ThemeEngine::new(default_preset),
             popover_open: false, settings_open: false,
             modal_spring: Spring::with_config(0.0, MODAL_SPRING),
-            animator: AgentAnimator::default(), config, draft_provider,
+            animator: AgentAnimator::default(), click_pulse: ClickPulseState::default(),
+            config, draft_provider,
             last_viewport: Size::new(LogicalPx(1280.0), LogicalPx(820.0)),
             last_scale_factor: ScaleFactor::new(1.0),
             worker_tx, worker_rx, wake_handle: None,
@@ -163,7 +163,40 @@ impl AgentAppState {
             self.popover_open = true;
             self.animator.snap_popover_open(true);
         }
+        self.sync_tier_slide_snapped();
         self.refresh_preview_spans_cache();
+    }
+
+    pub fn apply_popover_progress(&mut self, progress: f32) {
+        let p = progress.clamp(0.0, 1.0);
+        self.popover_open = p > 0.0;
+        self.animator.snap_popover_progress(p);
+    }
+
+    pub fn apply_wallpaper_path(&mut self, path: &Path) -> Result<String, String> {
+        let (key, bytes, label) = load_wallpaper_file(path)?;
+        self.theme_engine.set_custom_wallpaper(key, Some(bytes));
+        if !self.theme_engine.preset().is_glass() {
+            self.theme_engine.set_liuli_palette(LiuliPalette::TwilightInk, None);
+            self.sync_tier_slide_snapped();
+            self.refresh_preview_spans_cache();
+        }
+        Ok(label)
+    }
+
+    fn sync_tier_slide_snapped(&mut self) {
+        if let StylePreset::Liuli { tier, .. } = self.theme_engine.preset() {
+            self.animator.snap_tier(tier);
+        }
+    }
+
+    pub(crate) fn trigger_click_pulse(&mut self, origin_phys: Point<PhysicalPx>) {
+        let col = if self.active_theme().is_light {
+            self.active_theme().semantic.accent
+        } else {
+            Color::from_rgba8(205, 232, 255, 255)
+        };
+        self.click_pulse.trigger(origin_phys, col, 0.72);
     }
 
     pub fn preferred_theme_id(&self) -> ThemeId {
@@ -197,6 +230,7 @@ impl AgentAppState {
         self.right_panel_open = true;
         self.animator.snap_inspector_open(true);
         self.right_tab = RightTab::Steps;
+        self.animator.snap_right_tab_index(1);
     }
 
     pub fn filtered_files(&self, ctx: &UiContext) -> Vec<WorkspaceFile> {
@@ -266,170 +300,23 @@ impl AgentAppState {
         }
     }
 
-    pub fn handle_event(&mut self, event: &AppEvent, ctx: &mut UiContext, sink: &mut AppCommandSink) {
-        match event {
-            AppEvent::Resized { logical_size, scale_factor, .. } => {
-                self.last_viewport = *logical_size;
-                self.last_scale_factor = *scale_factor;
-            }
-            AppEvent::UserWake => self.poll_worker(),
-            AppEvent::KeyDown { key, .. } => {
-                if *key == KeyCode::F12 { ctx.inspector_open = !ctx.inspector_open; }
-                else if *key == KeyCode::Escape && self.popover_open {
-                    self.popover_open = false;
-                    self.animator.set_popover_open(false);
-                } else if *key == KeyCode::Escape && self.settings_open {
-                    let spec = self.settings_modal_spec();
-                    if should_dismiss(&spec, modal_card_rect(&spec, 340.0, self.last_viewport), ModalInput::EscapePressed).is_some() {
-                        self.close_settings();
-                    }
-                } else if *key == KeyCode::Enter && !self.settings_open && ctx.is_focused(WidgetId::from_label(ID_COMPOSER_INPUT)) {
-                    let txt = ctx.text_inputs.get(&WidgetId::from_label(ID_COMPOSER_INPUT)).map(|s| s.text.clone()).unwrap_or_default();
-                    self.submit_prompt(&txt, ctx);
-                }
-            }
-            AppEvent::CloseRequested => { self.reaper.reap_all(); sink.window_commands.push(WindowCommand::Close); }
-            _ => {}
-        }
-    }
-
-    pub fn handle_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, sink: &mut AppCommandSink) {
-        for act in actions { self.dispatch_action(act.action_tag, act.widget_id, ctx, sink); }
-    }
-
-    fn dispatch_action(&mut self, tag: u32, widget_id: WidgetId, ctx: &mut UiContext, sink: &mut AppCommandSink) {
-        if tag >= ACT_SELECT_TURN_BASE {
-            let idx = (tag - ACT_SELECT_TURN_BASE) as usize;
-            if idx < self.turns.len() { self.page_from_end = self.turns.len() - 1 - idx; }
-            return;
-        }
-        if tag >= ACT_COPY_CODE_BASE {
-            let idx = (tag - ACT_COPY_CODE_BASE) as usize;
-            if let Some(code) = self.turns.get(idx).and_then(|t| t.code.as_ref()) {
-                sink.system_actions.push(SystemAction::SetClipboardText(code.content.clone()));
-                self.toasts.push(ToastKind::Success, "已复制代码块到系统剪贴板");
-            }
-            return;
-        }
-        if tag >= ACT_FILE_ROW_BASE {
-            let idx = (tag - ACT_FILE_ROW_BASE) as usize;
-            if let Some(file) = self.filtered_files(ctx).get(idx).cloned() {
-                self.selected_preview = read_file_preview(&self.workspace_root, &file.rel_path, PREVIEW_MAX_LINES);
-                self.selected_file = Some(file.rel_path);
-                self.refresh_preview_spans_cache();
-                self.right_panel_open = true;
-                self.animator.set_inspector_open(true);
-                self.right_tab = RightTab::Preview;
-            }
-            return;
-        }
-        let fallback = Point::new(LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)), LogicalPx(26.0));
-        let origin_phys = ctx.pointer_pos.unwrap_or(fallback).to_physical(self.last_scale_factor);
-        if let Some(ev) = APPEARANCE_ACTIONS.handle_action(tag, &mut self.theme_engine, Some(origin_phys)) {
-            match ev {
-                AppearanceEvent::ClosePopover => {
-                    self.popover_open = false;
-                    self.animator.set_popover_open(false);
-                }
-                AppearanceEvent::PresetChanged(_)
-                | AppearanceEvent::TierChanged(_)
-                | AppearanceEvent::BlurChanged(_) => {
-                    self.theme_engine.sync_ui_context(ctx);
-                    self.refresh_preview_spans_cache();
-                    sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
-                }
-                AppearanceEvent::ConsumedNoop => {}
-            }
-            return;
-        }
-        match tag {
-            ACT_WIN_MIN => sink.window_commands.push(WindowCommand::Minimize),
-            ACT_WIN_MAX => sink.window_commands.push(WindowCommand::ToggleMaximize),
-            ACT_WIN_CLOSE => { self.reaper.reap_all(); sink.window_commands.push(WindowCommand::Close); }
-            ACT_TOGGLE_POPOVER => {
-                self.popover_open = !self.popover_open;
-                self.animator.set_popover_open(self.popover_open);
-            }
-            ACT_TOGGLE_RIGHT_PANEL => {
-                self.right_panel_open = !self.right_panel_open;
-                self.animator.set_inspector_open(self.right_panel_open);
-            }
-            ACT_RIGHT_TAB_PREVIEW => self.right_tab = RightTab::Preview,
-            ACT_RIGHT_TAB_STEPS => self.right_tab = RightTab::Steps,
-            ACT_ATTACH_SELECTED => if let Some(sel) = &self.selected_file {
-                self.attached_file = Some(sel.clone());
-                self.toasts.push(ToastKind::Info, format!("已附加上下文 @{sel}"));
-            },
-            ACT_COPY_PREVIEW => {
-                sink.system_actions.push(SystemAction::SetClipboardText(self.selected_preview.clone()));
-                self.toasts.push(ToastKind::Success, "已复制右侧预览内容");
-            }
-            ACT_CLEAR_ATTACHED => self.attached_file = None,
-            ACT_REFRESH_FILES => {
-                self.all_files = scan_workspace_files(&self.workspace_root);
-                self.toasts.push(ToastKind::Info, format!("已重新索引 {} 个源码文件", self.all_files.len()));
-            }
-            ACT_PRESET_SCAN => self.submit_prompt("扫描当前工作区项目结构与文件分布", ctx),
-            ACT_PRESET_CHECK => self.submit_prompt("运行 cargo check 检查工作区编译健康度", ctx),
-            ACT_PRESET_PE => self.submit_prompt("检查当前工作区 PE 导入表与编译兼容性状态", ctx),
-            ACT_SEND_PROMPT => {
-                let txt = ctx.text_inputs.get(&WidgetId::from_label(ID_COMPOSER_INPUT)).map(|s| s.text.clone()).unwrap_or_default();
-                self.submit_prompt(&txt, ctx);
-            }
-            ACT_CLEAR_CHAT => if !self.is_running {
-                self.turns.clear(); self.page_from_end = 0; self.toasts.push(ToastKind::Info, "已清空当前对话流");
-            },
-            ACT_OPEN_SETTINGS => {
-                self.popover_open = false;
-                self.animator.set_popover_open(false);
-                self.draft_provider = self.config.provider;
-                self.sync_settings_inputs(ctx);
-                self.settings_open = true;
-                self.modal_spring.set_target(1.0);
-            }
-            ACT_SETTINGS_CLOSE | ACT_SETTINGS_BACKDROP => self.close_settings(),
-            ACT_SETTINGS_PROVIDER_CYCLE => self.draft_provider = self.draft_provider.next(),
-            ACT_SETTINGS_CLEAR_KEY => {
-                self.config.api_key.clear();
-                if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) {
-                    inp.text.clear(); inp.cursor_chars = 0;
-                }
-            }
-            ACT_SETTINGS_SAVE => {
-                self.config = build_saved_config(ctx, &self.config, self.draft_provider);
-                self.close_settings();
-                self.toasts.push(ToastKind::Success, format!("配置已保存 · {}", self.config.effective_mode_label()));
-            }
-            ACT_OPEN_RICH_REPORT => {
-                let sel = self.selected_file.as_deref().map(|p| (p, self.selected_preview.as_str()));
-                match open_session_report(&self.workspace_root, &self.turns, sel, ctx.active_theme_id.slug(), &mut self.reaper) {
-                    Ok(id) => { self.toasts.push(ToastKind::Success, format!("已打开独立报告窗 #{id}")); }
-                    Err(e) => { self.toasts.push(ToastKind::Error, format!("打开报告窗失败: {e}")); }
-                }
-            }
-            ACT_DISMISS_TOAST => {
-                let base = WidgetId::from_label(ID_TOAST_BASE);
-                let tid = self.toasts.visible().find(|t| toast_widget_id(base, t.id) == widget_id).map(|t| t.id);
-                if let Some(tid) = tid { self.toasts.dismiss(tid); }
-            }
-            _ => {}
-        }
-    }
-
     pub fn tick(&mut self, dt_secs: f32, _sink: &mut AppCommandSink) {
         self.poll_worker();
         let _ = self.theme_engine.tick(dt_secs);
         let _ = self.animator.advance(dt_secs);
+        let _ = self.click_pulse.advance(dt_secs);
         let _ = self.modal_spring.advance(dt_secs);
         if self.toasts.needs_tick() { let _ = self.toasts.tick(dt_secs); }
         self.reaper.poll_cleanup();
     }
 
     pub fn active_theme_transition(&self) -> Option<ThemeTransitionSpec> { self.theme_engine.theme_transition() }
+    pub fn active_click_pulse(&self) -> Option<ClickPulseSpec> { self.click_pulse.current_spec() }
 
     pub fn needs_animation_frame(&self) -> bool {
         self.theme_engine.needs_animation_frame()
             || self.animator.is_active()
+            || self.click_pulse.is_active()
             || !self.modal_spring.is_settled()
             || self.toasts.needs_tick()
     }

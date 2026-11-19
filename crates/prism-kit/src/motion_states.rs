@@ -74,6 +74,17 @@ impl ClickPulseState {
         let progress = (self.elapsed / CLICK_PULSE_DURATION_SECS).clamp(0.0, 1.0);
         (progress < 1.0).then_some((self.origin, progress, self.color, self.strength))
     }
+
+    /// 返回可直接透传给 `PrismApplication::click_pulse` 的脉冲渲染规格
+    pub fn current_spec(&self) -> Option<prism_core::ClickPulseSpec> {
+        let (origin, progress, color, strength) = self.current_params()?;
+        Some(prism_core::ClickPulseSpec {
+            origin,
+            progress,
+            color,
+            strength,
+        })
+    }
 }
 
 /// 分段药丸标签滑动状态机（快响应临界阻尼弹簧，支持中途连点平滑接管速度）

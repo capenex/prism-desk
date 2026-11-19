@@ -231,7 +231,6 @@ impl DesignTheme {
 
     /// 快捷返回底图配置（纯色预设恒为 `None`）
     #[inline]
-    #[allow(clippy::clone_on_copy)]
     pub fn backdrop(&self) -> Option<SceneBackdrop> {
         self.surface.backdrop.clone()
     }

@@ -151,7 +151,6 @@ pub fn resolve_liuli_theme(
         GlassTier::Frosted => s.frosted,
     };
 
-    #[allow(clippy::needless_update)]
     let backdrop = SceneBackdrop {
         base_top: s.sky_top,
         base_bottom: s.sky_bot,

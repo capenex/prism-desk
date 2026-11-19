@@ -8,8 +8,8 @@ use crate::state::{
 };
 use prism_core::{col, divider, row, Align, Div, Justify, Text, UiContext, VirtualList, WidgetId};
 use prism_kit::recipes::{
-    ghost_button, search_input, secondary_button, segmented_tabs, sidebar_file_row_with_hover,
-    TabItem,
+    ghost_button, search_input, secondary_button, segmented_tabs_sliding,
+    sidebar_file_row_with_hover, TabItem,
 };
 use prism_kit::theme::DesignTheme;
 use prism_math::Color;
@@ -20,7 +20,8 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
     let total = files.len();
     let selected_rel = state.selected_file.clone();
     let hovered_id = ctx.hovered_widget;
-    let theme_row = *theme;
+    let theme_row = theme.clone();
+    let row_sheen = theme.surface.hover_sheen * 0.62;
 
     let header = row()
         .flex_shrink(0.0)
@@ -33,16 +34,20 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
                 .semibold()
                 .color(s.text_muted),
         )
-        .child(ghost_button(
-            ctx,
-            theme,
-            WidgetId::from_label("btn_refresh_files"),
-            ACT_REFRESH_FILES,
-            "刷新",
-            false,
-        ));
+        .child(
+            ghost_button(
+                ctx,
+                theme,
+                WidgetId::from_label("btn_refresh_files"),
+                ACT_REFRESH_FILES,
+                "刷新",
+                false,
+            )
+            .hover_sheen(row_sheen),
+        );
 
-    let search_box = search_input(ctx, theme, WidgetId::from_label(ID_FILTER_INPUT), "过滤文件...");
+    let search_box = search_input(ctx, theme, WidgetId::from_label(ID_FILTER_INPUT), "过滤文件...")
+        .hover_sheen(row_sheen);
 
     let vlist = VirtualList::new(WidgetId::from_label(ID_FILE_VLIST), total, 34.0, move |idx| {
         let Some(f) = files.get(idx) else {
@@ -60,6 +65,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
             Some(meta.as_str()),
             is_sel,
         )
+        .hover_sheen(row_sheen)
         .into()
     })
     .flex_grow(1.0)
@@ -80,33 +86,42 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
                 .padding_ltrb(8.0, 0.0, 8.0, 4.0)
                 .child(Text::new("快捷指令").size(11.0).color(s.text_muted)),
         )
-        .child(sidebar_file_row_with_hover(
-            hovered_id,
-            theme,
-            WidgetId::from_label("preset_scan"),
-            ACT_PRESET_SCAN,
-            "扫描项目结构",
-            None,
-            false,
-        ))
-        .child(sidebar_file_row_with_hover(
-            hovered_id,
-            theme,
-            WidgetId::from_label("preset_check"),
-            ACT_PRESET_CHECK,
-            "运行 Cargo Check",
-            None,
-            false,
-        ))
-        .child(sidebar_file_row_with_hover(
-            hovered_id,
-            theme,
-            WidgetId::from_label("preset_pe"),
-            ACT_PRESET_PE,
-            "检查 PE 导入表",
-            None,
-            false,
-        ));
+        .child(
+            sidebar_file_row_with_hover(
+                hovered_id,
+                theme,
+                WidgetId::from_label("preset_scan"),
+                ACT_PRESET_SCAN,
+                "扫描项目结构",
+                None,
+                false,
+            )
+            .hover_sheen(row_sheen),
+        )
+        .child(
+            sidebar_file_row_with_hover(
+                hovered_id,
+                theme,
+                WidgetId::from_label("preset_check"),
+                ACT_PRESET_CHECK,
+                "运行 Cargo Check",
+                None,
+                false,
+            )
+            .hover_sheen(row_sheen),
+        )
+        .child(
+            sidebar_file_row_with_hover(
+                hovered_id,
+                theme,
+                WidgetId::from_label("preset_pe"),
+                ACT_PRESET_PE,
+                "检查 PE 导入表",
+                None,
+                false,
+            )
+            .hover_sheen(row_sheen),
+        );
 
     col()
         .width(228.0)
@@ -127,9 +142,10 @@ pub fn build_right_inspector(
     state: &AgentAppState,
     ctx: &UiContext,
     theme: &DesignTheme,
-    panel_width: f32,
+    progress: f32,
 ) -> Div {
-    let seg_tabs = segmented_tabs(
+    let p = progress.clamp(0.0, 1.0);
+    let seg_tabs = segmented_tabs_sliding(
         ctx,
         theme,
         &[
@@ -146,6 +162,8 @@ pub fn build_right_inspector(
                 active: state.right_tab == RightTab::Steps,
             },
         ],
+        state.animator.right_tab_slide.value(),
+        Some(INSPECTOR_EXPANDED_WIDTH - 24.0),
     );
 
     let content = match state.right_tab {
@@ -153,24 +171,20 @@ pub fn build_right_inspector(
         RightTab::Steps => build_steps_tab(state, theme),
     };
 
-    // 零重排滑动裁剪抽屉：内层锁定 INSPECTOR_EXPANDED_WIDTH 不收缩，外层随动画宽度流畅 clip 滑入滑出
-    let inner = col()
+    // 引擎级零重排滑入滑出抽屉：布局宽度恒锁 INSPECTOR_EXPANDED_WIDTH，纯靠 visual_offset + opacity 丝滑进出
+    col()
         .width(INSPECTOR_EXPANDED_WIDTH)
         .flex_shrink(0.0)
         .min_height(0.0)
         .padding_all(12.0)
         .gap(10.0)
-        .child(seg_tabs)
-        .child(content);
-
-    row()
-        .width(panel_width)
-        .flex_shrink(0.0)
-        .min_height(0.0)
         .bg(theme.semantic.inspector_bg)
         .backdrop_glass(theme.surface.glass_strength)
+        .opacity(p)
+        .visual_offset((1.0 - p) * INSPECTOR_EXPANDED_WIDTH, 0.0)
         .clip()
-        .child(inner)
+        .child(seg_tabs)
+        .child(content)
 }
 
 fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> Div {

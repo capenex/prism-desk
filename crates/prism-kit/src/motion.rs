@@ -313,11 +313,12 @@ impl ThemeEngine {
         &self.cached_theme
     }
 
-    /// 直接透传给 `PrismApplication::backdrop`（Phase 2 将追加 `.with_wallpaper(...)`）
+    /// 直接透传给 `PrismApplication::backdrop`（自动附带自定义本地壁纸槽位）
     #[inline]
-    #[allow(clippy::clone_on_copy)]
     pub fn backdrop(&self) -> Option<SceneBackdrop> {
-        self.cached_theme.surface.backdrop.clone()
+        self.cached_theme.surface.backdrop.clone().map(|bd| {
+            bd.with_wallpaper(self.custom_wallpaper_key, self.custom_wallpaper_bytes.clone())
+        })
     }
 
     /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 纯 GPU 径向波纹转场

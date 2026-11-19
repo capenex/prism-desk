@@ -448,6 +448,8 @@ mod tests {
             atlas_entries: 64,
             device_recovery_count: 0,
             resolved_fonts: "Segoe UI".to_string(),
+            text_shape_ms: 0.15,
+            gpu_submit_ms: 0.88,
         };
         emit_f12_inspector_overlay(
             &[],

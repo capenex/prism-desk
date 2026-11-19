@@ -1,7 +1,7 @@
 //! 开箱外观切换弹出浮窗配方（琉璃磨砂 5 色阶×3 档通透 + 模糊微调 + 纯色极简 3 套 2 DrawCalls）
 
 use crate::motion::ThemeEngine;
-use crate::recipes::controls::{segmented_tabs, TabItem};
+use crate::recipes::controls::{segmented_tabs, segmented_tabs_sliding, TabItem};
 use crate::theme::{
     DesignTheme, GlassTier, LiuliPalette, StylePreset, BLUR_PRESETS_PX, MAX_BLUR_RADIUS_PX,
     MIN_BLUR_RADIUS_PX,
@@ -161,6 +161,25 @@ pub fn appearance_popover(
     progress: f32,
     actions: &AppearanceActions,
 ) -> Div {
+    let default_tier_pos = match engine.preset() {
+        StylePreset::Liuli { tier, .. } => match tier {
+            GlassTier::Airy => 0.0,
+            GlassTier::Balanced => 1.0,
+            GlassTier::Frosted => 2.0,
+        },
+        _ => 1.0,
+    };
+    appearance_popover_sliding(ctx, engine, progress, default_tier_pos, actions)
+}
+
+/// 支持通透档位滑动药丸进度 `tier_slide_pos` 的外观与材质弹出浮窗（引擎级零重排原子淡出缩放）
+pub fn appearance_popover_sliding(
+    ctx: &UiContext,
+    engine: &ThemeEngine,
+    progress: f32,
+    tier_slide_pos: f32,
+    actions: &AppearanceActions,
+) -> Div {
     let theme = engine.theme();
     let m = &theme.metrics;
     let s = &theme.semantic;
@@ -213,10 +232,15 @@ pub fn appearance_popover(
         label: tier.label(),
         active: active_tier == Some(tier),
     });
+    let tier_tabs = if active_tier.is_some() {
+        segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(268.0))
+    } else {
+        segmented_tabs(ctx, theme, &tier_items)
+    };
     let tier_section = col()
         .gap(6.0)
         .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
-        .child(segmented_tabs(ctx, theme, &tier_items));
+        .child(tier_tabs);
 
     let blur_section = build_blur_section(ctx, engine, theme, actions);
     let wallpaper_section = build_wallpaper_section(ctx, engine, theme, actions);
@@ -231,22 +255,22 @@ pub fn appearance_popover(
         .child(Text::new("纯色极简（2 DrawCalls）").size(11.0).color(s.text_muted))
         .child(solid_row);
 
-    let top_pad = 52.0 - (1.0 - p) * 14.0;
-    let card_bg = s.popover_bg.with_alpha(s.popover_bg.a * p);
-    let card_border = s.popover_border.with_alpha(s.popover_border.a * p);
-    let card_shadow = s.popover_shadow.with_alpha(s.popover_shadow.a * p);
+    let top_pad = 52.0;
 
     let card = col()
         .width(296.0)
         .padding_all(14.0)
         .gap(11.0)
         .radius(m.radius_lg)
-        .bg(card_bg)
-        .backdrop_glass(surf.popover_glass * p)
-        .specular_rim(surf.popover_rim * p)
-        .hover_sheen(surf.hover_sheen * p)
-        .border(1.0, card_border)
-        .shadow(28.0, 12.0, card_shadow)
+        .bg(s.popover_bg)
+        .backdrop_glass(surf.popover_glass)
+        .specular_rim(surf.popover_rim)
+        .hover_sheen(surf.hover_sheen)
+        .border(1.0, s.popover_border)
+        .shadow(28.0, 12.0, s.popover_shadow)
+        .opacity(p)
+        .visual_offset(0.0, (1.0 - p) * -10.0)
+        .visual_scale(0.96 + 0.04 * p)
         .immune_to_punch_hole(true)
         .on_click(WidgetId::from_label("kit_appearance_card"), actions.noop_card)
         .child(header)
@@ -478,10 +502,18 @@ fn build_wallpaper_section(
         .justify(Justify::SpaceBetween)
         .gap(6.0)
         .child(
-            Text::new(status)
-                .size(11.0)
-                .color(if has_wp { s.text_primary } else { s.text_muted })
-                .ellipsis(),
+            row()
+                .flex_grow(1.0)
+                .min_width(0.0)
+                .height(22.0)
+                .align(Align::Center)
+                .clip()
+                .child(
+                    Text::new(status)
+                        .size(11.0)
+                        .color(if has_wp { s.text_primary } else { s.text_muted })
+                        .ellipsis(),
+                ),
         )
         .child(
             row()

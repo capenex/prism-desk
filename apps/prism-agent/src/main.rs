@@ -7,17 +7,20 @@ mod animator;
 mod gemini_loop;
 mod sandbox_tools;
 mod state;
+mod state_actions;
 mod state_seed;
 mod ui_chat;
 mod ui_panels;
 mod ui_view;
+mod wallpaper_dialog;
 
 use crate::state::AgentAppState;
 use crate::ui_view::{build_main_view, build_overlays};
 use prism_core::{
     interaction::InteractionSystem, layout_engine::LayoutPipeline, render_app_headless_png,
-    run_app, AppCommandSink, AppEvent, DispatchedAction, Element, EngineFrameMetrics,
-    PrismApplication, SceneBackdrop, ThemeTransitionSpec, UiContext, WakeHandle, WindowConfig,
+    run_app, AppCommandSink, AppEvent, ClickPulseSpec, DispatchedAction, Element,
+    EngineFrameMetrics, PrismApplication, SceneBackdrop, ThemeTransitionSpec, UiContext,
+    WakeHandle, WindowConfig,
 };
 use prism_kit::theme::{GlassTier, LiuliPalette, StylePreset};
 use prism_math::{PhysicalPx, Point, ScaleFactor, Size};
@@ -35,6 +38,14 @@ impl PrismCoderApp {
         let mut state = AgentAppState::new_with_workspace(cli.workspace.clone());
         state.apply_cli_overrides(cli.model.clone(), cli.base_url.clone());
         state.apply_theme_cli(cli.preset, cli.palette, cli.glass, cli.light, cli.open_popover);
+        if let Some(p) = cli.popover_progress {
+            state.apply_popover_progress(p);
+        }
+        if let Some(wp) = &cli.wallpaper {
+            if let Err(err) = state.apply_wallpaper_path(wp) {
+                state.toasts.push(prism_kit::ToastKind::Error, err);
+            }
+        }
         Self { state }
     }
 }
@@ -78,6 +89,10 @@ impl PrismApplication for PrismCoderApp {
         self.state.active_theme_transition()
     }
 
+    fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> {
+        self.state.active_click_pulse()
+    }
+
     fn needs_animation_frame(&self) -> bool {
         self.state.needs_animation_frame()
     }
@@ -94,6 +109,8 @@ struct CliArgs {
     preset: Option<StylePreset>,
     palette: Option<LiuliPalette>,
     glass: Option<GlassTier>,
+    popover_progress: Option<f32>,
+    wallpaper: Option<PathBuf>,
     open_popover: bool,
     light: bool,
     settings: bool,
@@ -153,6 +170,16 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
             "--open-popover" => {
                 cli.open_popover = true;
                 i += 1;
+            }
+            "--popover-progress" if i + 1 < args.len() => {
+                if let Ok(val) = args[i + 1].parse::<f32>() {
+                    cli.popover_progress = Some(val.clamp(0.0, 1.0));
+                }
+                i += 2;
+            }
+            "--wallpaper" if i + 1 < args.len() => {
+                cli.wallpaper = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
             }
             "--light" => {
                 cli.light = true;
@@ -415,7 +442,8 @@ mod tests {
     fn cli_parses_preset_and_legacy_palette_glass_and_popover_flags() {
         let raw: Vec<String> = [
             "--preset", "kyoto-paper", "--palette", "sakura-day", "--glass", "frosted",
-            "--open-popover", "--headless-png", "out.png", "--demo-ripple", "ripple.png",
+            "--open-popover", "--popover-progress", "0.35", "--wallpaper", "bg.png",
+            "--headless-png", "out.png", "--demo-ripple", "ripple.png",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -425,6 +453,8 @@ mod tests {
         assert_eq!(cli.palette, Some(LiuliPalette::SakuraDay));
         assert_eq!(cli.glass, Some(GlassTier::Frosted));
         assert!(cli.open_popover);
+        assert_eq!(cli.popover_progress, Some(0.35));
+        assert_eq!(cli.wallpaper, Some(PathBuf::from("bg.png")));
         assert_eq!(cli.headless_png, Some(PathBuf::from("out.png")));
         assert_eq!(cli.demo_ripple, Some(PathBuf::from("ripple.png")));
     }
@@ -472,24 +502,53 @@ mod tests {
     }
 
     #[test]
-    fn inspector_drawer_pins_inner_width_and_caches_preview_spans() {
+    fn inspector_drawer_uses_zero_reflow_visual_offset_and_caches_preview_spans() {
         let mut state = AgentAppState::new();
         let initial_spans = state.preview_spans().to_vec();
         assert!(!initial_spans.is_empty());
         let ctx = UiContext::new(state.preferred_theme_id());
-        let drawer = crate::ui_panels::build_right_inspector(&state, &ctx, state.active_theme(), 84.0);
+        let p = 0.4;
+        let drawer = crate::ui_panels::build_right_inspector(&state, &ctx, state.active_theme(), p);
         assert!(drawer.clip_children);
-        assert_eq!(drawer.layout.width, Some(prism_math::LogicalPx(84.0)));
-        let Some(Element::Div(inner)) = drawer.children.first() else {
-            panic!("inspector drawer must wrap a fixed-width inner column");
-        };
         assert_eq!(
-            inner.layout.width,
+            drawer.layout.width,
             Some(prism_math::LogicalPx(crate::animator::INSPECTOR_EXPANDED_WIDTH))
         );
-        assert_eq!(inner.layout.flex_shrink, 0.0);
+        assert_eq!(drawer.layout.flex_shrink, 0.0);
+        assert!((drawer.opacity - p).abs() < 1e-5);
+        assert!(
+            (drawer.visual_offset.0 - (1.0 - p) * crate::animator::INSPECTOR_EXPANDED_WIDTH).abs()
+                < 1e-3
+        );
 
         state.apply_theme_cli(Some(StylePreset::KyotoPaper), None, None, false, false);
         assert_ne!(state.preview_spans(), initial_spans.as_slice());
+    }
+
+    #[test]
+    fn click_pulse_and_sliding_tabs_converge_to_zero_idle_animation() {
+        let mut app = PrismCoderApp::new_with_cli(&CliArgs::default());
+        let mut ctx = UiContext::new(app.state.preferred_theme_id());
+        let mut sink = AppCommandSink::default();
+        assert!(!app.needs_animation_frame());
+        assert!(app.click_pulse(&ctx).is_none());
+
+        app.on_actions(
+            &[DispatchedAction {
+                widget_id: prism_core::WidgetId::from_label("tab_steps"),
+                action_tag: crate::state::ACT_RIGHT_TAB_STEPS,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(app.click_pulse(&ctx).is_some());
+        assert!(app.needs_animation_frame());
+
+        for _ in 0..120 {
+            app.on_tick(0.008, &mut ctx, &mut sink);
+        }
+        assert!(app.click_pulse(&ctx).is_none());
+        assert!(!app.needs_animation_frame());
+        assert!((app.state.animator.right_tab_slide.value() - 1.0).abs() < 1e-4);
     }
 }

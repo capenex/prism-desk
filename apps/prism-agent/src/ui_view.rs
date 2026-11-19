@@ -15,7 +15,7 @@ use prism_core::{
 };
 use prism_kit::modal::modal_view;
 use prism_kit::recipes::{
-    appearance_popover, ghost_button, ghost_icon_button, primary_button, secondary_button,
+    appearance_popover_sliding, ghost_button, ghost_icon_button, primary_button, secondary_button,
 };
 use prism_kit::theme::DesignTheme;
 use prism_kit::toast::toast_stack_view;
@@ -42,8 +42,8 @@ pub fn build_main_view(
         .child(build_center_stage(state, ctx, theme));
 
     if state.animator.inspector_visible() {
-        let insp_w = state.animator.inspector_width_px();
-        body = body.child(build_right_inspector(state, ctx, theme, insp_w));
+        let insp_p = state.animator.inspector_t();
+        body = body.child(build_right_inspector(state, ctx, theme, insp_p));
     }
 
     col()
@@ -89,6 +89,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
                 .child(Text::new("沙箱锁定").size(11.0).color(s.text_muted)),
         );
 
+    let btn_sheen = theme.surface.hover_sheen * 0.72;
     let appearance_btn = ghost_icon_button(
         ctx,
         theme,
@@ -98,6 +99,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
         preset.label(),
         state.popover_open,
     )
+    .hover_sheen(btn_sheen)
     .caption_interactive();
 
     let insp_wid = WidgetId::from_label("btn_toggle_inspector");
@@ -115,6 +117,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
         "检视",
         state.right_panel_open,
     )
+    .hover_sheen(btn_sheen)
     .caption_interactive();
 
     let right = row()
@@ -175,6 +178,7 @@ fn win_chrome_btn(
         .height(theme.metrics.control_sm)
         .radius(theme.metrics.radius_sm)
         .bg(bg)
+        .hover_sheen(theme.surface.hover_sheen * 0.65)
         .on_click(wid, tag)
         .caption_interactive()
         .child(ImageSvg::icon(icon, 11.5, fg))
@@ -243,10 +247,11 @@ pub fn build_overlays(
 
     if state.popover_open || state.animator.popover_visible() {
         out.push(
-            appearance_popover(
+            appearance_popover_sliding(
                 ctx,
                 &state.theme_engine,
                 state.animator.popover_t(),
+                state.animator.tier_tab_slide.value(),
                 &APPEARANCE_ACTIONS,
             )
             .into(),
