@@ -18,6 +18,7 @@ cbuffer SceneGlobals : register(b0)
     float4 cursor_params;      // xy = physical mouse px, z = active (1.0 / 0.0), w = reserved
     float4 click_pulse_params; // xy = origin px, z = progress (0..1), w = strength
     float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
+    float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
 };
 
 Texture2D<float4> g_blurred_backdrop : register(t0);
@@ -87,6 +88,25 @@ float3 linear_to_srgb3(float3 l)
     float3 lo = l * 12.92;
     float3 hi = 1.055 * pow(max(l, 0.00001), 1.0 / 2.4) - 0.055;
     return (l <= 0.0031308) ? lo : hi;
+}
+
+float3 srgb_to_linear3(float3 c)
+{
+    c = saturate(c);
+    float3 lo = c / 12.92;
+    float3 hi = pow(max((c + 0.055) / 1.055, 0.00001), 2.4);
+    return (c <= 0.04045) ? lo : hi;
+}
+
+float3 apply_optical_grade(float3 lin_rgb, float sat_boost, float contrast_boost)
+{
+    if (abs(sat_boost - 1.0) < 0.001 && abs(contrast_boost - 1.0) < 0.001)
+        return saturate(lin_rgb);
+    float3 s = linear_to_srgb3(lin_rgb);
+    s = saturate((s - 0.5) * contrast_boost + 0.5);
+    float lum = dot(s, float3(0.2126, 0.7152, 0.0722));
+    s = saturate(lerp(lum.xxx, s, sat_boost));
+    return srgb_to_linear3(s);
 }
 
 float4 finalize_output(float4 pm_linear)
@@ -217,6 +237,12 @@ float4 ps_main(PSInput input) : SV_TARGET
             float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_y);
             float4 body_pm = fill_pm;
 
+            // Real-time optical parameters from SceneGlobals (0 extra DrawCalls)
+            bool opt_unset = (optical_params.x <= 0.001 && optical_params.y <= 0.001 && optical_params.z <= 0.001);
+            float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
+            float refract_scale = opt_unset ? 1.0 : clamp(optical_params.y, 0.0, 2.0);
+            float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
+
             // Hardware Frosted Glass Backdrop + Liquid Bevel Refraction & Micro Dispersion (Linear RGB)
             float glass_strength = saturate(input.glass_params.x);
             if (glass_strength > 0.005)
@@ -228,7 +254,7 @@ float4 ps_main(PSInput input) : SV_TARGET
 
                 float bevel_w = clamp(min(half_size.x, half_size.y) * 0.28, 6.0, 14.0);
                 float bevel = saturate(1.0 - max(-d, 0.0) / bevel_w);
-                if (bevel > 0.005)
+                if (bevel > 0.005 && refract_scale > 0.005)
                 {
                     // 1px central-difference analytical SDF outward normal
                     float2 rel = p - center;
@@ -241,9 +267,9 @@ float4 ps_main(PSInput input) : SV_TARGET
                     grad = (g_len > 0.0001) ? (grad / g_len) : float2(0.0, 0.0);
 
                     // Convex lens refraction along -grad + restrained RGB micro chromatic dispersion
-                    float refract_px = (bevel * bevel) * 4.2 * glass_strength;
+                    float refract_px = (bevel * bevel) * 4.2 * glass_strength * refract_scale;
                     float2 base_uv = saturate(screen_uv - grad * (refract_px * inv_vp));
-                    float2 disp_uv = grad * (0.9 * bevel * glass_strength * inv_vp);
+                    float2 disp_uv = grad * (0.9 * bevel * glass_strength * refract_scale * inv_vp);
 
                     float4 s_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
                     float  s_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).r;
@@ -258,13 +284,8 @@ float4 ps_main(PSInput input) : SV_TARGET
                 float eff_glass = glass_strength * saturate(blur_sample.a);
                 if (eff_glass > 0.001)
                 {
-                    float3 backdrop_rgb = blur_sample.rgb;
-                    // Gentle optical vibrancy boost (CSS backdrop-filter saturate(125%)) when tinted
-                    if (fill_pm.a > 0.01)
-                    {
-                        float b_lum = dot(backdrop_rgb, float3(0.2126, 0.7152, 0.0722));
-                        backdrop_rgb = saturate(lerp(b_lum.xxx, backdrop_rgb, 1.18));
-                    }
+                    float eff_sat = (fill_pm.a > 0.01) ? min(sat_boost * 1.05, 1.90) : sat_boost;
+                    float3 backdrop_rgb = apply_optical_grade(blur_sample.rgb, eff_sat, contrast_boost);
                     float grain_strength = saturate(input.glass_params.z);
                     float n = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
                     // Subtle micro-frosting scaled down on dense bright fills so light glass stays crisp and pure
@@ -288,7 +309,7 @@ float4 ps_main(PSInput input) : SV_TARGET
 
             // Dual-surface specular glass rim:
             // Crisp 1.25px top lip + soft 1.5px bottom ambient bounce (~25% gain), zero side white-box glare.
-            float specular_rim = saturate(input.glass_params.y);
+            float specular_rim = saturate(input.glass_params.y) * refract_scale;
             if (specular_rim > 0.005)
             {
                 float rim_h = 1.25;
@@ -321,7 +342,7 @@ float4 ps_main(PSInput input) : SV_TARGET
 
             // Mouse-tracking Liquid Glass / Fluent Reveal light edge (0 extra DrawCalls):
             // Soft interior light pool (R=150px) + focused flowing highlight ribbon along 2.0px rounded border (R=96px).
-            float hover_sheen = saturate(input.glass_params.w);
+            float hover_sheen = saturate(input.glass_params.w) * refract_scale;
             if (hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
                 float2 delta_c = p - cursor_params.xy;

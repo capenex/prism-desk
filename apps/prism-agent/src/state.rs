@@ -6,6 +6,9 @@ use crate::agent_worker::{
 };
 use crate::animator::AgentAnimator;
 pub use crate::state_seed::*;
+#[cfg(not(test))]
+use crate::visual_prefs::default_visual_prefs_path;
+use crate::visual_prefs::load_visual_prefs_from;
 use crate::wallpaper_dialog::load_wallpaper_file;
 use prism_core::{
     AppCommandSink, ClickPulseSpec, SceneBackdrop, TextInputState, TextSpan, ThemeId,
@@ -13,8 +16,9 @@ use prism_core::{
 };
 use prism_kit::modal::{ModalMotion, ModalSpec, MODAL_SPRING};
 use prism_kit::motion::{ClickPulseState, ThemeEngine};
+use prism_kit::recipes::AppearanceTab;
 use prism_kit::syntax::highlight_numbered_preview;
-use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset};
+use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning};
 use prism_kit::{ToastKind, ToastQueue};
 use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size, Spring};
 use prism_webview_bridge::EphemeralWindowReaper;
@@ -30,13 +34,26 @@ struct PreviewSpansCacheKey {
     content_len: usize,
     content_hash: u64,
     preset: StylePreset,
+    tuning_bits: [u32; 5],
 }
 
 impl PreviewSpansCacheKey {
-    fn compute(file: Option<&str>, content: &str, preset: StylePreset) -> Self {
+    fn compute(file: Option<&str>, content: &str, preset: StylePreset, tuning: VisualTuning) -> Self {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         content.hash(&mut h);
-        Self { file: file.map(str::to_string), content_len: content.len(), content_hash: h.finish(), preset }
+        Self {
+            file: file.map(str::to_string),
+            content_len: content.len(),
+            content_hash: h.finish(),
+            preset,
+            tuning_bits: [
+                tuning.contrast.to_bits(),
+                tuning.saturation.to_bits(),
+                tuning.panel_opacity.to_bits(),
+                tuning.text_contrast.to_bits(),
+                tuning.edge_refraction.to_bits(),
+            ],
+        }
     }
 }
 
@@ -66,6 +83,7 @@ pub struct AgentAppState {
     pub right_tab: RightTab,
     pub theme_engine: ThemeEngine,
     pub popover_open: bool,
+    pub appearance_tab: AppearanceTab,
     pub settings_open: bool,
     pub modal_spring: Spring,
     pub animator: AgentAnimator,
@@ -109,7 +127,7 @@ impl AgentAppState {
             is_running: false, active_turn_id: None, total_tokens, last_duration_ms,
             right_panel_open: true, right_tab: RightTab::Preview,
             theme_engine: ThemeEngine::new(default_preset),
-            popover_open: false, settings_open: false,
+            popover_open: false, appearance_tab: AppearanceTab::Presets, settings_open: false,
             modal_spring: Spring::with_config(0.0, MODAL_SPRING),
             animator: AgentAnimator::default(), click_pulse: ClickPulseState::default(),
             config, draft_provider,
@@ -122,15 +140,54 @@ impl AgentAppState {
         state
     }
 
-    /// 仅当 `selected_file` / `selected_preview` 内容或当前主题 `preset` 变化时重新词法高亮，动画期间零解析零重分配
+    /// 仅当 `selected_file` / `selected_preview` 内容、主题 `preset` 或 `VisualTuning` 变化时重新词法高亮
     pub fn refresh_preview_spans_cache(&mut self) {
-        let key = PreviewSpansCacheKey::compute(self.selected_file.as_deref(), &self.selected_preview, self.theme_engine.preset());
+        let key = PreviewSpansCacheKey::compute(
+            self.selected_file.as_deref(),
+            &self.selected_preview,
+            self.theme_engine.preset(),
+            self.theme_engine.tuning(),
+        );
         if self.preview_spans_key.as_ref() == Some(&key) { return; }
         let theme = self.theme_engine.theme();
         self.cached_preview_spans = highlight_numbered_preview(
             self.selected_preview.as_str(), self.selected_file.as_deref(), &theme.syntax, theme.semantic.text_muted,
         );
         self.preview_spans_key = Some(key);
+    }
+
+    #[cfg(not(test))]
+    pub fn load_persisted_visual_prefs(&mut self) {
+        if let Some(path) = default_visual_prefs_path() {
+            self.load_visual_prefs_from_path(&path);
+        }
+    }
+
+    pub fn load_visual_prefs_from_path(&mut self, path: &Path) {
+        let Some(prefs) = load_visual_prefs_from(path) else { return; };
+        if let Some(p) = prefs.preset {
+            self.theme_engine.switch_preset(p, None);
+        }
+        if let Some(blur) = prefs.blur_override {
+            if self.theme_engine.preset().is_glass() {
+                self.theme_engine.set_blur(blur);
+            }
+        }
+        self.theme_engine.set_tuning(prefs.tuning);
+        self.sync_tier_slide_snapped();
+        self.refresh_preview_spans_cache();
+    }
+
+    pub fn save_persisted_visual_prefs(&self) {
+        #[cfg(not(test))]
+        if let Some(path) = default_visual_prefs_path() {
+            let _ = crate::visual_prefs::save_visual_prefs_to(
+                &path,
+                self.theme_engine.preset(),
+                self.theme_engine.blur_override(),
+                self.theme_engine.tuning(),
+            );
+        }
     }
 
     pub fn preview_spans(&self) -> &[TextSpan] { &self.cached_preview_spans }
@@ -149,6 +206,7 @@ impl AgentAppState {
         tier: Option<GlassTier>,
         light: bool,
         open_popover: bool,
+        open_tuning: bool,
     ) {
         if let Some(p) = preset {
             self.theme_engine.switch_preset(p, None);
@@ -159,9 +217,13 @@ impl AgentAppState {
         } else if light {
             self.theme_engine.switch_preset(StylePreset::NordicClean, None);
         }
-        if open_popover {
+        if open_popover || open_tuning {
             self.popover_open = true;
             self.animator.snap_popover_open(true);
+        }
+        if open_tuning {
+            self.appearance_tab = AppearanceTab::Tuning;
+            self.animator.snap_appearance_tab(AppearanceTab::Tuning);
         }
         self.sync_tier_slide_snapped();
         self.refresh_preview_spans_cache();

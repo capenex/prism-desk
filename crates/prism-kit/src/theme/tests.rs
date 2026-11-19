@@ -5,10 +5,10 @@ use crate::motion::{
     CLICK_PULSE_DURATION_SECS,
 };
 use crate::recipes::{
-    agent_bubble, agent_markdown_body, appearance_popover, ghost_button, ghost_icon_button,
-    primary_button, prompt_composer, search_input, secondary_button, segmented_tabs,
-    segmented_tabs_sliding, sidebar_file_row, syntax_code_block, user_bubble, AppearanceActions,
-    AppearanceEvent, CodeBlockProps, ComposerProps, TabItem,
+    agent_bubble, agent_markdown_body, appearance_popover, appearance_popover_tabbed, ghost_button,
+    ghost_icon_button, primary_button, prompt_composer, search_input, secondary_button,
+    segmented_tabs, segmented_tabs_sliding, sidebar_file_row, syntax_code_block, user_bubble,
+    AppearanceActions, AppearanceEvent, AppearanceTab, CodeBlockProps, ComposerProps, TabItem,
 };
 use std::sync::Arc;
 use crate::syntax::{
@@ -16,8 +16,9 @@ use crate::syntax::{
     highlight_numbered_preview, CodeLang,
 };
 use crate::theme::{
-    GlassTier, LiuliPalette, MetricsTokens, StylePreset, BLUR_PRESETS_PX, MAX_BLUR_RADIUS_PX,
-    MIN_BLUR_RADIUS_PX,
+    apply_visual_tuning, GlassTier, LiuliPalette, MetricsTokens, StylePreset, VisualTuning,
+    BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+    PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 use prism_core::{ImageSvg, ThemeId, UiContext, VectorIcon, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
@@ -514,4 +515,70 @@ fn theme_engine_wallpaper_slot_and_appearance_wallpaper_actions() {
     let _fluid = segmented_tabs_sliding(&ctx, &theme, &items, 1.35, None);
     let _empty = segmented_tabs_sliding(&ctx, &theme, &[], 0.0, Some(200.0));
     let _pop_with_wp = appearance_popover(&ctx, &engine, 1.0, &actions);
+}
+
+#[test]
+fn visual_tuning_clamp_apply_and_dual_tab_appearance_actions() {
+    let clamped = VisualTuning {
+        contrast: 9.9,
+        saturation: -2.0,
+        panel_opacity: f32::NAN,
+        text_contrast: 0.1,
+        edge_refraction: 5.0,
+    }
+    .clamped();
+    assert_eq!(clamped.contrast, CONTRAST_RANGE.1);
+    assert_eq!(clamped.saturation, SATURATION_RANGE.0);
+    assert_eq!(clamped.panel_opacity, VisualTuning::default().panel_opacity);
+    assert!(clamped.panel_opacity >= PANEL_OPACITY_RANGE.0 && clamped.panel_opacity <= PANEL_OPACITY_RANGE.1);
+    assert_eq!(clamped.text_contrast, TEXT_CONTRAST_RANGE.0);
+    assert_eq!(clamped.edge_refraction, EDGE_REFRACTION_RANGE.1);
+
+    // 验证浅色/深色主题下文字对比锐度、面板浓度钳制与底图光学参数同步
+    let mut light_t = StylePreset::Liuli { palette: LiuliPalette::IceSky, tier: GlassTier::Balanced }.resolve(None);
+    let orig_text_r = light_t.semantic.text_primary.r;
+    apply_visual_tuning(&mut light_t, VisualTuning {
+        contrast: 1.40,
+        saturation: 1.60,
+        panel_opacity: 0.40,
+        text_contrast: 1.45,
+        edge_refraction: 1.80,
+    });
+    assert!(light_t.semantic.text_primary.r <= orig_text_r, "Light text_contrast must deepen ink");
+    assert!(light_t.semantic.agent_bubble_bg.a >= 0.18 && light_t.semantic.agent_bubble_bg.a <= 0.98);
+    let bd = light_t.backdrop().expect("liuli backdrop");
+    assert_eq!(bd.saturation_boost, 1.60);
+    assert_eq!(bd.refraction_scale, 1.80);
+    assert_eq!(bd.contrast_boost, 1.40);
+
+    // 验证纯色预设不引入玻璃开销且保持 root_bg 不透明
+    let mut solid_t = StylePreset::InkMinimal.resolve(None);
+    apply_visual_tuning(&mut solid_t, VisualTuning::default());
+    assert!(solid_t.backdrop().is_none());
+    assert_eq!(solid_t.semantic.root_bg.a, 1.0);
+    assert_eq!(solid_t.surface.hover_sheen, 0.0);
+
+    // 验证 ThemeEngine + AppearanceActions 全调参路径与复制文本
+    let mut engine = ThemeEngine::default();
+    let actions = AppearanceActions::from_base(9000);
+    assert_eq!(actions.handle_action(actions.tab_tuning, &mut engine, None), Some(AppearanceEvent::TabChanged(AppearanceTab::Tuning)));
+    assert_eq!(actions.handle_action(actions.tab_presets, &mut engine, None), Some(AppearanceEvent::TabChanged(AppearanceTab::Presets)));
+    let c0 = engine.tuning().contrast;
+    assert!(matches!(actions.handle_action(actions.contrast_inc, &mut engine, None), Some(AppearanceEvent::TuningChanged(_))));
+    assert!(engine.tuning().contrast > c0);
+    assert!(matches!(actions.handle_action(actions.sat_inc, &mut engine, None), Some(AppearanceEvent::TuningChanged(_))));
+    assert!(matches!(actions.handle_action(actions.opacity_dec, &mut engine, None), Some(AppearanceEvent::TuningChanged(_))));
+    assert!(matches!(actions.handle_action(actions.text_inc, &mut engine, None), Some(AppearanceEvent::TuningChanged(_))));
+    assert!(matches!(actions.handle_action(actions.refract_inc, &mut engine, None), Some(AppearanceEvent::TuningChanged(_))));
+    let copy_ev = actions.handle_action(actions.copy_tuning, &mut engine, None);
+    let Some(AppearanceEvent::CopyTuningRequested(summary)) = copy_ev else {
+        panic!("expected CopyTuningRequested");
+    };
+    assert!(summary.contains("contrast=") && summary.contains("saturation=") && summary.contains("edge_refraction="));
+    assert_eq!(actions.handle_action(actions.reset_tuning, &mut engine, None), Some(AppearanceEvent::TuningChanged(VisualTuning::default())));
+    assert_eq!(engine.tuning(), VisualTuning::default());
+
+    let ctx = UiContext::new(ThemeId::InkNight);
+    let _tabbed_presets = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Presets, 0.0, 1.0, &actions);
+    let _tabbed_tuning = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Tuning, 1.0, 1.0, &actions);
 }

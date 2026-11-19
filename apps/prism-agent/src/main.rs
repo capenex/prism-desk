@@ -12,6 +12,7 @@ mod state_seed;
 mod ui_chat;
 mod ui_panels;
 mod ui_view;
+mod visual_prefs;
 mod wallpaper_dialog;
 
 use crate::state::AgentAppState;
@@ -36,8 +37,19 @@ struct PrismCoderApp {
 impl PrismCoderApp {
     fn new_with_cli(cli: &CliArgs) -> Self {
         let mut state = AgentAppState::new_with_workspace(cli.workspace.clone());
+        #[cfg(not(test))]
+        if cli.headless_png.is_none() && cli.demo_ripple.is_none() {
+            state.load_persisted_visual_prefs();
+        }
         state.apply_cli_overrides(cli.model.clone(), cli.base_url.clone());
-        state.apply_theme_cli(cli.preset, cli.palette, cli.glass, cli.light, cli.open_popover);
+        state.apply_theme_cli(
+            cli.preset,
+            cli.palette,
+            cli.glass,
+            cli.light,
+            cli.open_popover,
+            cli.open_tuning,
+        );
         if let Some(p) = cli.popover_progress {
             state.apply_popover_progress(p);
         }
@@ -112,6 +124,7 @@ struct CliArgs {
     popover_progress: Option<f32>,
     wallpaper: Option<PathBuf>,
     open_popover: bool,
+    open_tuning: bool,
     light: bool,
     settings: bool,
 }
@@ -169,6 +182,11 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
             }
             "--open-popover" => {
                 cli.open_popover = true;
+                i += 1;
+            }
+            "--open-tuning" => {
+                cli.open_popover = true;
+                cli.open_tuning = true;
                 i += 1;
             }
             "--popover-progress" if i + 1 < args.len() => {
@@ -521,8 +539,55 @@ mod tests {
                 < 1e-3
         );
 
-        state.apply_theme_cli(Some(StylePreset::KyotoPaper), None, None, false, false);
+        state.apply_theme_cli(Some(StylePreset::KyotoPaper), None, None, false, false, false);
         assert_ne!(state.preview_spans(), initial_spans.as_slice());
+    }
+
+    #[test]
+    fn open_tuning_cli_and_tuning_copy_action_wire_clipboard_and_toast() {
+        let raw: Vec<String> = ["--open-tuning", "--palette", "ice-sky"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let cli = parse_cli_args_from(&raw);
+        assert!(cli.open_popover && cli.open_tuning);
+
+        let mut app = PrismCoderApp::new_with_cli(&cli);
+        assert_eq!(app.state.appearance_tab, prism_kit::recipes::AppearanceTab::Tuning);
+        let mut ctx = UiContext::new(app.state.preferred_theme_id());
+        let mut sink = AppCommandSink::default();
+        let metrics = EngineFrameMetrics::default();
+        assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
+
+        let c0 = app.state.theme_engine.tuning().contrast;
+        app.on_actions(
+            &[
+                DispatchedAction {
+                    widget_id: prism_core::WidgetId::from_label("kit_tune_contrast_inc"),
+                    action_tag: APPEARANCE_ACTIONS.contrast_inc,
+                },
+                DispatchedAction {
+                    widget_id: prism_core::WidgetId::from_label("kit_tune_copy"),
+                    action_tag: APPEARANCE_ACTIONS.copy_tuning,
+                },
+            ],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(app.state.theme_engine.tuning().contrast > c0);
+        assert!(sink.system_actions.iter().any(|a| matches!(a, prism_core::SystemAction::SetClipboardText(s) if s.contains("contrast="))));
+        assert!(!app.state.toasts.is_empty());
+
+        let tmp_ini = std::env::temp_dir().join("prism_agent_v092_load_test.ini");
+        let _ = crate::visual_prefs::save_visual_prefs_to(
+            &tmp_ini,
+            StylePreset::KyotoPaper,
+            None,
+            app.state.theme_engine.tuning(),
+        );
+        app.state.load_visual_prefs_from_path(&tmp_ini);
+        let _ = std::fs::remove_file(&tmp_ini);
+        assert_eq!(app.state.theme_engine.preset(), StylePreset::KyotoPaper);
     }
 
     #[test]

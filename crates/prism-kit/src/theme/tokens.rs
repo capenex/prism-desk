@@ -5,7 +5,7 @@ use prism_core::{SceneBackdrop, ThemePalette};
 use prism_math::Color;
 
 /// 琉璃高斯模糊最小半径（逻辑像素）
-pub const MIN_BLUR_RADIUS_PX: f32 = 10.0;
+pub const MIN_BLUR_RADIUS_PX: f32 = 6.0;
 /// 琉璃高斯模糊最大半径（逻辑像素）
 pub const MAX_BLUR_RADIUS_PX: f32 = 36.0;
 /// 外观面板快捷模糊半径档位

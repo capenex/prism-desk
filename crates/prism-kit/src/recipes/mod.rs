@@ -1,12 +1,14 @@
 //! L3 高颜值标准化 UI 组件配方（100% 由六大冻结原语组合，零底层特权）
 
 pub mod appearance;
+mod appearance_tuning;
 pub mod chat;
 pub mod composer;
 pub mod controls;
 
 pub use appearance::{
-    appearance_popover, appearance_popover_sliding, AppearanceActions, AppearanceEvent,
+    appearance_popover, appearance_popover_sliding, appearance_popover_tabbed, AppearanceActions,
+    AppearanceEvent, AppearanceTab,
 };
 pub use chat::{
     agent_bubble, agent_bubble_corners, agent_markdown_body, syntax_code_block,

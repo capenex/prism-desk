@@ -16,6 +16,7 @@ cbuffer SceneGlobals : register(b0)
     float4 cursor_params;
     float4 click_pulse_params;
     float4 click_pulse_color;
+    float4 optical_params; // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
 };
 
 cbuffer BackdropParams : register(b1)
@@ -63,6 +64,25 @@ float3 linear_to_srgb3(float3 l)
     float3 lo = l * 12.92;
     float3 hi = 1.055 * pow(max(l, 0.00001), 1.0 / 2.4) - 0.055;
     return (l <= 0.0031308) ? lo : hi;
+}
+
+float3 srgb_to_linear3(float3 c)
+{
+    c = saturate(c);
+    float3 lo = c / 12.92;
+    float3 hi = pow(max((c + 0.055) / 1.055, 0.00001), 2.4);
+    return (c <= 0.04045) ? lo : hi;
+}
+
+float3 apply_optical_grade(float3 lin_rgb, float sat_boost, float contrast_boost)
+{
+    if (abs(sat_boost - 1.0) < 0.001 && abs(contrast_boost - 1.0) < 0.001)
+        return saturate(lin_rgb);
+    float3 s = linear_to_srgb3(lin_rgb);
+    s = saturate((s - 0.5) * contrast_boost + 0.5);
+    float lum = dot(s, float3(0.2126, 0.7152, 0.0722));
+    s = saturate(lerp(lum.xxx, s, sat_boost));
+    return srgb_to_linear3(s);
 }
 
 float4 finalize_output(float4 pm_linear)
@@ -265,6 +285,11 @@ float4 ps_backdrop_blit(VSOut input) : SV_TARGET
     }
 
     float3 sharp_rgb = g_src_tex.Sample(g_linear_sampler, input.uv).rgb;
+    bool opt_unset = (optical_params.x <= 0.001 && optical_params.y <= 0.001 && optical_params.z <= 0.001);
+    float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
+    float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
+    sharp_rgb = apply_optical_grade(sharp_rgb, sat_boost, contrast_boost);
+
     float alpha = saturate(blur_dir_step.w) * win_mask * hole_keep;
     if (alpha <= 0.0004)
         discard;

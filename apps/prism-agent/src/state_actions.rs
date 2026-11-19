@@ -277,6 +277,7 @@ impl AgentAppState {
                 }
                 self.theme_engine.sync_ui_context(ctx);
                 self.refresh_preview_spans_cache();
+                self.save_persisted_visual_prefs();
                 sink.window_commands
                     .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
                 self.trigger_click_pulse(origin_phys);
@@ -285,6 +286,7 @@ impl AgentAppState {
                 self.animator.set_tier(tier);
                 self.theme_engine.sync_ui_context(ctx);
                 self.refresh_preview_spans_cache();
+                self.save_persisted_visual_prefs();
                 sink.window_commands
                     .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
                 self.trigger_click_pulse(origin_phys);
@@ -292,8 +294,25 @@ impl AgentAppState {
             AppearanceEvent::BlurChanged(_) => {
                 self.theme_engine.sync_ui_context(ctx);
                 self.refresh_preview_spans_cache();
+                self.save_persisted_visual_prefs();
                 sink.window_commands
                     .push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::TabChanged(tab) => {
+                self.appearance_tab = tab;
+                self.animator.set_appearance_tab(tab);
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::TuningChanged(_) => {
+                self.theme_engine.sync_ui_context(ctx);
+                self.refresh_preview_spans_cache();
+                self.save_persisted_visual_prefs();
+                self.trigger_click_pulse(origin_phys);
+            }
+            AppearanceEvent::CopyTuningRequested(summary) => {
+                sink.system_actions.push(SystemAction::SetClipboardText(summary));
+                self.toasts.push(ToastKind::Success, "已复制当前视觉调参到剪贴板");
                 self.trigger_click_pulse(origin_phys);
             }
             AppearanceEvent::WallpaperCleared => {

@@ -1,6 +1,7 @@
 //! 应用级按需弹簧动效控制器（零重排进度弹簧 + 滑动药丸 Tab 弹簧，静止 0.000% CPU）
 
 use prism_kit::motion::{SpringValue, TabSlideState};
+use prism_kit::recipes::AppearanceTab;
 use prism_kit::theme::GlassTier;
 
 pub const INSPECTOR_EXPANDED_WIDTH: f32 = 296.0;
@@ -22,6 +23,7 @@ pub struct AgentAnimator {
     pub newest_msg_offset: SpringValue,
     pub right_tab_slide: TabSlideState,
     pub tier_tab_slide: TabSlideState,
+    pub appearance_tab_slide: TabSlideState,
 }
 
 impl Default for AgentAnimator {
@@ -32,6 +34,7 @@ impl Default for AgentAnimator {
             newest_msg_offset: SpringValue::entrance(0.0),
             right_tab_slide: TabSlideState::new(0),
             tier_tab_slide: TabSlideState::new(glass_tier_index(GlassTier::Balanced)),
+            appearance_tab_slide: TabSlideState::new(0),
         }
     }
 }
@@ -79,6 +82,14 @@ impl AgentAnimator {
         self.tier_tab_slide.snap_index(glass_tier_index(tier));
     }
 
+    pub fn set_appearance_tab(&mut self, tab: AppearanceTab) {
+        self.appearance_tab_slide.set_index(tab.index());
+    }
+
+    pub fn snap_appearance_tab(&mut self, tab: AppearanceTab) {
+        self.appearance_tab_slide.snap_index(tab.index());
+    }
+
     /// 关闭滑出至 `<= 0.01` 时一次性移出布局，动效全程零重排
     pub fn inspector_visible(&self) -> bool {
         self.inspector_progress.value() > 0.01
@@ -106,7 +117,8 @@ impl AgentAnimator {
         let c = self.newest_msg_offset.advance(dt_secs);
         let d = self.right_tab_slide.advance(dt_secs);
         let e = self.tier_tab_slide.advance(dt_secs);
-        a || b || c || d || e
+        let f = self.appearance_tab_slide.advance(dt_secs);
+        a || b || c || d || e || f
     }
 
     pub fn is_active(&self) -> bool {
@@ -115,6 +127,7 @@ impl AgentAnimator {
             || self.newest_msg_offset.is_active()
             || self.right_tab_slide.is_active()
             || self.tier_tab_slide.is_active()
+            || self.appearance_tab_slide.is_active()
     }
 }
 

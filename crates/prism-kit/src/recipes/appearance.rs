@@ -1,15 +1,39 @@
-//! 开箱外观切换弹出浮窗配方（琉璃磨砂 5 色阶×3 档通透 + 模糊微调 + 纯色极简 3 套 2 DrawCalls）
+//! 开箱外观切换与实时光学调参弹出浮窗配方（「预设 | 参数精调」双页，严守 shadcn 同心圆角）
 
 use crate::motion::ThemeEngine;
+use crate::recipes::appearance_tuning::{
+    build_blur_section, build_tuning_tab, build_wallpaper_section,
+};
 use crate::recipes::controls::{segmented_tabs, segmented_tabs_sliding, TabItem};
 use crate::theme::{
-    DesignTheme, GlassTier, LiuliPalette, StylePreset, BLUR_PRESETS_PX, MAX_BLUR_RADIUS_PX,
-    MIN_BLUR_RADIUS_PX,
+    DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning, BLUR_PRESETS_PX,
 };
 use prism_core::{col, divider, row, Align, Div, Justify, Text, UiContext, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
 
-/// 外观浮窗统一的 Action Tag 映射表（支持 `from_base(u32)` 一键分配）
+/// 外观浮窗卡片宽度（`308px`，内宽 `308 - 28 = 280px`）
+const POPOVER_CARD_WIDTH: f32 = 308.0;
+const POPOVER_INNER_WIDTH: f32 = 280.0;
+
+/// 外观弹出浮窗页签（预设选择 / 实时参数精调）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppearanceTab {
+    #[default]
+    Presets,
+    Tuning,
+}
+
+impl AppearanceTab {
+    #[inline]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Presets => 0,
+            Self::Tuning => 1,
+        }
+    }
+}
+
+/// 外观浮窗统一的 Action Tag 映射表（支持 `from_base(u32)` 一键分配，连续占用 96 个编号）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceActions {
     pub close_popover: u32,
@@ -31,10 +55,24 @@ pub struct AppearanceActions {
     /// 快捷模糊值 tag 基准：实际 tag = `blur_preset_base + px`（覆盖 `12..=32`）
     pub blur_preset_base: u32,
     pub pick_wallpaper: u32,
+    pub tab_presets: u32,
+    pub tab_tuning: u32,
+    pub contrast_dec: u32,
+    pub contrast_inc: u32,
+    pub sat_dec: u32,
+    pub sat_inc: u32,
+    pub opacity_dec: u32,
+    pub opacity_inc: u32,
+    pub text_dec: u32,
+    pub text_inc: u32,
+    pub refract_dec: u32,
+    pub refract_inc: u32,
+    pub reset_tuning: u32,
+    pub copy_tuning: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AppearanceEvent {
     ClosePopover,
     PresetChanged(StylePreset),
@@ -42,11 +80,14 @@ pub enum AppearanceEvent {
     BlurChanged(f32),
     WallpaperCleared,
     PickWallpaperRequested,
+    TabChanged(AppearanceTab),
+    TuningChanged(VisualTuning),
+    CopyTuningRequested(String),
     ConsumedNoop,
 }
 
 impl AppearanceActions {
-    /// 从给定起始基准号一次性派生全部不冲突 Action Tag（共占用 64 个连续编号）
+    /// 从给定起始基准号一次性派生全部不冲突 Action Tag（共预留 96 个连续编号）
     pub const fn from_base(base: u32) -> Self {
         Self {
             close_popover: base,
@@ -67,6 +108,20 @@ impl AppearanceActions {
             clear_wallpaper: base + 15,
             blur_preset_base: base + 16,
             pick_wallpaper: base + 50,
+            tab_presets: base + 51,
+            tab_tuning: base + 52,
+            contrast_dec: base + 53,
+            contrast_inc: base + 54,
+            sat_dec: base + 55,
+            sat_inc: base + 56,
+            opacity_dec: base + 57,
+            opacity_inc: base + 58,
+            text_dec: base + 59,
+            text_inc: base + 60,
+            refract_dec: base + 61,
+            refract_inc: base + 62,
+            reset_tuning: base + 63,
+            copy_tuning: base + 64,
         }
     }
 
@@ -100,51 +155,50 @@ impl AppearanceActions {
     /// 业务侧 1 行接入：将点击事件直接分派给 `ThemeEngine` 并返回语义事件
     pub fn handle_action(
         &self,
-        action_tag: u32,
+        tag: u32,
         engine: &mut ThemeEngine,
         origin: Option<Point<PhysicalPx>>,
     ) -> Option<AppearanceEvent> {
-        if action_tag == self.close_popover {
-            return Some(AppearanceEvent::ClosePopover);
-        }
-        if action_tag == self.noop_card {
-            return Some(AppearanceEvent::ConsumedNoop);
-        }
+        if tag == self.close_popover { return Some(AppearanceEvent::ClosePopover); }
+        if tag == self.noop_card { return Some(AppearanceEvent::ConsumedNoop); }
+        if tag == self.tab_presets { return Some(AppearanceEvent::TabChanged(AppearanceTab::Presets)); }
+        if tag == self.tab_tuning { return Some(AppearanceEvent::TabChanged(AppearanceTab::Tuning)); }
         for pal in LiuliPalette::ALL {
-            if action_tag == self.liuli_tag(pal) {
+            if tag == self.liuli_tag(pal) {
                 engine.set_liuli_palette(pal, origin);
                 return Some(AppearanceEvent::PresetChanged(engine.preset()));
             }
         }
         for preset in StylePreset::all_solid_presets() {
-            if action_tag == self.solid_tag(preset) {
+            if tag == self.solid_tag(preset) {
                 engine.switch_preset(preset, origin);
                 return Some(AppearanceEvent::PresetChanged(preset));
             }
         }
         for tier in GlassTier::ALL {
-            if action_tag == self.tier_tag(tier) {
+            if tag == self.tier_tag(tier) {
                 engine.set_tier(tier);
                 return Some(AppearanceEvent::TierChanged(tier));
             }
         }
-        if action_tag == self.blur_dec {
-            engine.step_blur(-2.0);
-            return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px()));
-        }
-        if action_tag == self.blur_inc {
-            engine.step_blur(2.0);
-            return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px()));
-        }
-        if action_tag == self.clear_wallpaper {
-            engine.clear_custom_wallpaper();
-            return Some(AppearanceEvent::WallpaperCleared);
-        }
-        if action_tag == self.pick_wallpaper {
-            return Some(AppearanceEvent::PickWallpaperRequested);
-        }
-        if action_tag >= self.blur_preset_base {
-            let px = action_tag - self.blur_preset_base;
+        if tag == self.blur_dec { engine.step_blur(-2.0); return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px())); }
+        if tag == self.blur_inc { engine.step_blur(2.0); return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px())); }
+        if tag == self.clear_wallpaper { engine.clear_custom_wallpaper(); return Some(AppearanceEvent::WallpaperCleared); }
+        if tag == self.pick_wallpaper { return Some(AppearanceEvent::PickWallpaperRequested); }
+        if tag == self.contrast_dec { engine.step_contrast(-0.05); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.contrast_inc { engine.step_contrast(0.05); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.sat_dec { engine.step_saturation(-0.06); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.sat_inc { engine.step_saturation(0.06); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.opacity_dec { engine.step_panel_opacity(-0.06); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.opacity_inc { engine.step_panel_opacity(0.06); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.text_dec { engine.step_text_contrast(-0.05); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.text_inc { engine.step_text_contrast(0.05); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.refract_dec { engine.step_edge_refraction(-0.10); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.refract_inc { engine.step_edge_refraction(0.10); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.reset_tuning { engine.reset_tuning(); return Some(AppearanceEvent::TuningChanged(engine.tuning())); }
+        if tag == self.copy_tuning { return Some(AppearanceEvent::CopyTuningRequested(engine.tuning_copy_text())); }
+        if tag >= self.blur_preset_base && tag < self.pick_wallpaper {
+            let px = tag - self.blur_preset_base;
             if BLUR_PRESETS_PX.contains(&px) {
                 engine.set_blur(px as f32);
                 return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px()));
@@ -154,7 +208,7 @@ impl AppearanceActions {
     }
 }
 
-/// 构建全视口透明点击遮罩 + 右上锚定 `r=12, pad=14` 外观与材质弹出浮窗（挂载在 `PaintLayer::Overlay`）
+/// 构建全视口透明点击遮罩 + 右上锚定外观与调参弹出浮窗（默认停留在「预设」页）
 pub fn appearance_popover(
     ctx: &UiContext,
     engine: &ThemeEngine,
@@ -172,11 +226,26 @@ pub fn appearance_popover(
     appearance_popover_sliding(ctx, engine, progress, default_tier_pos, actions)
 }
 
-/// 支持通透档位滑动药丸进度 `tier_slide_pos` 的外观与材质弹出浮窗（引擎级零重排原子淡出缩放）
+/// 支持通透档位滑动药丸进度 `tier_slide_pos` 的外观浮窗（默认停留在「预设」页）
 pub fn appearance_popover_sliding(
     ctx: &UiContext,
     engine: &ThemeEngine,
     progress: f32,
+    tier_slide_pos: f32,
+    actions: &AppearanceActions,
+) -> Div {
+    appearance_popover_tabbed(
+        ctx, engine, progress, AppearanceTab::Presets, 0.0, tier_slide_pos, actions,
+    )
+}
+
+/// 完整双页外观与实时光学调参浮窗（「预设 | 参数精调」，支持零重排滑动 Tab 药丸）
+pub fn appearance_popover_tabbed(
+    ctx: &UiContext,
+    engine: &ThemeEngine,
+    progress: f32,
+    active_tab: AppearanceTab,
+    tab_slide_pos: f32,
     tier_slide_pos: f32,
     actions: &AppearanceActions,
 ) -> Div {
@@ -187,7 +256,9 @@ pub fn appearance_popover_sliding(
     let preset = engine.preset();
     let p = progress.clamp(0.0, 1.0);
 
-    let badge = if preset.is_glass() {
+    let badge = if active_tab == AppearanceTab::Tuning {
+        format!("对比 {:.2} · 饱和 {:.2}", engine.tuning().contrast, engine.tuning().saturation)
+    } else if preset.is_glass() {
         format!("琉璃 · r={:.0}px", engine.effective_blur_px())
     } else {
         "纯色 · 2 DC".to_string()
@@ -195,14 +266,79 @@ pub fn appearance_popover_sliding(
     let header = row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new("外观与材质预设").size(12.0).semibold().color(s.text_primary))
+        .child(Text::new("外观与光学调参").size(12.5).semibold().color(s.text_primary))
         .child(Text::new(badge).size(11.0).mono().color(s.text_muted));
 
-    // 分组 1：琉璃磨砂 5 色阶 + 3 档通透 + 模糊半径微调
+    let mode_tabs = segmented_tabs_sliding(
+        ctx,
+        theme,
+        &[
+            TabItem {
+                id: WidgetId::from_label("kit_pop_tab_presets"),
+                action_tag: actions.tab_presets,
+                label: "预设",
+                active: active_tab == AppearanceTab::Presets,
+            },
+            TabItem {
+                id: WidgetId::from_label("kit_pop_tab_tuning"),
+                action_tag: actions.tab_tuning,
+                label: "参数精调",
+                active: active_tab == AppearanceTab::Tuning,
+            },
+        ],
+        tab_slide_pos,
+        Some(POPOVER_INNER_WIDTH),
+    );
+
+    let body = match active_tab {
+        AppearanceTab::Presets => build_presets_body(ctx, engine, theme, tier_slide_pos, actions),
+        AppearanceTab::Tuning => build_tuning_tab(ctx, engine, theme, actions),
+    };
+
+    let card = col()
+        .width(POPOVER_CARD_WIDTH)
+        .padding_all(14.0)
+        .gap(11.0)
+        .radius(m.radius_lg)
+        .bg(s.popover_bg)
+        .backdrop_glass(surf.popover_glass)
+        .specular_rim(surf.popover_rim)
+        .hover_sheen(surf.hover_sheen)
+        .border(1.0, s.popover_border)
+        .shadow(28.0, 12.0, s.popover_shadow)
+        .opacity(p)
+        .visual_offset(0.0, (1.0 - p) * -10.0)
+        .visual_scale(0.96 + 0.04 * p)
+        .immune_to_punch_hole(true)
+        .on_click(WidgetId::from_label("kit_appearance_card"), actions.noop_card)
+        .child(header)
+        .child(mode_tabs)
+        .child(body);
+
+    col()
+        .width_full()
+        .height_full()
+        .padding_ltrb(0.0, 52.0, 16.0, 0.0)
+        .justify(Justify::Start)
+        .align(Align::End)
+        .on_click(WidgetId::from_label("kit_appearance_backdrop"), actions.close_popover)
+        .child(card)
+}
+
+fn build_presets_body(
+    ctx: &UiContext,
+    engine: &ThemeEngine,
+    theme: &DesignTheme,
+    tier_slide_pos: f32,
+    actions: &AppearanceActions,
+) -> Div {
+    let s = &theme.semantic;
+    let preset = engine.preset();
     let active_liuli = match preset {
         StylePreset::Liuli { palette, tier } => Some((palette, tier)),
         _ => None,
     };
+
     let liuli_section = col()
         .gap(6.0)
         .child(Text::new("琉璃磨砂（3 DrawCalls）").size(11.0).color(s.text_muted))
@@ -233,7 +369,7 @@ pub fn appearance_popover_sliding(
         active: active_tier == Some(tier),
     });
     let tier_tabs = if active_tier.is_some() {
-        segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(268.0))
+        segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(POPOVER_INNER_WIDTH))
     } else {
         segmented_tabs(ctx, theme, &tier_items)
     };
@@ -242,10 +378,6 @@ pub fn appearance_popover_sliding(
         .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
         .child(tier_tabs);
 
-    let blur_section = build_blur_section(ctx, engine, theme, actions);
-    let wallpaper_section = build_wallpaper_section(ctx, engine, theme, actions);
-
-    // 分组 2：纯色极简 3 套（北欧冷雾 / 墨夜极简 / 京都和纸）
     let mut solid_row = row().gap(6.0);
     for sp in StylePreset::all_solid_presets() {
         solid_row = solid_row.child(solid_option(ctx, theme, sp, preset == sp, actions));
@@ -255,40 +387,14 @@ pub fn appearance_popover_sliding(
         .child(Text::new("纯色极简（2 DrawCalls）").size(11.0).color(s.text_muted))
         .child(solid_row);
 
-    let top_pad = 52.0;
-
-    let card = col()
-        .width(296.0)
-        .padding_all(14.0)
+    col()
         .gap(11.0)
-        .radius(m.radius_lg)
-        .bg(s.popover_bg)
-        .backdrop_glass(surf.popover_glass)
-        .specular_rim(surf.popover_rim)
-        .hover_sheen(surf.hover_sheen)
-        .border(1.0, s.popover_border)
-        .shadow(28.0, 12.0, s.popover_shadow)
-        .opacity(p)
-        .visual_offset(0.0, (1.0 - p) * -10.0)
-        .visual_scale(0.96 + 0.04 * p)
-        .immune_to_punch_hole(true)
-        .on_click(WidgetId::from_label("kit_appearance_card"), actions.noop_card)
-        .child(header)
         .child(liuli_section)
         .child(tier_section)
-        .child(blur_section)
-        .child(wallpaper_section)
+        .child(build_blur_section(ctx, engine, theme, actions))
+        .child(build_wallpaper_section(ctx, engine, theme, actions))
         .child(divider(s.hairline, false))
-        .child(solid_section);
-
-    col()
-        .width_full()
-        .height_full()
-        .padding_ltrb(0.0, top_pad, 16.0, 0.0)
-        .justify(Justify::Start)
-        .align(Align::End)
-        .on_click(WidgetId::from_label("kit_appearance_backdrop"), actions.close_popover)
-        .child(card)
+        .child(solid_section)
 }
 
 fn liuli_option(
@@ -303,251 +409,43 @@ fn liuli_option(
     let wid = WidgetId::from_label(&format!("kit_pop_liuli_{}", pal.slug()));
     let active = active_liuli.map(|(p, _)| p) == Some(pal);
     let hov = ctx.is_hovered(wid);
-    let (sw_top, sw_bot, sw_border) = pal.swatch_gradient();
-
+    let (t, b, bd) = pal.swatch_gradient();
     let mut btn = row()
         .height(theme.metrics.control_md)
         .padding_xy(10.0, 0.0)
         .gap(8.0)
         .radius(7.0)
         .align(Align::Center)
-        .bg(if active {
-            s.active_fill
-        } else if hov {
-            s.hover_fill
-        } else {
-            Color::TRANSPARENT
-        })
+        .bg(if active { s.active_fill } else if hov { s.hover_fill } else { Color::TRANSPARENT })
         .on_click(wid, actions.liuli_tag(pal));
-    if half_width {
-        btn = btn.flex_grow(1.0).min_width(0.0);
-    }
-
+    if half_width { btn = btn.flex_grow(1.0).min_width(0.0); }
     let lbl = if active {
         Text::new(pal.popover_label()).size(12.0).semibold().color(s.text_primary)
     } else {
-        Text::new(pal.popover_label())
-            .size(12.0)
-            .color(if hov { s.text_primary } else { s.text_secondary })
+        Text::new(pal.popover_label()).size(12.0).color(if hov { s.text_primary } else { s.text_secondary })
     };
-
-    btn.child(swatch_dot(sw_top, sw_bot, sw_border)).child(lbl)
+    btn.child(swatch_dot(t, b, bd)).child(lbl)
 }
 
-fn solid_option(
-    ctx: &UiContext,
-    theme: &DesignTheme,
-    preset: StylePreset,
-    active: bool,
-    actions: &AppearanceActions,
-) -> Div {
+fn solid_option(ctx: &UiContext, theme: &DesignTheme, preset: StylePreset, active: bool, actions: &AppearanceActions) -> Div {
     let s = &theme.semantic;
     let wid = WidgetId::from_label(&format!("kit_pop_solid_{}", preset.slug()));
     let hov = ctx.is_hovered(wid);
-    let (sw_top, sw_bot, sw_border) = preset.swatch_gradient();
-
+    let (t, b, bd) = preset.swatch_gradient();
     let lbl = if active {
         Text::new(preset.label()).size(11.5).semibold().color(s.text_primary)
     } else {
-        Text::new(preset.label())
-            .size(11.5)
-            .color(if hov { s.text_primary } else { s.text_secondary })
+        Text::new(preset.label()).size(11.5).color(if hov { s.text_primary } else { s.text_secondary })
     };
-
     row()
-        .flex_grow(1.0)
-        .min_width(0.0)
-        .height(theme.metrics.control_md)
-        .padding_xy(8.0, 0.0)
-        .gap(6.0)
-        .radius(7.0)
-        .align(Align::Center)
-        .justify(Justify::Center)
-        .bg(if active {
-            s.active_fill
-        } else if hov {
-            s.hover_fill
-        } else {
-            Color::TRANSPARENT
-        })
+        .flex_grow(1.0).min_width(0.0).height(theme.metrics.control_md).padding_xy(8.0, 0.0)
+        .gap(6.0).radius(7.0).align(Align::Center).justify(Justify::Center)
+        .bg(if active { s.active_fill } else if hov { s.hover_fill } else { Color::TRANSPARENT })
         .on_click(wid, actions.solid_tag(preset))
-        .child(swatch_dot(sw_top, sw_bot, sw_border))
+        .child(swatch_dot(t, b, bd))
         .child(lbl)
 }
 
 fn swatch_dot(top: Color, bottom: Color, border: Color) -> Div {
-    Div::new()
-        .width(12.0)
-        .height(12.0)
-        .flex_shrink(0.0)
-        .radius(999.0)
-        .bg_gradient(top, bottom)
-        .border(1.0, border)
-}
-
-fn build_blur_section(
-    ctx: &UiContext,
-    engine: &ThemeEngine,
-    theme: &DesignTheme,
-    actions: &AppearanceActions,
-) -> Div {
-    let s = &theme.semantic;
-    let blur = engine.effective_blur_px();
-    let cur = blur.round() as u32;
-    let ratio = if blur <= 0.0 {
-        0.0
-    } else {
-        ((blur - MIN_BLUR_RADIUS_PX) / (MAX_BLUR_RADIUS_PX - MIN_BLUR_RADIUS_PX)).clamp(0.0, 1.0)
-    };
-    let fill_w = (ratio * 192.0).clamp(8.0, 192.0);
-
-    let bar = row()
-        .flex_grow(1.0)
-        .height(6.0)
-        .radius(999.0)
-        .bg(s.tab_track_bg)
-        .align(Align::Center)
-        .child(Div::new().width(fill_w).height(6.0).radius(999.0).bg(s.accent));
-
-    let stepper_row = row()
-        .align(Align::Center)
-        .gap(8.0)
-        .child(blur_step_btn(ctx, theme, "kit_pop_blur_dec", actions.blur_dec, "−"))
-        .child(bar)
-        .child(blur_step_btn(ctx, theme, "kit_pop_blur_inc", actions.blur_inc, "+"));
-
-    let mut presets_row = row().gap(4.0);
-    for px in BLUR_PRESETS_PX {
-        let wid = WidgetId::from_label(&format!("kit_pop_blur_{px}"));
-        let active = engine.preset().is_glass() && cur == px;
-        let hov = ctx.is_hovered(wid);
-        presets_row = presets_row.child(
-            row()
-                .flex_grow(1.0)
-                .height(theme.metrics.control_sm)
-                .radius(theme.metrics.radius_sm)
-                .center()
-                .bg(if active {
-                    s.active_fill
-                } else if hov {
-                    s.hover_fill
-                } else {
-                    Color::TRANSPARENT
-                })
-                .on_click(wid, actions.blur_preset_base + px)
-                .child(
-                    Text::new(format!("{px}"))
-                        .size(11.0)
-                        .mono()
-                        .color(if active || hov { s.text_primary } else { s.text_muted }),
-                ),
-        );
-    }
-
-    let val_label = if engine.preset().is_glass() {
-        format!("{cur}px")
-    } else {
-        "关闭".to_string()
-    };
-
-    col()
-        .gap(7.0)
-        .child(
-            row()
-                .align(Align::Center)
-                .justify(Justify::SpaceBetween)
-                .child(Text::new("高斯模糊半径").size(11.0).color(s.text_muted))
-                .child(Text::new(val_label).size(11.0).mono().color(s.text_muted)),
-        )
-        .child(stepper_row)
-        .child(presets_row)
-}
-
-fn blur_step_btn(
-    ctx: &UiContext,
-    theme: &DesignTheme,
-    id: &str,
-    tag: u32,
-    lbl: &str,
-) -> Div {
-    let s = &theme.semantic;
-    let wid = WidgetId::from_label(id);
-    let hov = ctx.is_hovered(wid);
-    row()
-        .width(theme.metrics.control_sm)
-        .height(theme.metrics.control_sm)
-        .flex_shrink(0.0)
-        .radius(theme.metrics.radius_sm)
-        .center()
-        .bg(if hov { s.active_fill } else { s.hover_fill })
-        .on_click(wid, tag)
-        .child(Text::new(lbl).size(12.0).semibold().color(s.text_primary))
-}
-
-fn build_wallpaper_section(
-    ctx: &UiContext,
-    engine: &ThemeEngine,
-    theme: &DesignTheme,
-    actions: &AppearanceActions,
-) -> Div {
-    let s = &theme.semantic;
-    let has_wp = engine.has_custom_wallpaper();
-    let status = if has_wp {
-        "背景壁纸：自定义壁纸"
-    } else {
-        "背景壁纸：默认三层山脊"
-    };
-    row()
-        .align(Align::Center)
-        .justify(Justify::SpaceBetween)
-        .gap(6.0)
-        .child(
-            row()
-                .flex_grow(1.0)
-                .min_width(0.0)
-                .height(22.0)
-                .align(Align::Center)
-                .clip()
-                .child(
-                    Text::new(status)
-                        .size(11.0)
-                        .color(if has_wp { s.text_primary } else { s.text_muted })
-                        .ellipsis(),
-                ),
-        )
-        .child(
-            row()
-                .flex_shrink(0.0)
-                .gap(4.0)
-                .child(wp_mini_btn(ctx, theme, "kit_pop_wp_pick", actions.pick_wallpaper, "选择", true))
-                .child(wp_mini_btn(ctx, theme, "kit_pop_wp_clear", actions.clear_wallpaper, "清除", has_wp)),
-        )
-}
-
-fn wp_mini_btn(
-    ctx: &UiContext,
-    theme: &DesignTheme,
-    id: &str,
-    tag: u32,
-    lbl: &str,
-    enabled: bool,
-) -> Div {
-    let s = &theme.semantic;
-    let wid = WidgetId::from_label(id);
-    let hov = ctx.is_hovered(wid);
-    let fg = if !enabled {
-        s.text_muted
-    } else if hov {
-        s.text_primary
-    } else {
-        s.text_secondary
-    };
-    row()
-        .height(24.0)
-        .padding_xy(8.0, 0.0)
-        .radius(theme.metrics.radius_sm)
-        .center()
-        .bg(if enabled && hov { s.active_fill } else { s.hover_fill })
-        .on_click(wid, tag)
-        .child(Text::new(lbl).size(11.0).color(fg))
+    Div::new().width(12.0).height(12.0).flex_shrink(0.0).radius(999.0).bg_gradient(top, bottom).border(1.0, border)
 }

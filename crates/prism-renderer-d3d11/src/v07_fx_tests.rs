@@ -14,6 +14,32 @@ fn sample_luma(rgba: &[u8], w: u32, x: u32, y: u32) -> f32 {
     0.2126 * (rgba[idx] as f32) + 0.7152 * (rgba[idx + 1] as f32) + 0.0722 * (rgba[idx + 2] as f32)
 }
 
+fn make_rtv(
+    device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    w: u32,
+    h: u32,
+) -> windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView {
+    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    unsafe {
+        let mut rt = None;
+        device.CreateTexture2D(&rt_desc, None, Some(&mut rt)).expect("rt");
+        let mut rtv = None;
+        device.CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv)).expect("rtv");
+        rtv.expect("rtv")
+    }
+}
+
 #[test]
 fn v07_dark_ink_crisp_contrast_and_descender_safe_measurement_warp() {
     let scale = ScaleFactor::new(1.5);
@@ -202,32 +228,7 @@ fn v07_cursor_hover_sheen_radial_luminance_and_zero_extra_drawcalls() {
         max_logical_width: None,
         ellipsis: false,
     });
-    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
-        Width: w,
-        Height: h,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
-        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
-    };
-    let rtv = unsafe {
-        let mut rt = None;
-        gpu.device
-            .CreateTexture2D(&rt_desc, None, Some(&mut rt))
-            .expect("rt tex");
-        let mut rtv = None;
-        gpu.device
-            .CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv))
-            .expect("rtv");
-        rtv.expect("rtv")
-    };
+    let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&cursor_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _cold = execute_scene_with_transition(
         &mut gpu,
@@ -360,32 +361,7 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
         max_logical_width: None,
         ellipsis: false,
     });
-    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
-        Width: w,
-        Height: h,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
-        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
-    };
-    let rtv = unsafe {
-        let mut rt = None;
-        gpu.device
-            .CreateTexture2D(&rt_desc, None, Some(&mut rt))
-            .expect("rt tex");
-        let mut rtv = None;
-        gpu.device
-            .CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv))
-            .expect("rtv");
-        rtv.expect("rtv")
-    };
+    let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&curr_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _ = execute_scene_with_transition(
         &mut gpu,
@@ -421,7 +397,7 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
 
 #[test]
 fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
-    assert_eq!(core::mem::size_of::<crate::device::SceneGlobalsCpu>(), 96);
+    assert_eq!(core::mem::size_of::<crate::device::SceneGlobalsCpu>(), 112);
 
     let (w, h) = (480u32, 320u32);
     let scale = ScaleFactor::new(1.0);
@@ -530,30 +506,7 @@ fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
         max_logical_width: None,
         ellipsis: false,
     });
-    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
-        Width: w,
-        Height: h,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
-        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
-    };
-    let rtv = unsafe {
-        let mut rt = None;
-        gpu.device.CreateTexture2D(&rt_desc, None, Some(&mut rt)).expect("rt");
-        let mut rtv = None;
-        gpu.device
-            .CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv))
-            .expect("rtv");
-        rtv.expect("rtv")
-    };
+    let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&pulse_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _cold = execute_scene_with_transition(
         &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &pulse_scene, &batches, w, h,
@@ -564,4 +517,82 @@ fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
     )
     .expect("steady");
     assert_eq!(dc_steady, 3, "v0.9 Liquid Optics + Reveal + ClickPulse must stay strictly 3 DrawCalls");
+}
+
+#[test]
+fn v092_optical_params_contrast_saturation_refraction_zero_reblur_warp() {
+    let (w, h) = (360u32, 240u32);
+    let scale = ScaleFactor::new(1.0);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+    let card_rect = Rect::<PhysicalPx>::from_xywh(60.0, 40.0, 240.0, 160.0);
+
+    let mut neutral = SceneBackdrop {
+        base_top: Color::from_rgba8(70, 110, 150, 255),
+        base_bottom: Color::from_rgba8(48, 80, 118, 255),
+        orb_a: Color::from_rgba8(90, 195, 245, 210),
+        orb_b: Color::from_rgba8(180, 145, 240, 190),
+        orb_c: Color::from_rgba8(42, 74, 112, 240),
+        blur_radius_px: 18.0,
+        grain_strength: 0.0,
+        window_opacity: 1.0,
+        saturation_boost: 1.0,
+        refraction_scale: 0.0,
+        contrast_boost: 1.0,
+        ..Default::default()
+    };
+    let mut boosted = neutral.clone();
+    boosted.saturation_boost = 1.55;
+    boosted.refraction_scale = 1.60;
+    boosted.contrast_boost = 1.45;
+
+    let mut s_neutral = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(neutral.clone()),
+        ..Default::default()
+    };
+    s_neutral.sdf_rects.push(SdfRectPrimitive {
+        layer: PaintLayer::Base,
+        rect: card_rect,
+        clip,
+        radii: Corners::all(LogicalPx(12.0)).to_physical_clamped(scale, card_rect),
+        fill_top: Color::from_rgba8(24, 34, 48, 120),
+        fill_bottom: Color::from_rgba8(20, 30, 44, 128),
+        glass_strength: 0.92,
+        specular_rim: 0.30,
+        ..Default::default()
+    });
+    let mut s_boosted = s_neutral.clone();
+    s_boosted.backdrop = Some(boosted);
+
+    let px_neutral = render_headless_rgba8(&s_neutral, w, h, scale, true).expect("neutral");
+    let px_boosted = render_headless_rgba8(&s_boosted, w, h, scale, true).expect("boosted");
+    assert_ne!(px_neutral, px_boosted, "optical_params must visibly alter rendered pixels");
+
+    // Top specular rim at y=40 scales with refraction_scale (0.0 -> off, 1.60 -> crisp highlight)
+    let rim_neutral = sample_luma(&px_neutral, w, 180, 40);
+    let rim_boosted = sample_luma(&px_boosted, w, 180, 40);
+    assert!(
+        rim_boosted > rim_neutral + 15.0,
+        "refraction_scale must scale top glass specular rim (neutral={rim_neutral:.1}, boosted={rim_boosted:.1})"
+    );
+
+    // Changing saturation/contrast/refraction must hit blur cache (0 recomputes, strictly 2 DC without text)
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
+    let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
+    let mut batches = CompiledFrameBatches::default();
+    let rtv = make_rtv(&gpu.device, w, h);
+    batches.compile(&s_neutral, scale, 1, &gpu, &mut atlas, &mut text_engine);
+    let _ = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut backdrop_cache, &s_neutral, &batches, w, h)
+        .expect("cold");
+    assert_eq!(backdrop_cache.recompute_count(), 1);
+    neutral.saturation_boost = 1.65;
+    neutral.contrast_boost = 1.40;
+    neutral.refraction_scale = 1.80;
+    s_neutral.backdrop = Some(neutral);
+    let dc = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut backdrop_cache, &s_neutral, &batches, w, h)
+        .expect("tuned optical");
+    assert_eq!(backdrop_cache.recompute_count(), 1, "Live optical tuning must NOT trigger reblur");
+    assert_eq!(dc, 2);
 }

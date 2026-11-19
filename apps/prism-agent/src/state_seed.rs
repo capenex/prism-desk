@@ -39,7 +39,7 @@ pub const ACT_SETTINGS_CLEAR_KEY: u32 = 53;
 pub const ACT_SETTINGS_PROVIDER_CYCLE: u32 = 54;
 pub const ACT_DISMISS_TOAST: u32 = 60;
 
-/// 外观弹出浮窗统一 Action Tag 映射（连续占用 `70..134`，零冲突）
+/// 外观弹出浮窗统一 Action Tag 映射（连续预留 `70..166`，与 `ACT_FILE_ROW_BASE` 零冲突）
 pub const APPEARANCE_ACTIONS: AppearanceActions = AppearanceActions::from_base(70);
 
 pub const ACT_FILE_ROW_BASE: u32 = 10_000;

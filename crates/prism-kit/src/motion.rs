@@ -1,7 +1,8 @@
 //! 纯 GPU 按需动效与主题托管引擎（二阶临界阻尼弹簧 + 460ms HLSL 径向波纹 + `ThemeEngine`）
 
 use crate::theme::{
-    DesignTheme, GlassTier, LiuliPalette, StylePreset, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+    apply_visual_tuning, DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning,
+    MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
 };
 use prism_core::{SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
 use prism_math::{Color, PhysicalPx, Point};
@@ -222,6 +223,7 @@ impl ThemeRippleState {
 pub struct ThemeEngine {
     preset: StylePreset,
     blur_override: Option<f32>,
+    tuning: VisualTuning,
     last_liuli_palette: LiuliPalette,
     last_liuli_tier: GlassTier,
     cached_theme: DesignTheme,
@@ -242,10 +244,13 @@ impl ThemeEngine {
             StylePreset::Liuli { palette, tier } => (palette, tier),
             _ => (LiuliPalette::TwilightInk, GlassTier::Balanced),
         };
-        let cached_theme = preset.resolve(None);
+        let tuning = VisualTuning::default();
+        let mut cached_theme = preset.resolve(None);
+        apply_visual_tuning(&mut cached_theme, tuning);
         Self {
             preset,
             blur_override: None,
+            tuning,
             last_liuli_palette,
             last_liuli_tier,
             cached_theme,
@@ -255,14 +260,52 @@ impl ThemeEngine {
         }
     }
 
-    #[inline]
-    pub const fn preset(&self) -> StylePreset {
-        self.preset
+    fn rebuild_theme(&mut self) {
+        let mut theme = self.preset.resolve(self.blur_override);
+        apply_visual_tuning(&mut theme, self.tuning);
+        self.cached_theme = theme;
     }
 
     #[inline]
-    pub const fn blur_override(&self) -> Option<f32> {
-        self.blur_override
+    pub const fn preset(&self) -> StylePreset { self.preset }
+
+    #[inline]
+    pub const fn blur_override(&self) -> Option<f32> { self.blur_override }
+
+    #[inline]
+    pub const fn tuning(&self) -> VisualTuning { self.tuning }
+
+    pub fn set_tuning(&mut self, tuning: VisualTuning) {
+        self.tuning = tuning.clamped();
+        self.rebuild_theme();
+    }
+
+    pub fn step_contrast(&mut self, delta: f32) {
+        self.set_tuning(VisualTuning { contrast: self.tuning.contrast + delta, ..self.tuning });
+    }
+
+    pub fn step_saturation(&mut self, delta: f32) {
+        self.set_tuning(VisualTuning { saturation: self.tuning.saturation + delta, ..self.tuning });
+    }
+
+    pub fn step_panel_opacity(&mut self, delta: f32) {
+        self.set_tuning(VisualTuning { panel_opacity: self.tuning.panel_opacity + delta, ..self.tuning });
+    }
+
+    pub fn step_text_contrast(&mut self, delta: f32) {
+        self.set_tuning(VisualTuning { text_contrast: self.tuning.text_contrast + delta, ..self.tuning });
+    }
+
+    pub fn step_edge_refraction(&mut self, delta: f32) {
+        self.set_tuning(VisualTuning { edge_refraction: self.tuning.edge_refraction + delta, ..self.tuning });
+    }
+
+    pub fn reset_tuning(&mut self) {
+        self.set_tuning(VisualTuning::default());
+    }
+
+    pub fn tuning_copy_text(&self) -> String {
+        self.tuning.format_summary_string(self.preset, self.effective_blur_px())
     }
 
     /// 绑定自定义本地壁纸槽位（传 `None` 时自动清空）
@@ -329,7 +372,7 @@ impl ThemeEngine {
             self.last_liuli_tier = tier;
         }
         self.preset = next;
-        self.cached_theme = self.preset.resolve(self.blur_override);
+        self.rebuild_theme();
         if changed {
             if let Some(pt) = origin {
                 self.ripple.trigger(pt, self.cached_theme.semantic.accent);
@@ -356,10 +399,10 @@ impl ThemeEngine {
         self.last_liuli_tier = tier;
         self.blur_override = None;
         self.preset = StylePreset::Liuli { palette, tier };
-        self.cached_theme = self.preset.resolve(None);
+        self.rebuild_theme();
     }
 
-    /// 独立微调琉璃高斯模糊半径（钳制在 `10..=36px`；若当前为纯色则自动切回琉璃模式）
+    /// 独立微调琉璃高斯模糊半径（钳制在 `6..=36px`；若当前为纯色则自动切回琉璃模式）
     pub fn set_blur(&mut self, px: f32) {
         let clamped = px.clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX);
         self.blur_override = Some(clamped);
@@ -369,7 +412,7 @@ impl ThemeEngine {
                 tier: self.last_liuli_tier,
             };
         }
-        self.cached_theme = self.preset.resolve(self.blur_override);
+        self.rebuild_theme();
     }
 
     /// 按增量步进调节模糊半径（适合外观面板 `−` / `+` 按钮）

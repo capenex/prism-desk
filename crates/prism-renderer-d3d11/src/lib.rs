@@ -345,6 +345,19 @@ pub(crate) fn execute_passes_on_rtv(
         _ => ([0.0; 4], [0.0; 4]),
     };
 
+    let optical_params = scene
+        .backdrop
+        .as_ref()
+        .map(|b| {
+            [
+                b.saturation_boost.clamp(0.70, 1.80),
+                b.refraction_scale.clamp(0.0, 2.0),
+                b.contrast_boost.clamp(0.70, 1.60),
+                0.0,
+            ]
+        })
+        .unwrap_or([1.0, 1.0, 1.0, 0.0]);
+
     let globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
         window_corner_radius: scene.window_corner_clip_px,
@@ -354,6 +367,7 @@ pub(crate) fn execute_passes_on_rtv(
         cursor_params,
         click_pulse_params,
         click_pulse_color,
+        optical_params,
     };
     gpu.upload_globals(&globals)?;
     gpu.upload_sdf_instances(&batches.all_sdf)?;

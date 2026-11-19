@@ -15,7 +15,7 @@ use prism_core::{
 };
 use prism_kit::modal::modal_view;
 use prism_kit::recipes::{
-    appearance_popover_sliding, ghost_button, ghost_icon_button, primary_button, secondary_button,
+    appearance_popover_tabbed, ghost_button, ghost_icon_button, primary_button, secondary_button,
 };
 use prism_kit::theme::DesignTheme;
 use prism_kit::toast::toast_stack_view;
@@ -247,10 +247,12 @@ pub fn build_overlays(
 
     if state.popover_open || state.animator.popover_visible() {
         out.push(
-            appearance_popover_sliding(
+            appearance_popover_tabbed(
                 ctx,
                 &state.theme_engine,
                 state.animator.popover_t(),
+                state.appearance_tab,
+                state.animator.appearance_tab_slide.value(),
                 state.animator.tier_tab_slide.value(),
                 &APPEARANCE_ACTIONS,
             )

@@ -37,6 +37,12 @@ pub struct SceneBackdrop {
     pub blur_radius_px: f32,
     pub grain_strength: f32,
     pub window_opacity: f32,
+    /// 实时光学色彩饱和提纯倍率（默认 `1.28`，范围 `0.70..=1.80`）
+    pub saturation_boost: f32,
+    /// 实时光学边缘凸透镜折射 / 色散 / 高光与追光倍率（默认 `1.20`，范围 `0.0..=2.0`）
+    pub refraction_scale: f32,
+    /// 实时光学底图与磨砂玻璃微对比度倍率（默认 `1.18`，范围 `0.70..=1.60`）
+    pub contrast_boost: f32,
     pub wallpaper_bytes: Option<Arc<[u8]>>,
     pub wallpaper_key: u64,
 }
@@ -59,6 +65,9 @@ impl PartialEq for SceneBackdrop {
             && self.blur_radius_px == other.blur_radius_px
             && self.grain_strength == other.grain_strength
             && self.window_opacity == other.window_opacity
+            && self.saturation_boost == other.saturation_boost
+            && self.refraction_scale == other.refraction_scale
+            && self.contrast_boost == other.contrast_boost
             && self.wallpaper_key == other.wallpaper_key
             && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
     }
@@ -75,6 +84,9 @@ impl Default for SceneBackdrop {
             blur_radius_px: 22.0,
             grain_strength: 0.35,
             window_opacity: 0.96,
+            saturation_boost: 1.28,
+            refraction_scale: 1.20,
+            contrast_boost: 1.18,
             wallpaper_bytes: None,
             wallpaper_key: 0,
         }
