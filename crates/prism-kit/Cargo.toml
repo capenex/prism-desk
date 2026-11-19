@@ -11,3 +11,6 @@ crate-type = ["rlib"]
 [dependencies]
 prism-math.workspace = true
 prism-core.workspace = true
+
+[dev-dependencies]
+prism-renderer-d3d11.workspace = true

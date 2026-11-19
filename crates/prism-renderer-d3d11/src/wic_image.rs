@@ -3,7 +3,7 @@
 //! 原生支持 PNG / JPEG / WebP / BMP / ICO（首帧）解码、高质量缩放与 `Premultiplied RGBA8` 转换，
 //! 零第三方图像解码 crate、零 C/C++ 外部 DLL，并兼容 STA / MTA 任意调用线程。
 
-use crate::stage1_contract::{sanitize_bitmap_atlas_key, DecodedPremulImage};
+use crate::stage1_contract::{sanitize_bitmap_atlas_key, DecodedPremulImage, ImageFit};
 use std::fmt;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Imaging::{
     GUID_WICPixelFormat32bppPRGBA, IWICBitmapDecoder, IWICBitmapScaler, IWICBitmapSource,
     IWICFormatConverter, IWICImagingFactory, WICBitmapDitherTypeNone,
     WICBitmapInterpolationModeFant, WICBitmapInterpolationModeHighQualityCubic,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -128,6 +128,15 @@ enum PremulChannelOrder {
 
 /// 为图像内容与可选缩放目标尺寸计算稳定的 63-bit 图集缓存键（高位 Bit 63 恒为 `0`，绝不与字形键碰撞）。
 pub fn compute_image_atlas_key(bytes: &[u8], target_size: Option<(u32, u32)>) -> u64 {
+    compute_image_atlas_key_with_fit(bytes, target_size, ImageFit::Fill)
+}
+
+/// 为图像内容、可选缩放目标尺寸与 [`ImageFit`] 计算稳定的 63-bit 图集缓存键（`Fill` 与 [`compute_image_atlas_key`] 完全同键）。
+pub fn compute_image_atlas_key_with_fit(
+    bytes: &[u8],
+    target_size: Option<(u32, u32)>,
+    fit: ImageFit,
+) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
     for &b in bytes {
         h ^= b as u64;
@@ -138,6 +147,16 @@ pub fn compute_image_atlas_key(bytes: &[u8], target_size: Option<(u32, u32)>) ->
     h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 31;
+    let fit_salt = match fit {
+        ImageFit::Fill => 0u64,
+        ImageFit::Contain => 0x517C_C1B7_2722_0A95,
+        ImageFit::Cover => 0x9E37_79B9_7F4A_7C15,
+    };
+    if fit_salt != 0 {
+        h ^= fit_salt;
+        h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 31;
+    }
     sanitize_bitmap_atlas_key(h)
 }
 
@@ -149,13 +168,22 @@ pub fn decode_image_bytes(
     bytes: &[u8],
     target_size: Option<(u32, u32)>,
 ) -> Result<DecodedPremulImage, WicDecodeError> {
+    decode_image_bytes_with_fit(bytes, target_size, ImageFit::Fill)
+}
+
+/// 从内存字节流按指定 [`ImageFit`] 解码图像（`Contain` 等比内接缩放、`Cover` 等比覆盖后居中裁切、`Fill` 铺满缩放）。
+pub fn decode_image_bytes_with_fit(
+    bytes: &[u8],
+    target_size: Option<(u32, u32)>,
+    fit: ImageFit,
+) -> Result<DecodedPremulImage, WicDecodeError> {
     if bytes.is_empty() {
         return Err(WicDecodeError::EmptyInput);
     }
     validate_target_size(target_size)?;
 
     let _com = ScopedComGuard::acquire()?;
-    decode_bytes_inner(bytes, target_size)
+    decode_bytes_inner(bytes, target_size, fit)
 }
 
 /// 从磁盘文件路径解码图像（原生支持 PNG / JPEG / WebP / BMP / ICO 首帧），返回标准 `Premultiplied RGBA8`。
@@ -215,6 +243,7 @@ fn create_wic_factory() -> Result<IWICImagingFactory, WicDecodeError> {
 fn decode_bytes_inner(
     bytes: &[u8],
     target_size: Option<(u32, u32)>,
+    fit: ImageFit,
 ) -> Result<DecodedPremulImage, WicDecodeError> {
     let factory = create_wic_factory()?;
     let stream = unsafe {
@@ -232,7 +261,7 @@ fn decode_bytes_inner(
             .CreateDecoderFromStream(&stream, core::ptr::null(), WICDecodeMetadataCacheOnDemand)
             .map_err(|e| WicDecodeError::DecodeFailed(format!("CreateDecoderFromStream: {e}")))?
     };
-    decode_first_frame(&factory, &decoder, target_size)
+    decode_first_frame(&factory, &decoder, target_size, fit)
 }
 
 /// 独立内部函数确保所有 WIC COM 接口在 `_com: ScopedComGuard` 析构前完整释放。
@@ -251,13 +280,59 @@ fn decode_file_inner(
             )
             .map_err(|e| WicDecodeError::DecodeFailed(format!("CreateDecoderFromFilename: {e}")))?
     };
-    decode_first_frame(&factory, &decoder, target_size)
+    decode_first_frame(&factory, &decoder, target_size, ImageFit::Fill)
+}
+
+fn plan_wic_scale_and_crop(
+    src_w: u32,
+    src_h: u32,
+    target_size: Option<(u32, u32)>,
+    fit: ImageFit,
+) -> ((u32, u32), Option<WICRect>, (u32, u32)) {
+    let Some((tw, th)) = target_size else {
+        return ((src_w, src_h), None, (src_w, src_h));
+    };
+    match fit {
+        ImageFit::Fill => ((tw, th), None, (tw, th)),
+        ImageFit::Contain => {
+            let scale = (tw as f64 / src_w as f64).min(th as f64 / src_h as f64);
+            let fit_w = ((src_w as f64 * scale).round() as u32).clamp(1, tw);
+            let fit_h = ((src_h as f64 * scale).round() as u32).clamp(1, th);
+            ((fit_w, fit_h), None, (fit_w, fit_h))
+        }
+        ImageFit::Cover => {
+            let scale = (tw as f64 / src_w as f64).max(th as f64 / src_h as f64);
+            let sw_f = (src_w as f64 * scale).round();
+            let sh_f = (src_h as f64 * scale).round();
+            if sw_f.is_finite()
+                && sh_f.is_finite()
+                && sw_f <= MAX_DECODE_DIMENSION_PX as f64
+                && sh_f <= MAX_DECODE_DIMENSION_PX as f64
+            {
+                let scaled_w = (sw_f as u32).max(tw);
+                let scaled_h = (sh_f as u32).max(th);
+                let crop_x = ((scaled_w - tw) / 2) as i32;
+                let crop_y = ((scaled_h - th) / 2) as i32;
+                let rect = WICRect {
+                    X: crop_x,
+                    Y: crop_y,
+                    Width: tw as i32,
+                    Height: th as i32,
+                };
+                ((scaled_w, scaled_h), Some(rect), (tw, th))
+            } else {
+                // 极端长宽比安全兜底：保持原图尺寸解码，由下游图集 UV 裁切完成 Cover
+                ((src_w, src_h), None, (src_w, src_h))
+            }
+        }
+    }
 }
 
 fn decode_first_frame(
     factory: &IWICImagingFactory,
     decoder: &IWICBitmapDecoder,
     target_size: Option<(u32, u32)>,
+    fit: ImageFit,
 ) -> Result<DecodedPremulImage, WicDecodeError> {
     let frame = unsafe {
         decoder
@@ -283,14 +358,15 @@ fn decode_first_frame(
         });
     }
 
-    let (out_w, out_h) = target_size.unwrap_or((src_w, src_h));
+    let ((scale_w, scale_h), crop_rect, (out_w, out_h)) =
+        plan_wic_scale_and_crop(src_w, src_h, target_size, fit);
     let frame_source: IWICBitmapSource = frame
         .cast()
         .map_err(|e| WicDecodeError::DecodeFailed(format!("Cast IWICBitmapSource: {e}")))?;
 
     // 优先先转为预乘空间（消除 Straight Alpha 全透明像素中的脏 RGB 在三次插值缩放时向边缘渗透产生黑边/彩边），
     // 再按需执行高质量缩放；若特定格式下预乘后缩放不被接受，则安全回退为“先缩放后转预乘”。
-    let (final_source, channel_order) = if (out_w, out_h) == (src_w, src_h) {
+    let (final_source, channel_order) = if (scale_w, scale_h) == (src_w, src_h) {
         let (conv, order) = convert_to_premul(factory, &frame_source)?;
         let src: IWICBitmapSource = conv
             .cast()
@@ -302,7 +378,7 @@ fn decode_first_frame(
                 let pre_src: IWICBitmapSource = pre_conv.cast().map_err(|e| {
                     WicDecodeError::FormatConvertFailed(format!("Cast converter: {e}"))
                 })?;
-                match scale_bitmap_source(factory, &pre_src, out_w, out_h) {
+                match scale_bitmap_source(factory, &pre_src, scale_w, scale_h) {
                     Ok(scaler) => {
                         let scaled_src: IWICBitmapSource = scaler.cast().map_err(|e| {
                             WicDecodeError::ScaleFailed(format!("Cast scaler: {e}"))
@@ -310,7 +386,7 @@ fn decode_first_frame(
                         (scaled_src, order)
                     }
                     Err(_) => {
-                        let scaler = scale_bitmap_source(factory, &frame_source, out_w, out_h)?;
+                        let scaler = scale_bitmap_source(factory, &frame_source, scale_w, scale_h)?;
                         let scaled_raw: IWICBitmapSource = scaler.cast().map_err(|e| {
                             WicDecodeError::ScaleFailed(format!("Cast fallback scaler: {e}"))
                         })?;
@@ -325,7 +401,7 @@ fn decode_first_frame(
                 }
             }
             Err(_) => {
-                let scaler = scale_bitmap_source(factory, &frame_source, out_w, out_h)?;
+                let scaler = scale_bitmap_source(factory, &frame_source, scale_w, scale_h)?;
                 let scaled_raw: IWICBitmapSource = scaler
                     .cast()
                     .map_err(|e| WicDecodeError::ScaleFailed(format!("Cast scaler: {e}")))?;
@@ -353,9 +429,12 @@ fn decode_first_frame(
             })?;
 
     let mut buf = vec![0u8; total_bytes];
+    let crop_ptr = crop_rect
+        .as_ref()
+        .map_or(core::ptr::null(), |r| r as *const WICRect);
     unsafe {
         final_source
-            .CopyPixels(core::ptr::null(), stride, &mut buf)
+            .CopyPixels(crop_ptr, stride, &mut buf)
             .map_err(|e| WicDecodeError::CopyPixelsFailed(e.to_string()))?;
     }
 
@@ -483,228 +562,5 @@ fn scale_bitmap_source(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::stage1_contract::GLYPH_ATLAS_NAMESPACE_BIT;
-    use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
-
-    /// 构造内存合法 PNG（含全透明脏 RGB 像素、半透明彩色像素、全不透明彩色像素）
-    fn build_test_rgba_png(width: u32, height: u32) -> Vec<u8> {
-        let mut raw = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
-            for x in 0..width {
-                let px = match (x % 4, y % 2) {
-                    // 全透明但 Straight RGB 全满（专门检测缩放与转预乘是否杜绝脏色彩渗漏）
-                    (0, 0) => [255u8, 0, 255, 0],
-                    // 半透明珊瑚橙 (200, 100, 50, 128) -> 预乘约 (100, 50, 25, 128)
-                    (1, 0) => [200, 100, 50, 128],
-                    // 半透明青蓝 (40, 180, 240, 192) -> 预乘约 (30, 136, 181, 192)
-                    (2, 0) => [40, 180, 240, 192],
-                    // 全不透明亮蓝
-                    (3, 0) => [30, 144, 255, 255],
-                    // 低透明度白 (255, 255, 255, 64)
-                    (_, 1) => [255, 255, 255, 64],
-                    _ => [0, 0, 0, 0],
-                };
-                raw.extend_from_slice(&px);
-            }
-        }
-
-        let mut png_bytes = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut png_bytes, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().expect("write png header");
-            writer.write_image_data(&raw).expect("write png data");
-        }
-        png_bytes
-    }
-
-    /// 构造内存合法 32-bit BGRA BMP（含 `BITMAPV4HEADER` Alpha 通道掩码，自顶向下负高度存储）
-    fn build_test_32bpp_bmp(width: u32, height: u32) -> Vec<u8> {
-        let pixel_bytes = (width * height * 4) as u32;
-        let header_size = 108u32; // BITMAPV4HEADER
-        let offset = 14u32 + header_size;
-        let file_size = offset + pixel_bytes;
-
-        let mut bmp = Vec::with_capacity(file_size as usize);
-        // BITMAPFILEHEADER (14 bytes)
-        bmp.extend_from_slice(b"BM");
-        bmp.extend_from_slice(&file_size.to_le_bytes());
-        bmp.extend_from_slice(&0u16.to_le_bytes());
-        bmp.extend_from_slice(&0u16.to_le_bytes());
-        bmp.extend_from_slice(&offset.to_le_bytes());
-
-        // BITMAPV4HEADER (108 bytes)
-        bmp.extend_from_slice(&header_size.to_le_bytes());
-        bmp.extend_from_slice(&(width as i32).to_le_bytes());
-        bmp.extend_from_slice(&(-(height as i32)).to_le_bytes()); // top-down DIB
-        bmp.extend_from_slice(&1u16.to_le_bytes()); // planes
-        bmp.extend_from_slice(&32u16.to_le_bytes()); // 32 bpp
-        bmp.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
-        bmp.extend_from_slice(&pixel_bytes.to_le_bytes());
-        bmp.extend_from_slice(&2835u32.to_le_bytes()); // X ppm
-        bmp.extend_from_slice(&2835u32.to_le_bytes()); // Y ppm
-        bmp.extend_from_slice(&0u32.to_le_bytes());
-        bmp.extend_from_slice(&0u32.to_le_bytes());
-        bmp.extend_from_slice(&0x00FF_0000u32.to_le_bytes()); // Red mask (BGRA in memory -> [B,G,R,A])
-        bmp.extend_from_slice(&0x0000_FF00u32.to_le_bytes()); // Green mask
-        bmp.extend_from_slice(&0x0000_00FFu32.to_le_bytes()); // Blue mask
-        bmp.extend_from_slice(&0xFF00_0000u32.to_le_bytes()); // Alpha mask
-        bmp.extend_from_slice(&0x7352_4742u32.to_le_bytes()); // LCS_sRGB ('sRGB')
-        bmp.extend_from_slice(&[0u8; 48]); // Endpoints + Gamma
-
-        for y in 0..height {
-            for x in 0..width {
-                let (r, g, b, a) = if (x + y) % 2 == 0 {
-                    (220u8, 80u8, 40u8, 128u8)
-                } else {
-                    (20u8, 160u8, 90u8, 255u8)
-                };
-                bmp.extend_from_slice(&[b, g, r, a]);
-            }
-        }
-        bmp
-    }
-
-    /// 构造内存合法 ICO 文件（内嵌 PNG 帧）以验证 ICO 首帧解码路径
-    fn build_test_ico_from_png(png_bytes: &[u8], width: u8, height: u8) -> Vec<u8> {
-        let mut ico = Vec::with_capacity(22 + png_bytes.len());
-        // ICONDIR (6 bytes)
-        ico.extend_from_slice(&0u16.to_le_bytes()); // reserved
-        ico.extend_from_slice(&1u16.to_le_bytes()); // type = 1 (ICO)
-        ico.extend_from_slice(&1u16.to_le_bytes()); // count = 1
-        // ICONDIRENTRY (16 bytes)
-        ico.push(width);
-        ico.push(height);
-        ico.push(0); // palette
-        ico.push(0); // reserved
-        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
-        ico.extend_from_slice(&32u16.to_le_bytes()); // bpp
-        ico.extend_from_slice(&(png_bytes.len() as u32).to_le_bytes());
-        ico.extend_from_slice(&22u32.to_le_bytes()); // offset
-        ico.extend_from_slice(png_bytes);
-        ico
-    }
-
-    #[test]
-    fn decode_png_premultiplied_channels_and_high_quality_scaling() {
-        let png = build_test_rgba_png(8, 6);
-        let decoded = decode_image_bytes(&png, None).expect("decode valid RGBA PNG");
-        assert_eq!(decoded.width_px, 8);
-        assert_eq!(decoded.height_px, 6);
-        assert!(decoded.check_premultiplied_invariant());
-
-        // Pixel (0, 0) was [255, 0, 255, 0] -> premultiplied MUST be [0, 0, 0, 0]
-        assert_eq!(&decoded.premul_rgba8[0..4], &[0, 0, 0, 0]);
-
-        // Pixel (1, 0) was [200, 100, 50, 128] -> premultiplied ~ [100, 50, 25, 128]
-        let p1 = &decoded.premul_rgba8[4..8];
-        assert_eq!(p1[3], 128);
-        assert!((p1[0] as i16 - 100).abs() <= 1, "unexpected R_pm: {p1:?}");
-        assert!((p1[1] as i16 - 50).abs() <= 1, "unexpected G_pm: {p1:?}");
-        assert!((p1[2] as i16 - 25).abs() <= 1, "unexpected B_pm: {p1:?}");
-
-        // Pixel (3, 0) was [30, 144, 255, 255] -> exact [30, 144, 255, 255]
-        assert_eq!(&decoded.premul_rgba8[12..16], &[30, 144, 255, 255]);
-
-        // Upscale (HighQualityCubic) & Downscale verification
-        let upscaled = decode_image_bytes(&png, Some((29, 21))).expect("upscale PNG");
-        assert_eq!(upscaled.width_px, 29);
-        assert_eq!(upscaled.height_px, 21);
-        assert!(upscaled.check_premultiplied_invariant());
-
-        let downscaled = decode_image_bytes(&png, Some((3, 2))).expect("downscale PNG");
-        assert_eq!(downscaled.width_px, 3);
-        assert_eq!(downscaled.height_px, 2);
-        assert!(downscaled.check_premultiplied_invariant());
-    }
-
-    #[test]
-    fn decode_bmp_ico_and_file_roundtrip() {
-        let bmp = build_test_32bpp_bmp(6, 4);
-        let decoded_bmp = decode_image_bytes(&bmp, None).expect("decode 32bpp BMP");
-        assert_eq!(decoded_bmp.width_px, 6);
-        assert_eq!(decoded_bmp.height_px, 4);
-        assert!(decoded_bmp.check_premultiplied_invariant());
-
-        // Pixel (0,0) Straight (220, 80, 40, 128) -> Premul ~ (110, 40, 20, 128)
-        let px0 = &decoded_bmp.premul_rgba8[0..4];
-        assert_eq!(px0[3], 128);
-        assert!((px0[0] as i16 - 110).abs() <= 1, "BMP R_pm mismatch: {px0:?}");
-        assert!((px0[1] as i16 - 40).abs() <= 1, "BMP G_pm mismatch: {px0:?}");
-        assert!((px0[2] as i16 - 20).abs() <= 1, "BMP B_pm mismatch: {px0:?}");
-
-        // ICO wrapping PNG frame + scaling
-        let png = build_test_rgba_png(16, 16);
-        let ico = build_test_ico_from_png(&png, 16, 16);
-        let decoded_ico = decode_image_bytes(&ico, Some((24, 24))).expect("decode ICO @ 1.5x");
-        assert_eq!((decoded_ico.width_px, decoded_ico.height_px), (24, 24));
-        assert!(decoded_ico.check_premultiplied_invariant());
-
-        // File-based decode test in temp_dir
-        let tmp_path = std::env::temp_dir().join(format!(
-            "prism_wic_test_{}_{}.png",
-            std::process::id(),
-            compute_image_atlas_key(&png, None)
-        ));
-        std::fs::write(&tmp_path, &png).expect("write temp png");
-        let file_res = decode_image_file(&tmp_path, Some((12, 9)));
-        let _ = std::fs::remove_file(&tmp_path);
-
-        let file_img = file_res.expect("decode_image_file must succeed");
-        assert_eq!((file_img.width_px, file_img.height_px), (12, 9));
-        assert!(file_img.check_premultiplied_invariant());
-
-        // Atlas cache key namespace bit check
-        let k1 = compute_image_atlas_key(&png, Some((16, 16)));
-        let k2 = compute_image_atlas_key(&png, Some((24, 24)));
-        assert_ne!(k1, k2);
-        assert_eq!(k1 & GLYPH_ATLAS_NAMESPACE_BIT, 0);
-    }
-
-    #[test]
-    fn corrupted_inputs_and_sta_thread_never_panic() {
-        assert_eq!(
-            decode_image_bytes(&[], None),
-            Err(WicDecodeError::EmptyInput)
-        );
-        assert!(decode_image_bytes(b"not an image at all", None).is_err());
-        assert!(decode_image_bytes(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00], None).is_err());
-
-        let valid_png = build_test_rgba_png(4, 4);
-        assert!(matches!(
-            decode_image_bytes(&valid_png, Some((0, 16))),
-            Err(WicDecodeError::InvalidDimensions { width: 0, height: 16 })
-        ));
-        assert!(matches!(
-            decode_image_bytes(&valid_png, Some((16, 0))),
-            Err(WicDecodeError::InvalidDimensions { width: 16, height: 0 })
-        ));
-        assert!(matches!(
-            decode_image_bytes(&valid_png, Some((MAX_DECODE_DIMENSION_PX + 1, 16))),
-            Err(WicDecodeError::InvalidDimensions { .. })
-        ));
-        assert!(decode_image_file(Path::new(""), None).is_err());
-        assert!(decode_image_file(Path::new("Z:\\__nonexistent_prism_wic_file__.png"), None).is_err());
-
-        // Verify STA thread compatibility (simulating Win32 UI thread where STA is already active -> RPC_E_CHANGED_MODE)
-        let png_for_sta = valid_png.clone();
-        let sta_join = std::thread::spawn(move || {
-            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            assert!(hr == S_OK || hr == S_FALSE);
-            let res = decode_image_bytes(&png_for_sta, Some((8, 8)));
-            unsafe {
-                CoUninitialize();
-            }
-            res
-        })
-        .join()
-        .expect("STA thread must not panic");
-
-        let sta_img = sta_join.expect("WIC decode on STA thread must succeed cleanly");
-        assert_eq!((sta_img.width_px, sta_img.height_px), (8, 8));
-        assert!(sta_img.check_premultiplied_invariant());
-    }
-}
+#[path = "wic_image_tests.rs"]
+mod tests;

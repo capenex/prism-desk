@@ -161,6 +161,8 @@ fn f12_high_frequency_churn_and_atlas_overflow_keep_glyphs_rock_solid() {
             dst_rect: Rect::<PhysicalPx>::from_xywh(1400.0, 600.0, 64.0, 64.0),
             clip,
             color_pm: [1.0; 4],
+            corner_radius_px: 0.0,
+            fit: ImageFit::Fill,
             source: BitmapSourceData::RawRgba8 {
                 width_px: 256,
                 height_px: 256,
@@ -301,6 +303,8 @@ fn stage1_end_to_end_batcher_draw_calls_and_atlas_sla() {
         dst_rect: Rect::<PhysicalPx>::from_xywh(24.0, 72.0, 24.0, 24.0),
         clip,
         color_pm: [1.0; 4],
+        corner_radius_px: 0.0,
+        fit: ImageFit::Fill,
         source: BitmapSourceData::EncodedBytes {
             bytes: bmp_bytes.into(),
             target_size_px: Some((24, 24)),
@@ -312,6 +316,8 @@ fn stage1_end_to_end_batcher_draw_calls_and_atlas_sla() {
         dst_rect: Rect::<PhysicalPx>::from_xywh(60.0, 68.0, 32.0, 32.0),
         clip,
         color_pm: [1.0; 4],
+        corner_radius_px: 0.0,
+        fit: ImageFit::Fill,
         source: BitmapSourceData::InlineSvg {
             svg_xml: svg_xml.into(),
             spec: svg_spec,
@@ -498,4 +504,91 @@ fn dcomp_swapchain_resize_storm_and_warp_toggle_zero_spurious_device_rebuilds() 
 
         let _ = DestroyWindow(hwnd);
     }
+}
+
+#[test]
+fn bitmap_corner_radius_sdf_clip_and_image_fit_gpu_pixels() {
+    // 构造 90x30 (3:1) 左红 / 中绿 / 右蓝 纯色测试图
+    let (src_w, src_h) = (90u32, 30u32);
+    let mut raw = Vec::with_capacity((src_w * src_h * 4) as usize);
+    for _y in 0..src_h {
+        for x in 0..src_w {
+            let px = if x < 30 {
+                [240u8, 40, 40, 255]
+            } else if x < 60 {
+                [30u8, 210, 90, 255]
+            } else {
+                [40u8, 120, 245, 255]
+            };
+            raw.extend_from_slice(&px);
+        }
+    }
+    let raw_arc: std::sync::Arc<[u8]> = raw.into();
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, 220.0, 100.0);
+
+    let mut scene = ScenePrimitiveList {
+        clear_color: Color::from_rgba8(10, 12, 18, 255),
+        ..Default::default()
+    };
+    // 左侧 (10,10,80,80): Cover + 正圆裁切 (corner_radius = 40)
+    scene.bitmaps.push(RasterBitmapPrimitive {
+        layer: PaintLayer::Base,
+        cache_key: sanitize_bitmap_atlas_key(0x7001_0001),
+        dst_rect: Rect::<PhysicalPx>::from_xywh(10.0, 10.0, 80.0, 80.0),
+        clip,
+        color_pm: [1.0; 4],
+        corner_radius_px: 40.0,
+        fit: ImageFit::Cover,
+        source: BitmapSourceData::RawRgba8 {
+            width_px: src_w,
+            height_px: src_h,
+            pixels: raw_arc.clone(),
+            sampling_mode: AtlasSamplingMode::StraightRgba,
+        },
+    });
+    // 右侧 (110,10,90,80): Contain + 圆角 6px -> 90x30 居中于 y=35..65，上方 y=15 为底色
+    scene.bitmaps.push(RasterBitmapPrimitive {
+        layer: PaintLayer::Base,
+        cache_key: sanitize_bitmap_atlas_key(0x7001_0001),
+        dst_rect: Rect::<PhysicalPx>::from_xywh(110.0, 10.0, 90.0, 80.0),
+        clip,
+        color_pm: [1.0; 4],
+        corner_radius_px: 6.0,
+        fit: ImageFit::Contain,
+        source: BitmapSourceData::RawRgba8 {
+            width_px: src_w,
+            height_px: src_h,
+            pixels: raw_arc,
+            sampling_mode: AtlasSamplingMode::StraightRgba,
+        },
+    });
+
+    let rgba = render_headless_rgba8(&scene, 220, 100, ScaleFactor::new(1.0), true)
+        .expect("render rounded & fitted bitmaps");
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * 220 + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+
+    // 1. 正圆 Cover：圆心 (50, 50) 必须是居中裁切后的绿色；左上角 (12, 12) 在圆外，必须是深色底色
+    let circle_center = px(50, 50);
+    let circle_corner = px(12, 12);
+    assert!(
+        circle_center[1] > 180 && circle_center[0] < 60,
+        "Cover circle center must be green, got {circle_center:?}"
+    );
+    assert!(
+        circle_corner[0] < 25 && circle_corner[1] < 25 && circle_corner[2] < 35,
+        "Circle corner must be clipped to background, got {circle_corner:?}"
+    );
+
+    // 2. Contain：上方留白 (155, 18) 保持底色；居中条带左 (125, 50) 为红、中 (155, 50) 为绿、右 (185, 50) 为蓝
+    let top_pad = px(155, 18);
+    let con_left = px(125, 50);
+    let con_mid = px(155, 50);
+    let con_right = px(185, 50);
+    assert!(top_pad[1] < 30, "Contain top letterbox must stay background, got {top_pad:?}");
+    assert!(con_left[0] > 200 && con_left[1] < 70, "Contain left must be red, got {con_left:?}");
+    assert!(con_mid[1] > 180 && con_mid[0] < 60, "Contain mid must be green, got {con_mid:?}");
+    assert!(con_right[2] > 200 && con_right[0] < 70, "Contain right must be blue, got {con_right:?}");
 }

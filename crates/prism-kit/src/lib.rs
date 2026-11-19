@@ -1,7 +1,9 @@
 //! L3 标准审美无状态组件配方（铁律 1 & 铁律 2：100% 由 L2 的 6 大原子原语拼装，零底层特权）
 //! 严格遵循 ui-aesthetic-baseline：北欧冷雾 / 墨夜纯读高结构感、无强毛玻璃与高饱和光污染。
 
+pub mod charts;
 pub mod context_menu;
+pub mod icons;
 pub mod inline_md;
 pub mod modal;
 pub mod motion;
@@ -13,7 +15,11 @@ pub mod theme;
 pub mod toast;
 pub mod tooltip;
 
+pub use charts::{
+    bar_chart, line_chart, ring_gauge, BarChartProps, BarDatum, LineChartProps, RingGaugeProps,
+};
 pub use context_menu::{MenuEntry, MenuNav};
+pub use icons::{kit_icon, KitIcon};
 pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
 pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
 pub use motion::{

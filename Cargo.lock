@@ -120,6 +120,7 @@ version = "0.1.0"
 dependencies = [
  "prism-core",
  "prism-math",
+ "prism-renderer-d3d11",
 ]
 
 [[package]]

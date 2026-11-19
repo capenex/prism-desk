@@ -5,11 +5,12 @@ use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
 use crate::glass_backdrop::SceneBackdrop;
 use crate::theme_transition::ThemeTransitionSpec;
 use crate::stage1_contract::{
-    sanitize_bitmap_atlas_key, AtlasSamplingMode, PositionedGlyph, SvgRasterSpec,
+    compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, ImageFit,
+    PositionedGlyph, SvgRasterSpec,
 };
 use crate::svg_raster::rasterize_svg;
 use crate::text_engine::{DirectWriteTextEngine, FontRole, RichTextSpan};
-use crate::wic_image::decode_image_bytes;
+use crate::wic_image::decode_image_bytes_with_fit;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -112,6 +113,10 @@ pub struct RasterBitmapPrimitive {
     pub clip: Rect<PhysicalPx>,
     /// 线性空间预乘着色因子（无染色时为 `[opacity, opacity, opacity, opacity]`，主题染色时为预乘线性色）
     pub color_pm: [f32; 4],
+    /// 物理像素圆角半径（`0.0` 为直角零开销；大于等于半短边时在着色器内自动钳制为正圆/胶囊）
+    pub corner_radius_px: f32,
+    /// 图像在目标矩形内的适配填充模式（`Fill` / `Contain` / `Cover`）
+    pub fit: ImageFit,
     pub source: BitmapSourceData,
 }
 
@@ -287,7 +292,7 @@ impl CompiledFrameBatches {
                     BitmapSourceData::EncodedBytes {
                         bytes,
                         target_size_px,
-                    } => match decode_image_bytes(bytes, *target_size_px) {
+                    } => match decode_image_bytes_with_fit(bytes, *target_size_px, bmp.fit) {
                         Ok(decoded) => atlas.insert_rgba8(
                             &gpu.context,
                             safe_key,
@@ -329,12 +334,25 @@ impl CompiledFrameBatches {
             };
 
             if let Some(e) = entry {
+                let (fitted_dst, fitted_uv) = compute_fitted_rect_and_uv(
+                    bmp.dst_rect,
+                    e.width_px,
+                    e.height_px,
+                    e.uv_ltrb,
+                    bmp.fit,
+                );
+                let max_rad = (fitted_dst.width.0 * 0.5).min(fitted_dst.height.0 * 0.5).max(0.0);
+                let radius_px = if bmp.corner_radius_px.is_finite() {
+                    bmp.corner_radius_px.clamp(0.0, max_rad)
+                } else {
+                    0.0
+                };
                 self.all_glyphs.push(GlyphInstanceGpu {
-                    dst_ltrb: bmp.dst_rect.to_ltrb_array(),
-                    uv_ltrb: e.uv_ltrb,
+                    dst_ltrb: fitted_dst.to_ltrb_array(),
+                    uv_ltrb: fitted_uv,
                     clip_ltrb: bmp.clip.to_ltrb_array(),
                     color_pm: bmp.color_pm,
-                    params: [sampling_mode.as_shader_param(), 0.0, 0.0, 0.0],
+                    params: [sampling_mode.as_shader_param(), 0.0, radius_px, 0.0],
                 });
             }
         }

@@ -21,7 +21,7 @@ struct VSInput
     float4 uv_ltrb   : TEXCOORD1; // Normalized atlas UV rect
     float4 clip_ltrb : TEXCOORD2; // Physical pixel scissor clip rect
     float4 color_pm  : TEXCOORD3; // Premultiplied Linear RGBA tint
-    float4 params    : TEXCOORD4; // x = AtlasSamplingMode (0 = GrayscaleMask, 1 = StraightRgba, 2 = PremultipliedRgba), y = layer_mode
+    float4 params    : TEXCOORD4; // x = AtlasSamplingMode (0 = GrayscaleMask, 1 = StraightRgba, 2 = PremultipliedRgba), y = layer_mode, z = corner_radius_px
 };
 
 struct PSInput
@@ -32,6 +32,7 @@ struct PSInput
     nointerpolation float4 clip_ltrb : TEXCOORD2;
     nointerpolation float4 color_pm  : TEXCOORD3;
     nointerpolation float4 params    : TEXCOORD4;
+    nointerpolation float4 dst_ltrb  : TEXCOORD5;
 };
 
 float3 linear_to_srgb3(float3 l)
@@ -66,6 +67,7 @@ PSInput vs_main(VSInput input)
     o.clip_ltrb = input.clip_ltrb;
     o.color_pm  = input.color_pm;
     o.params    = input.params;
+    o.dst_ltrb  = input.dst_ltrb;
     return o;
 }
 
@@ -87,6 +89,20 @@ float4 ps_main(PSInput input) : SV_TARGET
         float d_win = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rad;
         win_mask = saturate(0.5 - d_win);
         if (win_mask <= 0.001)
+            discard;
+    }
+
+    float corner_mask = 1.0;
+    float corner_rad = input.params.z;
+    if (corner_rad > 0.25)
+    {
+        float2 half_size = (input.dst_ltrb.zw - input.dst_ltrb.xy) * 0.5;
+        float2 center = (input.dst_ltrb.xy + input.dst_ltrb.zw) * 0.5;
+        float clamped_r = min(corner_rad, min(half_size.x, half_size.y));
+        float2 qc = abs(p - center) - half_size + clamped_r;
+        float d_corner = min(max(qc.x, qc.y), 0.0) + length(max(qc, 0.0)) - clamped_r;
+        corner_mask = saturate(0.5 - d_corner);
+        if (corner_mask <= 0.001)
             discard;
     }
 
@@ -131,7 +147,7 @@ float4 ps_main(PSInput input) : SV_TARGET
         out_pm = float4(lin * a, a) * input.color_pm;
     }
 
-    out_pm *= win_mask;
+    out_pm *= win_mask * corner_mask;
     if (out_pm.a <= 0.001)
         discard;
 

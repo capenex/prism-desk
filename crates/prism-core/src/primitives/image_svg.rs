@@ -3,10 +3,11 @@
 use crate::primitives::Element;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use prism_renderer_d3d11::{
-    compute_image_atlas_key, compute_svg_atlas_key, sanitize_bitmap_atlas_key, AtlasSamplingMode,
-    BitmapSourceData, PaintLayer, RasterBitmapPrimitive, ScenePrimitiveList, SdfRectPrimitive,
-    SdfSegmentPrimitive, SvgRasterSpec,
+    compute_image_atlas_key_with_fit, compute_svg_atlas_key, sanitize_bitmap_atlas_key,
+    AtlasSamplingMode, BitmapSourceData, PaintLayer, RasterBitmapPrimitive, ScenePrimitiveList,
+    SdfRectPrimitive, SdfSegmentPrimitive, SvgRasterSpec,
 };
+pub use prism_renderer_d3d11::ImageFit;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -55,6 +56,9 @@ pub struct ImageSvg {
     pub width: LogicalPx,
     pub height: LogicalPx,
     pub source: ImageSource,
+    pub corner_radius: LogicalPx,
+    pub circle: bool,
+    pub fit: ImageFit,
 }
 
 impl ImageSvg {
@@ -63,6 +67,9 @@ impl ImageSvg {
             width: LogicalPx(size_px),
             height: LogicalPx(size_px),
             source: ImageSource::Vector { icon, color },
+            corner_radius: LogicalPx::ZERO,
+            circle: false,
+            fit: ImageFit::Fill,
         }
     }
 
@@ -83,6 +90,9 @@ impl ImageSvg {
                 pixels,
                 opacity: 1.0,
             },
+            corner_radius: LogicalPx::ZERO,
+            circle: false,
+            fit: ImageFit::Fill,
         }
     }
 
@@ -96,6 +106,9 @@ impl ImageSvg {
                 tint: None,
                 opacity: 1.0,
             },
+            corner_radius: LogicalPx::ZERO,
+            circle: false,
+            fit: ImageFit::Fill,
         }
     }
 
@@ -109,6 +122,9 @@ impl ImageSvg {
                 tint: Some(tint),
                 opacity: 1.0,
             },
+            corner_radius: LogicalPx::ZERO,
+            circle: false,
+            fit: ImageFit::Fill,
         }
     }
 
@@ -121,12 +137,34 @@ impl ImageSvg {
                 bytes: bytes.into(),
                 opacity: 1.0,
             },
+            corner_radius: LogicalPx::ZERO,
+            circle: false,
+            fit: ImageFit::Fill,
         }
     }
 
     pub fn dimensions(mut self, width_px: f32, height_px: f32) -> Self {
         self.width = LogicalPx(width_px);
         self.height = LogicalPx(height_px);
+        self
+    }
+
+    /// 设置图像圆角裁切半径（逻辑像素，经图集着色器 SDF 抗锯齿裁切，0 额外 DrawCall）
+    pub fn radius(mut self, px: f32) -> Self {
+        self.corner_radius = LogicalPx(if px.is_finite() { px.max(0.0) } else { 0.0 });
+        self.circle = false;
+        self
+    }
+
+    /// 将图像裁切为正圆（或长方形容器内的胶囊形），经图集着色器 SDF 抗锯齿裁切，0 额外 DrawCall
+    pub fn circle(mut self) -> Self {
+        self.circle = true;
+        self
+    }
+
+    /// 设置图像适配填充模式（`Fill` / `Contain` / `Cover`）
+    pub fn fit(mut self, fit: ImageFit) -> Self {
+        self.fit = fit;
         self
     }
 
@@ -204,6 +242,12 @@ pub fn emit_image_svg_on_layer_with_opacity(
     }
     let target_w = (phys_rect.width.0.round() as u32).max(1);
     let target_h = (phys_rect.height.0.round() as u32).max(1);
+    let corner_radius_px = if img.circle {
+        phys_rect.width.0.max(phys_rect.height.0)
+    } else {
+        (img.corner_radius.0 * scale.0).max(0.0)
+    };
+    let fit = img.fit;
 
     match &img.source {
         ImageSource::RgbaBitmap { cache_key, width_px, height_px, pixels, opacity } => {
@@ -215,6 +259,8 @@ pub fn emit_image_svg_on_layer_with_opacity(
                 dst_rect: phys_rect,
                 clip: clip_phys,
                 color_pm: [op, op, op, op],
+                corner_radius_px,
+                fit,
                 source: BitmapSourceData::RawRgba8 {
                     width_px: *width_px,
                     height_px: *height_px,
@@ -229,10 +275,12 @@ pub fn emit_image_svg_on_layer_with_opacity(
             let target_sz = Some((target_w, target_h));
             scene.bitmaps.push(RasterBitmapPrimitive {
                 layer,
-                cache_key: compute_image_atlas_key(bytes, target_sz),
+                cache_key: compute_image_atlas_key_with_fit(bytes, target_sz, fit),
                 dst_rect: phys_rect,
                 clip: clip_phys,
                 color_pm: [op, op, op, op],
+                corner_radius_px,
+                fit,
                 source: BitmapSourceData::EncodedBytes { bytes: bytes.clone(), target_size_px: target_sz },
             });
         }
@@ -255,6 +303,8 @@ pub fn emit_image_svg_on_layer_with_opacity(
                 dst_rect: phys_rect,
                 clip: clip_phys,
                 color_pm,
+                corner_radius_px,
+                fit: ImageFit::Fill,
                 source: BitmapSourceData::InlineSvg { svg_xml: svg_xml.clone(), spec },
             });
         }
@@ -420,5 +470,52 @@ fn emit_vector_icon(
             seg(cx - d, cy - d, cx + d, cy + d);
             seg(cx + d, cy - d, cx - d, cy + d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_svg_builders_propagate_corner_radius_circle_and_fit() {
+        let pixels = Rc::new(vec![255u8; 40 * 20 * 4]);
+        let rect = Rect::<LogicalPx>::from_xywh(10.0, 20.0, 80.0, 80.0);
+        let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, 400.0, 400.0);
+        let scale = ScaleFactor::new(1.5);
+
+        let img_round = ImageSvg::rgba(0xAA01, 40, 20, pixels.clone(), 80.0)
+            .radius(12.0)
+            .fit(ImageFit::Contain);
+        let img_circle = ImageSvg::rgba(0xAA01, 40, 20, pixels, 80.0)
+            .circle()
+            .fit(ImageFit::Cover);
+
+        let mut scene = ScenePrimitiveList::default();
+        emit_image_svg(&img_round, rect, clip, scale, &mut scene);
+        emit_image_svg(&img_circle, rect, clip, scale, &mut scene);
+
+        assert_eq!(scene.bitmaps.len(), 2);
+        assert_eq!(scene.bitmaps[0].fit, ImageFit::Contain);
+        assert!((scene.bitmaps[0].corner_radius_px - 18.0).abs() < 1e-4);
+        assert_eq!(scene.bitmaps[1].fit, ImageFit::Cover);
+        assert!(scene.bitmaps[1].corner_radius_px >= 120.0);
+
+        // EncodedImage cache_key differentiates fit modes while preserving radius
+        let bytes: Arc<[u8]> = Arc::from([1u8, 2, 3, 4, 5, 6]);
+        let enc_cover = ImageSvg::image_bytes(bytes.clone(), 100.0, 60.0)
+            .fit(ImageFit::Cover)
+            .radius(16.0);
+        let enc_contain = ImageSvg::image_bytes(bytes, 100.0, 60.0)
+            .fit(ImageFit::Contain)
+            .radius(16.0);
+        scene.clear();
+        emit_image_svg(&enc_cover, Rect::<LogicalPx>::from_xywh(0.0, 0.0, 100.0, 60.0), clip, ScaleFactor::new(1.0), &mut scene);
+        emit_image_svg(&enc_contain, Rect::<LogicalPx>::from_xywh(0.0, 0.0, 100.0, 60.0), clip, ScaleFactor::new(1.0), &mut scene);
+        assert_eq!(scene.bitmaps.len(), 2);
+        assert_ne!(scene.bitmaps[0].cache_key, scene.bitmaps[1].cache_key);
+        assert_eq!(scene.bitmaps[0].corner_radius_px, 16.0);
+        assert_eq!(scene.bitmaps[0].fit, ImageFit::Cover);
+        assert_eq!(scene.bitmaps[1].fit, ImageFit::Contain);
     }
 }

@@ -27,8 +27,8 @@ pub use headless_render::{
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::{DispatchedAction, DragEvent, DragPhase};
 pub use primitives::{
-    Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas,
-    SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
+    Align, Axis, CanvasPainter, Div, Element, ImageFit, ImageSource, ImageSvg, Justify,
+    ShaderCanvas, SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
 };
 pub use prism_platform_win32::{
     decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,

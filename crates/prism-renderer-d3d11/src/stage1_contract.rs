@@ -148,6 +148,67 @@ impl DecodedPremulImage {
     }
 }
 
+/// 图像内容在目标框内的适配填充模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ImageFit {
+    /// 铺满目标矩形（按目标宽高独立缩放，保持既有默认行为）
+    #[default]
+    Fill,
+    /// 按原图宽高比居中内接，完整显示图像内容且不拉伸变形
+    Contain,
+    /// 按原图宽高比铺满目标框并居中裁切超出部分，不拉伸变形
+    Cover,
+}
+
+/// 根据源位图像素尺寸 `(src_w, src_h)` 与 [`ImageFit`] 计算物理目标矩形与图集采样 UV 子矩形。
+pub fn compute_fitted_rect_and_uv(
+    dst_rect: prism_math::Rect<prism_math::PhysicalPx>,
+    src_w: u32,
+    src_h: u32,
+    atlas_uv: [f32; 4],
+    fit: ImageFit,
+) -> (prism_math::Rect<prism_math::PhysicalPx>, [f32; 4]) {
+    let dst_w = dst_rect.width.0;
+    let dst_h = dst_rect.height.0;
+    if src_w == 0 || src_h == 0 || !dst_w.is_finite() || !dst_h.is_finite() || dst_w <= 0.0 || dst_h <= 0.0 {
+        return (dst_rect, atlas_uv);
+    }
+    match fit {
+        ImageFit::Fill => (dst_rect, atlas_uv),
+        ImageFit::Contain => {
+            let sw = src_w as f32;
+            let sh = src_h as f32;
+            let scale = (dst_w / sw).min(dst_h / sh);
+            let fit_w = (sw * scale).round().clamp(1.0, dst_w.max(1.0));
+            let fit_h = (sh * scale).round().clamp(1.0, dst_h.max(1.0));
+            let x = (dst_rect.x.0 + (dst_w - fit_w) * 0.5).round();
+            let y = (dst_rect.y.0 + (dst_h - fit_h) * 0.5).round();
+            (prism_math::Rect::<prism_math::PhysicalPx>::from_xywh(x, y, fit_w, fit_h), atlas_uv)
+        }
+        ImageFit::Cover => {
+            let src_aspect = (src_w as f32) / (src_h as f32);
+            let dst_aspect = dst_w / dst_h;
+            let mut uv = atlas_uv;
+            if (src_aspect - dst_aspect).abs() > 1e-4 {
+                if src_aspect > dst_aspect {
+                    let visible_u = (dst_aspect / src_aspect).clamp(0.0, 1.0);
+                    let margin_u = (1.0 - visible_u) * 0.5;
+                    let span_u = atlas_uv[2] - atlas_uv[0];
+                    uv[0] = atlas_uv[0] + span_u * margin_u;
+                    uv[2] = atlas_uv[2] - span_u * margin_u;
+                } else {
+                    let visible_v = (src_aspect / dst_aspect).clamp(0.0, 1.0);
+                    let margin_v = (1.0 - visible_v) * 0.5;
+                    let span_v = atlas_uv[3] - atlas_uv[1];
+                    uv[1] = atlas_uv[1] + span_v * margin_v;
+                    uv[3] = atlas_uv[3] - span_v * margin_v;
+                }
+            }
+            (dst_rect, uv)
+        }
+    }
+}
+
 /// 零依赖轻量 SVG 路径光栅化请求参数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SvgRasterSpec {
@@ -320,5 +381,47 @@ mod tests {
             DWRITE_GLYPH_IMAGE_FORMATS,
         )> = None;
         let _renderer: IDWriteTextRenderer = ProbeNoopTextRenderer.into();
+    }
+
+    #[test]
+    fn image_fit_contain_and_cover_geometry_is_aspect_exact() {
+        let dst = prism_math::Rect::<prism_math::PhysicalPx>::from_xywh(10.0, 20.0, 120.0, 120.0);
+        let uv = [0.1, 0.2, 0.5, 0.6]; // span_u = 0.4, span_v = 0.4
+
+        // Fill keeps dst and uv unchanged
+        let (r_fill, uv_fill) = compute_fitted_rect_and_uv(dst, 240, 120, uv, ImageFit::Fill);
+        assert_eq!(r_fill, dst);
+        assert_eq!(uv_fill, uv);
+
+        // Contain (wide 2:1 into 120x120) -> 120x60 centered vertically at y = 20 + 30 = 50
+        let (r_con_w, uv_con_w) = compute_fitted_rect_and_uv(dst, 240, 120, uv, ImageFit::Contain);
+        assert_eq!(r_con_w.x.0, 10.0);
+        assert_eq!(r_con_w.y.0, 50.0);
+        assert_eq!(r_con_w.width.0, 120.0);
+        assert_eq!(r_con_w.height.0, 60.0);
+        assert_eq!(uv_con_w, uv);
+
+        // Contain (tall 1:2 into 120x120) -> 60x120 centered horizontally at x = 10 + 30 = 40
+        let (r_con_h, _) = compute_fitted_rect_and_uv(dst, 100, 200, uv, ImageFit::Contain);
+        assert_eq!(r_con_h.x.0, 40.0);
+        assert_eq!(r_con_h.y.0, 20.0);
+        assert_eq!(r_con_h.width.0, 60.0);
+        assert_eq!(r_con_h.height.0, 120.0);
+
+        // Cover (wide 2:1 into 120x120) -> crops 25% off left and right of uv_u ([0.1..0.5] -> [0.2..0.4])
+        let (r_cov_w, uv_cov_w) = compute_fitted_rect_and_uv(dst, 240, 120, uv, ImageFit::Cover);
+        assert_eq!(r_cov_w, dst);
+        assert!((uv_cov_w[0] - 0.2).abs() < 1e-5);
+        assert!((uv_cov_w[2] - 0.4).abs() < 1e-5);
+        assert_eq!(uv_cov_w[1], uv[1]);
+        assert_eq!(uv_cov_w[3], uv[3]);
+
+        // Cover (tall 1:2 into 120x120) -> crops 25% off top and bottom of uv_v ([0.2..0.6] -> [0.3..0.5])
+        let (r_cov_h, uv_cov_h) = compute_fitted_rect_and_uv(dst, 100, 200, uv, ImageFit::Cover);
+        assert_eq!(r_cov_h, dst);
+        assert_eq!(uv_cov_h[0], uv[0]);
+        assert_eq!(uv_cov_h[2], uv[2]);
+        assert!((uv_cov_h[1] - 0.3).abs() < 1e-5);
+        assert!((uv_cov_h[3] - 0.5).abs() < 1e-5);
     }
 }

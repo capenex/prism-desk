@@ -32,13 +32,13 @@ pub use headless::{
     save_headless_png, HeadlessSession,
 };
 pub use stage1_contract::{
-    sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey,
-    PositionedGlyph, SvgRasterSpec,
+    compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage,
+    GlyphCacheKey, ImageFit, PositionedGlyph, SvgRasterSpec,
 };
 pub use svg_raster::compute_svg_atlas_key;
 pub use text_engine::{DirectWriteTextEngine, FontRole, RichTextSpan, TextSpanStyle};
 pub use theme_transition::{ThemeTransitionCache, ThemeTransitionSpec};
-pub use wic_image::compute_image_atlas_key;
+pub use wic_image::{compute_image_atlas_key, compute_image_atlas_key_with_fit};
 
 use batcher::CompiledFrameBatches;
 use device::{
