@@ -1,6 +1,10 @@
 //! `TextInput`（单行输入框与多行 `TextArea`）原语布局与图元发射子模块（支持 Base 与 Overlay 双渲染层）
 
 use super::compositor::CompositorState;
+use super::text_selection_geom::{
+    compute_optical_caret_rect, emit_connected_selection_rects, is_dark_text_context,
+    resolve_caret_style,
+};
 use super::{LayoutFrameArtifacts, LayoutPipeline};
 use crate::context::{char_to_byte_idx, TextInputState, UiContext, WidgetId};
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
@@ -60,6 +64,7 @@ impl LayoutPipeline {
     ) {
         let layer = self.current_layer;
         let is_overlay = layer == PaintLayer::Overlay;
+        let is_dark = is_dark_text_context(ctx.active_theme_id.is_dark(), ti.text_color);
 
         if is_overlay && logical_rect.y.0 < artifacts.hit_regions.caption_height.0 {
             artifacts
@@ -148,6 +153,7 @@ impl LayoutPipeline {
                 ti,
                 state,
                 is_focused,
+                is_dark,
                 logical_rect,
                 pad_x,
                 inner_w,
@@ -170,15 +176,15 @@ impl LayoutPipeline {
         let inner_clip = clip_phys.intersect(inner_logical.snap_to_pixel(scale));
         let (display_text, has_preedit, caret_char_in_display) = compose_display_text(state);
 
-        let caret_x_unscrolled = text_engine
-            .caret_x_at_char(
+        let (caret_x_unscrolled, line_top, line_h, baseline_y) = text_engine
+            .caret_visual_metrics_wrapped(
                 &display_text,
                 caret_char_in_display,
                 ti.font_role,
                 ti.font_size,
+                None,
                 scale,
-            )
-            .0;
+            );
 
         // 自动横向视口跟随，保证光标始终处于可见区内
         let view_w = inner_logical.width.0;
@@ -203,37 +209,30 @@ impl LayoutPipeline {
         let text_y_logical =
             logical_rect.y.0 + ((logical_rect.height.0 - text_size.height.0) * 0.5).max(2.0);
 
-        // 选区背景绘制
+        // 单行选区背景绘制（复用基线收束选区与柔和圆角）
         if !has_preedit {
             if let Some((sel_s, sel_e)) = state.selected_range() {
-                let x0 = text_engine
-                    .caret_x_at_char(&display_text, sel_s, ti.font_role, ti.font_size, scale)
-                    .0
-                    - scroll_x;
-                let x1 = text_engine
-                    .caret_x_at_char(&display_text, sel_e, ti.font_role, ti.font_size, scale)
-                    .0
-                    - scroll_x;
-                let sel_rect = Rect::<LogicalPx>::from_xywh(
-                    inner_logical.x.0 + x0,
-                    text_y_logical - 1.0,
-                    (x1 - x0).max(2.0),
-                    text_size.height.0 + 2.0,
-                )
-                .snap_to_pixel(scale);
+                let rects = text_engine.selection_rects_wrapped(
+                    &display_text,
+                    sel_s,
+                    sel_e,
+                    ti.font_role,
+                    ti.font_size,
+                    None,
+                    scale,
+                );
                 let sel_color = comp.modulate_color(ti.selection_bg);
-                scene.sdf_rects.push(SdfRectPrimitive {
+                emit_connected_selection_rects(
+                    &rects,
+                    inner_logical.x.0 - scroll_x,
+                    text_y_logical,
+                    inner_clip,
                     layer,
-                    rect: sel_rect,
-                    clip: inner_clip,
-                    radii: Corners::all(LogicalPx(3.0)).to_physical_clamped(scale, sel_rect),
-                    fill_top: sel_color,
-                    fill_bottom: sel_color,
-                    border_color: Color::TRANSPARENT,
-                    border_width: PhysicalPx::ZERO,
-                    immune_to_punch_hole: is_overlay,
-                    ..Default::default()
-                });
+                    scale,
+                    comp,
+                    sel_color,
+                    scene,
+                );
             }
         } else {
             // IME 组字串底部分段高亮条
@@ -249,7 +248,7 @@ impl LayoutPipeline {
                 - scroll_x;
             let ul_rect = Rect::<LogicalPx>::from_xywh(
                 inner_logical.x.0 + x0,
-                text_y_logical + text_size.height.0 - 1.0,
+                text_y_logical + baseline_y + 2.0,
                 (x1 - x0).max(4.0),
                 2.0,
             )
@@ -305,21 +304,27 @@ impl LayoutPipeline {
             });
         }
 
-        // 激活焦点时绘制闪烁光标并上报真实 IME 候选框锚点坐标
+        // 激活焦点时上报真实 IME 锚点，并严格遵守选区互斥原则（仅无选区时绘制光学居中细光标）
         if is_focused {
-            let text_box_h = (text_size.height.0 - 2.0).max(ti.font_size.0);
-            let caret_h = (ti.font_size.0 * 1.16).min(text_box_h);
-            let caret_y = text_y_logical + ((text_box_h - caret_h) * 0.5).max(0.0);
-            let caret_logical = Rect::<LogicalPx>::from_xywh(
+            let caret_logical = compute_optical_caret_rect(
                 inner_logical.x.0 + caret_x_unscrolled - scroll_x,
-                caret_y,
-                1.5,
-                caret_h,
+                text_y_logical + line_top,
+                line_h,
+                text_y_logical + baseline_y,
+                ti.font_size.0,
             );
             artifacts.active_ime_caret = Some(caret_logical);
 
-            if state.blink_visible {
-                self.emit_caret_bar(caret_logical, inner_clip, scale, comp, ti.caret_color, scene);
+            if state.blink_visible && (has_preedit || state.selected_range().is_none()) {
+                self.emit_caret_bar(
+                    caret_logical,
+                    inner_clip,
+                    scale,
+                    comp,
+                    ti.caret_color,
+                    is_dark,
+                    scene,
+                );
             }
         }
     }
@@ -330,6 +335,7 @@ impl LayoutPipeline {
         ti: &TextInput,
         state: &mut TextInputState,
         is_focused: bool,
+        is_dark: bool,
         logical_rect: Rect<LogicalPx>,
         pad_x: f32,
         inner_w: f32,
@@ -353,7 +359,7 @@ impl LayoutPipeline {
         let (display_text, has_preedit, caret_char_in_display) = compose_display_text(state);
         let max_w = Some(inner_logical.width);
 
-        let (caret_x, caret_y, line_h) = text_engine.caret_rect_wrapped(
+        let (caret_x, line_top, line_h, baseline_y) = text_engine.caret_visual_metrics_wrapped(
             &display_text,
             caret_char_in_display,
             ti.font_role,
@@ -369,17 +375,17 @@ impl LayoutPipeline {
 
         // 仅在光标移动或编辑后自动追踪可见区域，避免覆盖用户滚轮浏览位置
         if state.caret_scroll_dirty {
-            if caret_y < state.scroll_y {
-                state.scroll_y = caret_y;
-            } else if caret_y + line_h > state.scroll_y + view_h {
-                state.scroll_y = caret_y + line_h - view_h;
+            if line_top < state.scroll_y {
+                state.scroll_y = line_top;
+            } else if line_top + line_h > state.scroll_y + view_h {
+                state.scroll_y = line_top + line_h - view_h;
             }
             state.caret_scroll_dirty = false;
         }
         state.scroll_y = state.scroll_y.clamp(0.0, max_scroll_y);
         let scroll_y = state.scroll_y;
 
-        // 跨行选区高亮底色或 IME 预编辑下划线（直接合批至 SDF Pass，0 额外 DrawCall）
+        // 跨行一体化无缝连通选区高亮或 IME 预编辑下划线（直接合批至 SDF Pass，0 额外 DrawCall）
         if !has_preedit {
             if let Some((sel_s, sel_e)) = state.selected_range() {
                 let rects = text_engine.selection_rects_wrapped(
@@ -392,27 +398,17 @@ impl LayoutPipeline {
                     scale,
                 );
                 let sel_color = comp.modulate_color(ti.selection_bg);
-                for r in rects {
-                    let sel_phys = Rect::<LogicalPx>::from_xywh(
-                        inner_logical.x.0 + r.x.0,
-                        inner_logical.y.0 + r.y.0 - scroll_y,
-                        r.width.0.max(2.0),
-                        r.height.0,
-                    )
-                    .snap_to_pixel(scale);
-                    scene.sdf_rects.push(SdfRectPrimitive {
-                        layer,
-                        rect: sel_phys,
-                        clip: inner_clip,
-                        radii: Corners::all(LogicalPx(3.0)).to_physical_clamped(scale, sel_phys),
-                        fill_top: sel_color,
-                        fill_bottom: sel_color,
-                        border_color: Color::TRANSPARENT,
-                        border_width: PhysicalPx::ZERO,
-                        immune_to_punch_hole: is_overlay,
-                        ..Default::default()
-                    });
-                }
+                emit_connected_selection_rects(
+                    &rects,
+                    inner_logical.x.0,
+                    inner_logical.y.0 - scroll_y,
+                    inner_clip,
+                    layer,
+                    scale,
+                    comp,
+                    sel_color,
+                    scene,
+                );
             }
         } else {
             let pre_s = state.cursor_chars;
@@ -508,21 +504,32 @@ impl LayoutPipeline {
             });
         }
 
-        // 激活焦点时绘制 1.16 * font_size 竖线光标并上报 IME 坐标
+        // 激活焦点时上报 IME 坐标，并在无非空选区时绘制光学居中 1.5px 精致细光标
         if is_focused {
-            let caret_h = (ti.font_size.0 * 1.16).min(line_h.max(ti.font_size.0));
-            let caret_top =
-                inner_logical.y.0 + caret_y - scroll_y + ((line_h - caret_h) * 0.5).max(0.0);
-            let caret_logical =
-                Rect::<LogicalPx>::from_xywh(inner_logical.x.0 + caret_x, caret_top, 1.5, caret_h);
+            let caret_logical = compute_optical_caret_rect(
+                inner_logical.x.0 + caret_x,
+                inner_logical.y.0 + line_top - scroll_y,
+                line_h,
+                inner_logical.y.0 + baseline_y - scroll_y,
+                ti.font_size.0,
+            );
             artifacts.active_ime_caret = Some(caret_logical);
 
-            if state.blink_visible {
-                self.emit_caret_bar(caret_logical, inner_clip, scale, comp, ti.caret_color, scene);
+            if state.blink_visible && (has_preedit || state.selected_range().is_none()) {
+                self.emit_caret_bar(
+                    caret_logical,
+                    inner_clip,
+                    scale,
+                    comp,
+                    ti.caret_color,
+                    is_dark,
+                    scene,
+                );
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_caret_bar(
         &self,
         caret_logical: Rect<LogicalPx>,
@@ -530,20 +537,35 @@ impl LayoutPipeline {
         scale: ScaleFactor,
         comp: CompositorState,
         caret_color: Color,
+        is_dark: bool,
         scene: &mut ScenePrimitiveList,
     ) {
         let mut caret_phys = caret_logical.snap_to_pixel(scale);
-        caret_phys.width = PhysicalPx((1.5 * scale.0).round().max(2.0));
-        let caret_c = comp.modulate_color(caret_color);
+        caret_phys.width = if scale.0 <= 1.05 {
+            PhysicalPx(1.5)
+        } else {
+            PhysicalPx((1.5 * scale.0).round().max(2.0))
+        };
+        let (core_color, glow_color, glow_blur) = resolve_caret_style(caret_color, is_dark);
+        let caret_c = comp.modulate_color(core_color);
+        let cap_r = PhysicalPx((0.75 * comp.scale * scale.0).min(caret_phys.width.0 * 0.5));
         scene.sdf_rects.push(SdfRectPrimitive {
             layer: self.current_layer,
             rect: caret_phys,
             clip: inner_clip,
-            radii: Corners::all(LogicalPx(1.0)).to_physical_clamped(scale, caret_phys),
+            radii: Corners {
+                top_left: cap_r,
+                top_right: cap_r,
+                bottom_right: cap_r,
+                bottom_left: cap_r,
+            },
             fill_top: caret_c,
             fill_bottom: caret_c,
             border_color: Color::TRANSPARENT,
             border_width: PhysicalPx::ZERO,
+            shadow_color: comp.modulate_color(glow_color),
+            shadow_blur: PhysicalPx(glow_blur * comp.scale * scale.0),
+            shadow_offset_y: PhysicalPx::ZERO,
             immune_to_punch_hole: self.current_layer == PaintLayer::Overlay,
             ..Default::default()
         });

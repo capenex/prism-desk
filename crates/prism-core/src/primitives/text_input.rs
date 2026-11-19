@@ -46,7 +46,7 @@ impl TextInput {
             border_focus_color: Color::from_rgba8(2, 132, 199, 255),
             text_color: Color::from_rgba8(15, 23, 42, 255),
             placeholder_color: Color::from_rgba8(148, 163, 184, 255),
-            selection_bg: Color::from_rgba8(2, 132, 199, 56),
+            selection_bg: Color::rgba(0.18, 0.48, 0.98, 0.20),
             caret_color: Color::from_rgba8(2, 132, 199, 255),
             borderless: false,
         }
@@ -118,6 +118,12 @@ impl TextInput {
         ctx.is_focused(self.id)
     }
 
+    /// 自定义输入框文本选区高亮底色
+    pub fn selection_bg(mut self, c: Color) -> Self {
+        self.selection_bg = c;
+        self
+    }
+
     pub fn style_colors(
         mut self,
         bg: Color,
@@ -133,7 +139,12 @@ impl TextInput {
         self.text_color = text;
         self.placeholder_color = placeholder;
         self.caret_color = caret;
-        self.selection_bg = caret.with_alpha(0.22);
+        let text_lum = 0.2126 * text.r + 0.7152 * text.g + 0.0722 * text.b;
+        self.selection_bg = if text_lum > 0.55 {
+            Color::rgba(0.28, 0.58, 1.0, 0.28)
+        } else {
+            Color::rgba(0.18, 0.48, 0.98, 0.20)
+        };
         self
     }
 }

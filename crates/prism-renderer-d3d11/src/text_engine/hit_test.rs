@@ -1,10 +1,19 @@
-//! DirectWrite 多行命中测试、光标坐标与跨行选区矩形（严格处理软折行、硬换行 `\n` 与 UTF-16 代理对）
+//! DirectWrite 多行命中测试、光学基线光标度量与无缝跨行选区矩形（严格处理软折行、硬换行 `\n` 与 UTF-16 代理对）
 
 use super::layout::LayoutCache;
 use super::types::{FontRole, RichTextSpan};
 use prism_math::{LogicalPx, PhysicalPx, Rect, ScaleFactor};
 use windows::core::BOOL;
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextLayout, DWRITE_HIT_TEST_METRICS};
+use windows::Win32::Graphics::DirectWrite::{
+    IDWriteTextLayout, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
+};
+
+#[derive(Debug, Clone, Copy)]
+struct VisualLineInfo {
+    top: f32,
+    height: f32,
+    baseline: f32,
+}
 
 #[inline]
 fn phys_font_tenths(logical_font_size: LogicalPx, scale: ScaleFactor) -> u32 {
@@ -52,6 +61,59 @@ fn is_newline_at_utf16(text: &str, target_u16: u32) -> bool {
     false
 }
 
+/// 读取 DirectWrite 排版后每一视觉行的真实 `(top, height, baseline)` 逻辑坐标
+fn collect_visual_lines(layout: &IDWriteTextLayout, scale: ScaleFactor) -> Vec<VisualLineInfo> {
+    let mut line_count = 0u32;
+    unsafe {
+        let _ = layout.GetLineMetrics(None, &mut line_count);
+    }
+    if line_count == 0 {
+        return Vec::new();
+    }
+    let mut raw = vec![DWRITE_LINE_METRICS::default(); line_count as usize];
+    let ok = unsafe { layout.GetLineMetrics(Some(&mut raw), &mut line_count).is_ok() };
+    if !ok || line_count == 0 {
+        return Vec::new();
+    }
+    raw.truncate(line_count as usize);
+
+    let inv_scale = 1.0 / scale.0.max(0.0001);
+    let mut lines = Vec::with_capacity(raw.len());
+    let mut acc_phys_y = 0.0f32;
+    for lm in &raw {
+        let top = acc_phys_y * inv_scale;
+        let height = lm.height * inv_scale;
+        let baseline = (acc_phys_y + lm.baseline) * inv_scale;
+        lines.push(VisualLineInfo {
+            top,
+            height,
+            baseline,
+        });
+        acc_phys_y += lm.height;
+    }
+    lines
+}
+
+fn find_line_index(lines: &[VisualLineInfo], mid_y: f32) -> Option<usize> {
+    if lines.is_empty() {
+        return None;
+    }
+    for (idx, line) in lines.iter().enumerate() {
+        if mid_y >= line.top - 0.25 && mid_y <= line.top + line.height + 0.25 {
+            return Some(idx);
+        }
+    }
+    lines
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let da = (mid_y - (a.top + a.height * 0.5)).abs();
+            let db = (mid_y - (b.top + b.height * 0.5)).abs();
+            da.total_cmp(&db)
+        })
+        .map(|(i, _)| i)
+}
+
 fn hit_test_layout_point(
     layout: &IDWriteTextLayout,
     text: &str,
@@ -86,6 +148,14 @@ fn hit_test_layout_point(
         hit.textPosition
     };
     utf16_to_char_idx(text, target_u16)
+}
+
+struct LineSelectionSpan {
+    line_idx: Option<usize>,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
 }
 
 fn hit_test_layout_range(
@@ -135,14 +205,16 @@ fn hit_test_layout_range(
     }
     raw.truncate(actual_count as usize);
 
-    let min_newline_w = (logical_font_size.0 * 0.34).max(4.0);
-    let mut merged: Vec<Rect<LogicalPx>> = Vec::with_capacity(raw.len());
+    let lines = collect_visual_lines(layout, scale);
+    let fs = logical_font_size.0;
+    let min_newline_w = (fs * 0.34).max(4.0);
+    let mut spans: Vec<LineSelectionSpan> = Vec::with_capacity(raw.len());
 
     for m in &raw {
         let x = PhysicalPx(m.left).to_logical(scale).0;
         let y = PhysicalPx(m.top).to_logical(scale).0;
         let mut w = PhysicalPx(m.width).to_logical(scale).0;
-        let h = PhysicalPx(m.height).to_logical(scale).0.max(logical_font_size.0);
+        let h = PhysicalPx(m.height).to_logical(scale).0.max(fs);
 
         if w < 0.5 {
             if is_newline_at_utf16(text, m.textPosition) {
@@ -152,26 +224,94 @@ fn hit_test_layout_range(
             }
         }
 
-        let rect = Rect::<LogicalPx>::from_xywh(x, y, w, h);
-        // 合并同一视觉行内因中英/Emoji 字体切换拆出的相邻片段，消除行内选区拼缝
-        if let Some(prev) = merged.last_mut() {
-            let prev_bottom = prev.y.0 + prev.height.0;
-            let cur_bottom = rect.y.0 + rect.height.0;
-            let overlap = prev_bottom.min(cur_bottom) - prev.y.0.max(rect.y.0);
-            let min_h = prev.height.0.min(rect.height.0).max(1.0);
-            if overlap >= min_h * 0.55 {
-                let left = prev.x.0.min(rect.x.0);
-                let right = (prev.x.0 + prev.width.0).max(rect.x.0 + rect.width.0);
-                let top = prev.y.0.min(rect.y.0);
-                let bottom = prev_bottom.max(cur_bottom);
-                *prev = Rect::<LogicalPx>::from_xywh(left, top, (right - left).max(1.0), bottom - top);
-                continue;
+        let line_idx = find_line_index(&lines, y + h * 0.5);
+        let (opt_top, opt_bottom) = match line_idx.and_then(|i| lines.get(i)) {
+            Some(line) => {
+                // 基于真实排版基线收束单行选区上下边界：
+                // 避免 DirectWrite 顶部过大内行距造成上方虚胖，同时完整包住英文下伸部/逗号
+                let t = (line.baseline - fs * 0.94)
+                    .max(line.top)
+                    .min(line.top + line.height - fs * 0.90);
+                let b = (line.baseline + fs * 0.30).max(t + fs * 1.15);
+                (t.max(0.0), b)
             }
+            None => (y.max(0.0), y + h),
+        };
+
+        // 合并同一视觉行内因中英/Emoji/代码着色切出的相邻片段，杜绝行内拼接缝
+        let merged_into_prev = if let Some(prev) = spans.last_mut() {
+            let same_line = match (prev.line_idx, line_idx) {
+                (Some(a), Some(b)) => a == b,
+                _ => {
+                    let overlap = prev.bottom.min(opt_bottom) - prev.top.max(opt_top);
+                    let min_h = (prev.bottom - prev.top).min(opt_bottom - opt_top).max(1.0);
+                    overlap >= min_h * 0.55
+                }
+            };
+            if same_line {
+                prev.left = prev.left.min(x);
+                prev.right = prev.right.max(x + w);
+                prev.top = prev.top.min(opt_top);
+                prev.bottom = prev.bottom.max(opt_bottom);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if !merged_into_prev {
+            spans.push(LineSelectionSpan {
+                line_idx,
+                left: x,
+                right: x + w,
+                top: opt_top,
+                bottom: opt_bottom,
+            });
         }
-        merged.push(rect);
     }
 
-    merged
+    // 相邻视觉行之间执行无缝垂直拼接：
+    // 以「上一行下伸部」与「下一行上伸部」的光学中点为分界线，保证 prev.bottom == next.top（0 缝隙、0 重叠亮带）
+    for i in 1..spans.len() {
+        let (prev_idx, cur_idx) = (spans[i - 1].line_idx, spans[i].line_idx);
+        let is_adjacent = match (prev_idx, cur_idx) {
+            (Some(a), Some(b)) => b == a + 1,
+            _ => (spans[i].top - spans[i - 1].bottom).abs() <= fs * 0.6,
+        };
+        if !is_adjacent {
+            continue;
+        }
+        let raw_seam = match (
+            prev_idx.and_then(|idx| lines.get(idx)),
+            cur_idx.and_then(|idx| lines.get(idx)),
+        ) {
+            (Some(la), Some(lb)) => ((la.baseline + fs * 0.22) + (lb.baseline - fs * 0.80)) * 0.5,
+            _ => (spans[i - 1].bottom + spans[i].top) * 0.5,
+        };
+        let min_seam = spans[i - 1].top + fs * 0.90;
+        let max_seam = spans[i].bottom - fs * 0.90;
+        let seam = if min_seam <= max_seam {
+            raw_seam.clamp(min_seam, max_seam)
+        } else {
+            (spans[i - 1].bottom + spans[i].top) * 0.5
+        };
+        spans[i - 1].bottom = seam;
+        spans[i].top = seam;
+    }
+
+    spans
+        .into_iter()
+        .map(|sp| {
+            Rect::<LogicalPx>::from_xywh(
+                sp.left,
+                sp.top,
+                (sp.right - sp.left).max(1.0),
+                (sp.bottom - sp.top).max(fs * 0.90),
+            )
+        })
+        .collect()
 }
 
 impl LayoutCache {
@@ -220,8 +360,9 @@ impl LayoutCache {
         hit_test_layout_point(&layout, plain_text, local_x, local_y, scale)
     }
 
+    /// 返回 `(caret_x, line_top, line_height, baseline_y)` 逻辑像素坐标（基于 DirectWrite 真实行基线）
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn caret_rect_wrapped(
+    pub(crate) fn caret_visual_metrics_wrapped(
         &mut self,
         text: &str,
         char_idx: usize,
@@ -229,33 +370,25 @@ impl LayoutCache {
         logical_font_size: LogicalPx,
         max_width: Option<LogicalPx>,
         scale: ScaleFactor,
-    ) -> (f32, f32, f32) {
-        let fallback_line_h = (logical_font_size.0 * 1.35).ceil();
+    ) -> (f32, f32, f32, f32) {
+        let fs = logical_font_size.0;
+        let fallback_line_h = (fs * 1.35).ceil();
+        let fallback_base = fs * 1.08;
         let tenths = phys_font_tenths(logical_font_size, scale);
         let max_phys_w = resolve_max_phys_w(max_width, scale);
 
         if text.is_empty() {
-            let line_h = self
-                .build_layout("Ag中", role, tenths, max_phys_w, false)
-                .ok()
-                .and_then(|layout| {
-                    let mut px = 0.0f32;
-                    let mut py = 0.0f32;
-                    let mut hit = DWRITE_HIT_TEST_METRICS::default();
-                    unsafe {
-                        layout
-                            .HitTestTextPosition(0, false, &mut px, &mut py, &mut hit)
-                            .ok()
-                            .map(|()| PhysicalPx(hit.height).to_logical(scale).0)
-                    }
-                })
-                .unwrap_or(fallback_line_h)
-                .max(logical_font_size.0);
-            return (0.0, 0.0, line_h);
+            if let Ok(layout) = self.build_layout("Ag中", role, tenths, max_phys_w, false) {
+                let lines = collect_visual_lines(&layout, scale);
+                if let Some(first) = lines.first() {
+                    return (0.0, 0.0, first.height.max(fs), first.baseline);
+                }
+            }
+            return (0.0, 0.0, fallback_line_h, fallback_base);
         }
 
         let Ok(layout) = self.build_layout(text, role, tenths, max_phys_w, false) else {
-            return (0.0, 0.0, fallback_line_h);
+            return (0.0, 0.0, fallback_line_h, fallback_base);
         };
 
         let clamped = char_idx.min(text.chars().count());
@@ -269,15 +402,39 @@ impl LayoutCache {
                 .is_ok()
         } {
             let lx = PhysicalPx(px).to_logical(scale).0;
-            let ly = PhysicalPx(py).to_logical(scale).0;
-            let lh = PhysicalPx(hit.height)
-                .to_logical(scale)
-                .0
-                .max(logical_font_size.0);
-            (lx, ly, lh)
+            let raw_top = PhysicalPx(py).to_logical(scale).0;
+            let raw_h = PhysicalPx(hit.height).to_logical(scale).0.max(fs);
+            let lines = collect_visual_lines(&layout, scale);
+            if let Some(line) =
+                find_line_index(&lines, raw_top + raw_h * 0.5).and_then(|i| lines.get(i))
+            {
+                return (lx, line.top, line.height.max(fs), line.baseline);
+            }
+            (lx, raw_top, raw_h, raw_top + raw_h * 0.78)
         } else {
-            (0.0, 0.0, fallback_line_h)
+            (0.0, 0.0, fallback_line_h, fallback_base)
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn caret_rect_wrapped(
+        &mut self,
+        text: &str,
+        char_idx: usize,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> (f32, f32, f32) {
+        let (x, line_top, line_h, _) = self.caret_visual_metrics_wrapped(
+            text,
+            char_idx,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        );
+        (x, line_top, line_h)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -342,218 +499,5 @@ impl LayoutCache {
     ) -> LogicalPx {
         self.measure_text(text, role, logical_font_size, scale, max_width)
             .height
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::DirectWriteTextEngine;
-    use super::*;
-
-    #[test]
-    fn single_line_cjk_latin_emoji_caret_and_hit_test_roundtrip() {
-        let mut engine = DirectWriteTextEngine::new().expect("DirectWriteTextEngine");
-        let scale = ScaleFactor::new(1.25);
-        let text = "Hello 双子星 🚀✨ World";
-        let font_sz = LogicalPx(15.0);
-        let total_chars = text.chars().count();
-
-        let mut prev_x = -1.0f32;
-        for idx in 0..=total_chars {
-            let (cx, cy, lh) = engine.caret_rect_wrapped(
-                text,
-                idx,
-                FontRole::UiRegular,
-                font_sz,
-                None,
-                scale,
-            );
-            assert!(lh >= font_sz.0, "line height {lh} must be >= font size");
-            assert!(
-                cy >= -0.5 && cy < lh * 0.35,
-                "single line caret y={cy} should remain on line 0 (lh={lh})"
-            );
-            assert!(
-                cx >= prev_x - 0.5,
-                "caret x must be monotonic at char {idx}: prev={prev_x}, cur={cx}"
-            );
-            prev_x = cx;
-        }
-
-        // 在每个字符中点命中，必须精确映射到该字符或紧邻边界，且绝不因 Emoji UTF-16 代理对偏移
-        for idx in 0..total_chars {
-            let (x0, y0, lh) = engine.caret_rect_wrapped(
-                text,
-                idx,
-                FontRole::UiRegular,
-                font_sz,
-                None,
-                scale,
-            );
-            let (x1, _, _) = engine.caret_rect_wrapped(
-                text,
-                idx + 1,
-                FontRole::UiRegular,
-                font_sz,
-                None,
-                scale,
-            );
-            let probe_lead = x0 + (x1 - x0) * 0.2;
-            let probe_trail = x0 + (x1 - x0) * 0.8;
-            let hit_lead = engine.hit_test_point_wrapped(
-                text,
-                LogicalPx(probe_lead),
-                LogicalPx(y0 + lh * 0.5),
-                FontRole::UiRegular,
-                font_sz,
-                None,
-                scale,
-            );
-            let hit_trail = engine.hit_test_point_wrapped(
-                text,
-                LogicalPx(probe_trail),
-                LogicalPx(y0 + lh * 0.5),
-                FontRole::UiRegular,
-                font_sz,
-                None,
-                scale,
-            );
-            assert_eq!(hit_lead, idx, "leading hit mismatch for char {idx}");
-            assert_eq!(hit_trail, idx + 1, "trailing hit mismatch for char {idx}");
-        }
-    }
-
-    #[test]
-    fn hard_newlines_and_soft_wrap_caret_hit_test_and_selection_rects() {
-        let mut engine = DirectWriteTextEngine::new().expect("DirectWriteTextEngine");
-        let scale = ScaleFactor::new(1.5);
-        let font_sz = LogicalPx(14.0);
-        let max_w = Some(LogicalPx(180.0));
-        let text = "第一行 Prism GPU\n第二行包含很长的中英文混排句子用来触发自动软折行 🚀✨\n第三行末尾";
-
-        let total_h = engine.measure_text_height_wrapped(
-            text,
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert!(
-            total_h.0 >= font_sz.0 * 3.5,
-            "wrapped multiline text height {} should span >= 4 visual lines",
-            total_h.0
-        );
-
-        let line2_start = text.chars().position(|c| c == '\n').expect("newline") + 1;
-        let (x0, y0, lh0) = engine.caret_rect_wrapped(
-            text,
-            0,
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        let (x2, y2, lh2) = engine.caret_rect_wrapped(
-            text,
-            line2_start,
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert!(x0.abs() < 1.0 && x2.abs() < 1.0);
-        assert!(y2 > y0 + lh0 * 0.7, "line 2 y={y2} must be below line 1 y={y0}");
-
-        // 点击第一行右侧空白处必须停在第一行末尾（换行符之前），绝不跳到第二行行首
-        let hit_line1_end = engine.hit_test_point_wrapped(
-            text,
-            LogicalPx(175.0),
-            LogicalPx(y0 + lh0 * 0.5),
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert_eq!(hit_line1_end, line2_start - 1);
-
-        // 点击第二行起始区域必须命中第二行
-        let hit_line2 = engine.hit_test_point_wrapped(
-            text,
-            LogicalPx(2.0),
-            LogicalPx(y2 + lh2 * 0.5),
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert_eq!(hit_line2, line2_start);
-
-        // 跨越硬换行与软折行的选区必须产出 >= 3 个逐行连续且 y 递增的选区矩形
-        let total_chars = text.chars().count();
-        let rects = engine.selection_rects_wrapped(
-            text,
-            3,
-            total_chars - 2,
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert!(
-            rects.len() >= 3,
-            "expected >= 3 wrapped selection lines, got {}",
-            rects.len()
-        );
-        for pair in rects.windows(2) {
-            assert!(
-                pair[1].y.0 > pair[0].y.0 + pair[0].height.0 * 0.5,
-                "selection rects must advance monotonically across visual lines: {:?} vs {:?}",
-                pair[0],
-                pair[1]
-            );
-        }
-        for r in &rects {
-            assert!(r.width.0 > 1.0 && r.height.0 >= font_sz.0 * 0.9);
-        }
-
-        // 反向选区（start > end）必须与正向选区结果一致
-        let rev_rects = engine.selection_rects_wrapped(
-            text,
-            total_chars - 2,
-            3,
-            FontRole::UiRegular,
-            font_sz,
-            max_w,
-            scale,
-        );
-        assert_eq!(rects.len(), rev_rects.len());
-    }
-
-    #[test]
-    fn trailing_newline_places_caret_on_new_empty_line() {
-        let mut engine = DirectWriteTextEngine::new().expect("DirectWriteTextEngine");
-        let scale = ScaleFactor::new(1.0);
-        let text = "Line1\n";
-        let (_, y0, lh0) = engine.caret_rect_wrapped(
-            text,
-            0,
-            FontRole::Mono,
-            LogicalPx(14.0),
-            Some(LogicalPx(240.0)),
-            scale,
-        );
-        let (x1, y1, _) = engine.caret_rect_wrapped(
-            text,
-            text.chars().count(),
-            FontRole::Mono,
-            LogicalPx(14.0),
-            Some(LogicalPx(240.0)),
-            scale,
-        );
-        assert!(x1.abs() < 1.0, "caret after trailing newline should be at x=0, got {x1}");
-        assert!(
-            y1 > y0 + lh0 * 0.7,
-            "caret after trailing newline should advance to next line: y0={y0}, y1={y1}"
-        );
     }
 }

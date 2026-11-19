@@ -11,6 +11,8 @@ mod types;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod hit_test_tests;
+#[cfg(test)]
 mod tests;
 
 pub use types::{FontRole, RichTextSpan, TextSpanStyle};
@@ -234,7 +236,7 @@ impl DirectWriteTextEngine {
         )
     }
 
-    /// 多行/折行文本指定 `char` 索引处的逻辑光标坐标与行高 `(x, y, line_height)`
+    /// 多行/折行文本指定 `char` 索引处的逻辑光标坐标与行高 `(x, line_top, line_height)`
     #[allow(clippy::too_many_arguments)]
     pub fn caret_rect_wrapped(
         &mut self,
@@ -246,6 +248,27 @@ impl DirectWriteTextEngine {
         scale: ScaleFactor,
     ) -> (f32, f32, f32) {
         self.layout.caret_rect_wrapped(
+            text,
+            char_idx,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 多行/折行文本指定 `char` 索引处的完整光学行度量 `(x, line_top, line_height, baseline_y)`
+    #[allow(clippy::too_many_arguments)]
+    pub fn caret_visual_metrics_wrapped(
+        &mut self,
+        text: &str,
+        char_idx: usize,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> (f32, f32, f32, f32) {
+        self.layout.caret_visual_metrics_wrapped(
             text,
             char_idx,
             role,

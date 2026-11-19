@@ -2,12 +2,15 @@
 
 use super::compositor::CompositorState;
 use super::style::to_rich_spans;
+use super::text_selection_geom::{
+    default_selection_bg, emit_connected_selection_rects, is_dark_text_context,
+};
 use super::LayoutPipeline;
 use crate::context::UiContext;
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
 use crate::primitives::image_svg::emit_image_svg_on_layer_with_opacity;
 use crate::primitives::{CanvasPainter, ImageSvg, ShaderCanvas, Text};
-use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
+use prism_math::{Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use prism_platform_win32::CursorIcon;
 use prism_renderer_d3d11::{
     DirectWriteTextEngine, PaintLayer, RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive,
@@ -88,33 +91,22 @@ impl LayoutPipeline {
                         scale,
                     )
                 };
+                let is_dark = is_dark_text_context(ctx.active_theme_id.is_dark(), txt.color);
                 let base_sel_bg = txt
                     .selection_bg
-                    .unwrap_or_else(|| ctx.palette().accent_primary.with_alpha(0.28));
+                    .unwrap_or_else(|| default_selection_bg(is_dark));
                 let sel_color = comp.modulate_color(base_sel_bg);
-                let is_overlay = self.current_layer == PaintLayer::Overlay;
-                for r in sel_rects {
-                    let sel_phys = Rect::<LogicalPx>::from_xywh(
-                        visual_rect.x.0 + r.x.0 * comp.scale,
-                        visual_rect.y.0 + r.y.0 * comp.scale,
-                        (r.width.0 * comp.scale).max(2.0),
-                        r.height.0 * comp.scale,
-                    )
-                    .snap_to_pixel(scale);
-                    scene.sdf_rects.push(SdfRectPrimitive {
-                        layer: self.current_layer,
-                        rect: sel_phys,
-                        clip: clip_phys,
-                        radii: Corners::all(LogicalPx(3.0 * comp.scale))
-                            .to_physical_clamped(scale, sel_phys),
-                        fill_top: sel_color,
-                        fill_bottom: sel_color,
-                        border_color: Color::TRANSPARENT,
-                        border_width: PhysicalPx::ZERO,
-                        immune_to_punch_hole: is_overlay,
-                        ..Default::default()
-                    });
-                }
+                emit_connected_selection_rects(
+                    &sel_rects,
+                    visual_rect.x.0,
+                    visual_rect.y.0,
+                    clip_phys,
+                    self.current_layer,
+                    scale,
+                    comp,
+                    sel_color,
+                    scene,
+                );
             }
         }
 

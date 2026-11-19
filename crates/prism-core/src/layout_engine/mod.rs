@@ -4,6 +4,7 @@ mod compositor;
 mod leaf_emit;
 mod style;
 mod text_input_emit;
+mod text_selection_geom;
 mod virtual_list_emit;
 
 pub use compositor::CompositorState;
