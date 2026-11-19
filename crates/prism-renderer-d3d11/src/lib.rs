@@ -14,13 +14,13 @@ pub use stage1_contract::{
     PositionedGlyph, SvgRasterSpec,
 };
 pub use batcher::{
-    BitmapSourceData, PaintLayer, PunchOutHole, RasterBitmapPrimitive, ScenePrimitiveList,
-    SdfRectPrimitive, SdfSegmentPrimitive, TextRunPrimitive,
+    BitmapSourceData, PaintLayer, PunchOutHole, RasterBitmapPrimitive, RichTextRunPrimitive,
+    ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive, TextRunPrimitive,
 };
 pub use device::RendererBackend;
 pub use headless::{render_headless_png, render_headless_rgba8, save_headless_png};
 pub use svg_raster::compute_svg_atlas_key;
-pub use text_engine::{DirectWriteTextEngine, FontRole};
+pub use text_engine::{DirectWriteTextEngine, FontRole, RichTextSpan, TextSpanStyle};
 pub use wic_image::compute_image_atlas_key;
 
 use batcher::CompiledFrameBatches;
@@ -414,8 +414,10 @@ mod tests {
         let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, 1860.0, 1200.0);
 
         let build_scene = |frame: u64| -> ScenePrimitiveList {
-            let mut scene = ScenePrimitiveList::default();
-            scene.clear_color = Color::from_rgba8(241, 245, 249, 255);
+            let mut scene = ScenePrimitiveList {
+                clear_color: Color::from_rgba8(241, 245, 249, 255),
+                ..Default::default()
+            };
 
             // 36 static Base UI text runs across window
             for i in 0..36usize {
@@ -656,8 +658,10 @@ mod tests {
             tint_rgba: None,
         };
 
-        let mut scene = ScenePrimitiveList::default();
-        scene.clear_color = Color::WHITE;
+        let mut scene = ScenePrimitiveList {
+            clear_color: Color::WHITE,
+            ..Default::default()
+        };
         scene.sdf_rects.push(SdfRectPrimitive {
             layer: PaintLayer::Base,
             rect: Rect::<PhysicalPx>::from_xywh(10.0, 10.0, 400.0, 200.0),
@@ -807,8 +811,10 @@ mod tests {
                 D3d11Renderer::new(hwnd.0 as isize, init_sz).expect("D3d11Renderer::new");
             let scale = ScaleFactor::new(1.5);
 
-            let mut scene = ScenePrimitiveList::default();
-            scene.clear_color = Color::from_rgba8(241, 245, 249, 255);
+            let mut scene = ScenePrimitiveList {
+                clear_color: Color::from_rgba8(241, 245, 249, 255),
+                ..Default::default()
+            };
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer: PaintLayer::Base,
                 rect: Rect::<PhysicalPx>::from_xywh(0.0, 0.0, 1860.0, 1200.0),

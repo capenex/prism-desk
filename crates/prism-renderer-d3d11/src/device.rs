@@ -1,11 +1,10 @@
-//! D3D11 设备初始化、WARP 软光栅自动降级兜底、运行时 D3DCompile 着色器编译与 DEVICE_REMOVED 检测
+//! D3D11 设备初始化、WARP 软光栅自动降级兜底、离线预编译 DXBC 着色器加载与 DEVICE_REMOVED 检测
 
 use windows::core::{Interface, PCSTR};
 use windows::Win32::Foundation::HMODULE;
-use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::{
-    ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
-    D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0,
+    D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -16,8 +15,10 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_DRIVER_INTERNAL_ERROR,
 };
 
-const SDF_HLSL_SRC: &str = include_str!("../shaders/sdf_primitive.hlsl");
-const GLYPH_HLSL_SRC: &str = include_str!("../shaders/textured_glyph.hlsl");
+pub(crate) const SDF_VS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sdf_vs.cso"));
+pub(crate) const SDF_PS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sdf_ps.cso"));
+pub(crate) const GLYPH_VS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/glyph_vs.cso"));
+pub(crate) const GLYPH_PS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/glyph_ps.cso"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererBackend {
@@ -177,21 +178,15 @@ impl GpuDeviceContext {
         let context = context.ok_or_else(|| "D3D11 context is None".to_string())?;
         let adapter_name = query_adapter_name(&device, backend);
 
-        // 编译 SDF 单 Pass 着色器
-        let sdf_vs_blob = compile_hlsl(SDF_HLSL_SRC, "sdf_primitive.hlsl", "vs_main", "vs_4_0")?;
-        let sdf_ps_blob = compile_hlsl(SDF_HLSL_SRC, "sdf_primitive.hlsl", "ps_main", "ps_4_0")?;
-        let sdf_vs = create_vs(&device, &sdf_vs_blob)?;
-        let sdf_ps = create_ps(&device, &sdf_ps_blob)?;
-        let sdf_layout = create_sdf_input_layout(&device, &sdf_vs_blob)?;
+        // 加载编译期离线预编译的 SDF 单 Pass DXBC 着色器
+        let sdf_vs = create_vs(&device, SDF_VS_DXBC)?;
+        let sdf_ps = create_ps(&device, SDF_PS_DXBC)?;
+        let sdf_layout = create_sdf_input_layout(&device, SDF_VS_DXBC)?;
 
-        // 编译字形与位图图集着色器
-        let glyph_vs_blob =
-            compile_hlsl(GLYPH_HLSL_SRC, "textured_glyph.hlsl", "vs_main", "vs_4_0")?;
-        let glyph_ps_blob =
-            compile_hlsl(GLYPH_HLSL_SRC, "textured_glyph.hlsl", "ps_main", "ps_4_0")?;
-        let glyph_vs = create_vs(&device, &glyph_vs_blob)?;
-        let glyph_ps = create_ps(&device, &glyph_ps_blob)?;
-        let glyph_layout = create_glyph_input_layout(&device, &glyph_vs_blob)?;
+        // 加载编译期离线预编译的字形与位图图集 DXBC 着色器
+        let glyph_vs = create_vs(&device, GLYPH_VS_DXBC)?;
+        let glyph_ps = create_ps(&device, GLYPH_PS_DXBC)?;
+        let glyph_layout = create_glyph_input_layout(&device, GLYPH_VS_DXBC)?;
 
         // 全局常量缓冲
         let globals_cb = create_dynamic_cb(&device, core::mem::size_of::<SceneGlobalsCpu>())?;
@@ -313,71 +308,21 @@ fn query_adapter_name(device: &ID3D11Device, backend: RendererBackend) -> String
     "Direct3D 11 Hardware".to_string()
 }
 
-fn compile_hlsl(
-    source: &str,
-    source_name: &str,
-    entry: &str,
-    target: &str,
-) -> Result<ID3DBlob, String> {
-    let src_name_c = format!("{source_name}\0");
-    let entry_c = format!("{entry}\0");
-    let target_c = format!("{target}\0");
-    let mut code_blob: Option<ID3DBlob> = None;
-    let mut err_blob: Option<ID3DBlob> = None;
-
-    let hr = unsafe {
-        D3DCompile(
-            source.as_ptr() as *const core::ffi::c_void,
-            source.len(),
-            PCSTR(src_name_c.as_ptr()),
-            None,
-            None,
-            PCSTR(entry_c.as_ptr()),
-            PCSTR(target_c.as_ptr()),
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code_blob,
-            Some(&mut err_blob),
-        )
-    };
-
-    if let Err(e) = hr {
-        let detail = if let Some(err) = err_blob {
-            unsafe {
-                let ptr = err.GetBufferPointer() as *const u8;
-                let len = err.GetBufferSize();
-                String::from_utf8_lossy(core::slice::from_raw_parts(ptr, len)).to_string()
-            }
-        } else {
-            e.to_string()
-        };
-        return Err(format!("HLSL compile error ({source_name}:{entry}): {detail}"));
-    }
-
-    code_blob.ok_or_else(|| "D3DCompile succeeded without output blob".to_string())
-}
-
-fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
-    unsafe {
-        core::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
-    }
-}
-
-fn create_vs(device: &ID3D11Device, blob: &ID3DBlob) -> Result<ID3D11VertexShader, String> {
+fn create_vs(device: &ID3D11Device, bytecode: &[u8]) -> Result<ID3D11VertexShader, String> {
     let mut vs: Option<ID3D11VertexShader> = None;
     unsafe {
         device
-            .CreateVertexShader(blob_bytes(blob), None, Some(&mut vs))
+            .CreateVertexShader(bytecode, None, Some(&mut vs))
             .map_err(|e| format!("CreateVertexShader failed: {e}"))?;
     }
     vs.ok_or_else(|| "VertexShader is None".to_string())
 }
 
-fn create_ps(device: &ID3D11Device, blob: &ID3DBlob) -> Result<ID3D11PixelShader, String> {
+fn create_ps(device: &ID3D11Device, bytecode: &[u8]) -> Result<ID3D11PixelShader, String> {
     let mut ps: Option<ID3D11PixelShader> = None;
     unsafe {
         device
-            .CreatePixelShader(blob_bytes(blob), None, Some(&mut ps))
+            .CreatePixelShader(bytecode, None, Some(&mut ps))
             .map_err(|e| format!("CreatePixelShader failed: {e}"))?;
     }
     ps.ok_or_else(|| "PixelShader is None".to_string())
@@ -385,11 +330,11 @@ fn create_ps(device: &ID3D11Device, blob: &ID3DBlob) -> Result<ID3D11PixelShader
 
 fn create_sdf_input_layout(
     device: &ID3D11Device,
-    vs_blob: &ID3DBlob,
+    vs_bytecode: &[u8],
 ) -> Result<ID3D11InputLayout, String> {
     let elems = [
         D3D11_INPUT_ELEMENT_DESC {
-            SemanticName: PCSTR(b"POSITION\0".as_ptr()),
+            SemanticName: PCSTR(c"POSITION".as_ptr().cast()),
             SemanticIndex: 0,
             Format: DXGI_FORMAT_R32G32_FLOAT,
             InputSlot: 0,
@@ -409,7 +354,7 @@ fn create_sdf_input_layout(
     let mut layout: Option<ID3D11InputLayout> = None;
     unsafe {
         device
-            .CreateInputLayout(&elems, blob_bytes(vs_blob), Some(&mut layout))
+            .CreateInputLayout(&elems, vs_bytecode, Some(&mut layout))
             .map_err(|e| format!("CreateInputLayout(SDF) failed: {e}"))?;
     }
     layout.ok_or_else(|| "SDF InputLayout is None".to_string())
@@ -417,11 +362,11 @@ fn create_sdf_input_layout(
 
 fn create_glyph_input_layout(
     device: &ID3D11Device,
-    vs_blob: &ID3DBlob,
+    vs_bytecode: &[u8],
 ) -> Result<ID3D11InputLayout, String> {
     let elems = [
         D3D11_INPUT_ELEMENT_DESC {
-            SemanticName: PCSTR(b"POSITION\0".as_ptr()),
+            SemanticName: PCSTR(c"POSITION".as_ptr().cast()),
             SemanticIndex: 0,
             Format: DXGI_FORMAT_R32G32_FLOAT,
             InputSlot: 0,
@@ -438,7 +383,7 @@ fn create_glyph_input_layout(
     let mut layout: Option<ID3D11InputLayout> = None;
     unsafe {
         device
-            .CreateInputLayout(&elems, blob_bytes(vs_blob), Some(&mut layout))
+            .CreateInputLayout(&elems, vs_bytecode, Some(&mut layout))
             .map_err(|e| format!("CreateInputLayout(Glyph) failed: {e}"))?;
     }
     layout.ok_or_else(|| "Glyph InputLayout is None".to_string())
@@ -446,7 +391,7 @@ fn create_glyph_input_layout(
 
 const fn inst_float4(semantic_index: u32, offset: u32) -> D3D11_INPUT_ELEMENT_DESC {
     D3D11_INPUT_ELEMENT_DESC {
-        SemanticName: PCSTR(b"TEXCOORD\0".as_ptr()),
+        SemanticName: PCSTR(c"TEXCOORD".as_ptr().cast()),
         SemanticIndex: semantic_index,
         Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
         InputSlot: 1,
