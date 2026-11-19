@@ -1,25 +1,23 @@
-//! 应用状态模型与事件/任务调度（Action 常量与种子数据分离至 `state_seed.rs`，零 UI 构建逻辑）
+//! 应用状态模型与事件/任务调度（由 `prism_kit::motion::ThemeEngine` 统一托管 4 大预设家族与波纹转场）
 
 use crate::agent_worker::{
-    build_rich_report_html, read_file_preview, run_agent_turn_sync, scan_workspace_files,
-    spawn_agent_task, AgentConfig, ApiProvider, ChatTurn, SpawnTaskRequest, WorkerUpdate,
-    WorkspaceFile,
+    read_file_preview, run_agent_turn_sync, scan_workspace_files, spawn_agent_task, AgentConfig,
+    ApiProvider, ChatTurn, SpawnTaskRequest, WorkerUpdate, WorkspaceFile,
 };
 use crate::animator::AgentAnimator;
-use crate::glass_themes::{
-    build_glass_tokens, build_solid_fallback_tokens, GlassPalette, GlassThemeTokens, GlassTier,
-    MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
-};
 pub use crate::state_seed::*;
 use prism_core::{
     AppCommandSink, AppEvent, DispatchedAction, KeyCode, SceneBackdrop, SystemAction,
     TextInputState, ThemeId, ThemeTransitionSpec, UiContext, WakeHandle, WidgetId, WindowCommand,
 };
 use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput, ModalMotion, ModalSpec, MODAL_SPRING};
+use prism_kit::motion::ThemeEngine;
+use prism_kit::recipes::AppearanceEvent;
+use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset};
 use prism_kit::toast::toast_widget_id;
 use prism_kit::{ToastKind, ToastQueue};
 use prism_math::{LogicalPx, Point, ScaleFactor, Size, Spring};
-use prism_webview_bridge::{open_detached_rich_window, EphemeralWindowReaper, RichContentSource};
+use prism_webview_bridge::EphemeralWindowReaper;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -47,10 +45,7 @@ pub struct AgentAppState {
     pub last_duration_ms: u64,
     pub right_panel_open: bool,
     pub right_tab: RightTab,
-    pub glass_enabled: bool,
-    pub glass_palette: GlassPalette,
-    pub glass_tier: GlassTier,
-    pub blur_radius_px: f32,
+    pub theme_engine: ThemeEngine,
     pub popover_open: bool,
     pub settings_open: bool,
     pub modal_spring: Spring,
@@ -85,14 +80,14 @@ impl AgentAppState {
         let next_turn_id = turns.len() as u64 + 1;
         let total_tokens = turns.iter().map(|t| t.est_tokens).sum();
         let last_duration_ms = turns.last().map(|t| t.duration_ms).unwrap_or(34);
+        let default_preset = StylePreset::Liuli { palette: LiuliPalette::TwilightInk, tier: GlassTier::Balanced };
 
         Self {
             workspace_root, workspace_name, all_files, selected_file, selected_preview,
             attached_file: None, turns, page_from_end: 0, next_turn_id,
             is_running: false, active_turn_id: None, total_tokens, last_duration_ms,
             right_panel_open: true, right_tab: RightTab::Preview,
-            glass_enabled: true, glass_palette: GlassPalette::TwilightInk,
-            glass_tier: GlassTier::Balanced, blur_radius_px: GlassTier::Balanced.blur_radius_px(),
+            theme_engine: ThemeEngine::new(default_preset),
             popover_open: false, settings_open: false,
             modal_spring: Spring::with_config(0.0, MODAL_SPRING),
             animator: AgentAnimator::default(), config, draft_provider,
@@ -110,10 +105,23 @@ impl AgentAppState {
         for t in &mut self.turns { t.mode_label = lbl.clone(); }
     }
 
-    pub fn apply_theme_cli(&mut self, palette: Option<GlassPalette>, tier: Option<GlassTier>, light: bool, open_popover: bool) {
-        if let Some(p) = palette { self.glass_palette = p; self.glass_enabled = true; }
-        if let Some(t) = tier { self.glass_tier = t; self.blur_radius_px = t.blur_radius_px(); self.glass_enabled = true; }
-        if light && palette.is_none() && tier.is_none() { self.glass_enabled = false; }
+    pub fn apply_theme_cli(
+        &mut self,
+        preset: Option<StylePreset>,
+        palette: Option<LiuliPalette>,
+        tier: Option<GlassTier>,
+        light: bool,
+        open_popover: bool,
+    ) {
+        if let Some(p) = preset {
+            self.theme_engine.switch_preset(p, None);
+            if let Some(t) = tier.filter(|_| p.is_glass()) { self.theme_engine.set_tier(t); }
+        } else if palette.is_some() || tier.is_some() {
+            if let Some(p) = palette { self.theme_engine.set_liuli_palette(p, None); }
+            if let Some(t) = tier { self.theme_engine.set_tier(t); }
+        } else if light {
+            self.theme_engine.switch_preset(StylePreset::NordicClean, None);
+        }
         if open_popover {
             self.popover_open = true;
             self.animator.snap_popover_open(true);
@@ -121,25 +129,15 @@ impl AgentAppState {
     }
 
     pub fn preferred_theme_id(&self) -> ThemeId {
-        if self.glass_enabled && !self.glass_palette.is_light() { ThemeId::InkNight } else { ThemeId::NordicFrost }
+        if self.theme_engine.theme().is_light { ThemeId::NordicFrost } else { ThemeId::InkNight }
     }
 
     pub fn mode_label_zh(&self) -> String {
         if self.config.api_key.trim().is_empty() { "本地分析器".into() } else { format!("AI · {}", self.config.model) }
     }
 
-    pub fn active_backdrop(&self) -> Option<SceneBackdrop> {
-        if !self.glass_enabled { return None; }
-        Some(build_glass_tokens(self.glass_palette, self.glass_tier, self.blur_radius_px).backdrop)
-    }
-
-    pub fn active_glass_tokens(&self, ctx: &UiContext) -> GlassThemeTokens {
-        if self.glass_enabled {
-            build_glass_tokens(self.glass_palette, self.glass_tier, self.blur_radius_px)
-        } else {
-            build_solid_fallback_tokens(&ctx.palette(), self.glass_palette, self.glass_tier, self.blur_radius_px)
-        }
-    }
+    pub fn active_theme(&self) -> &DesignTheme { self.theme_engine.theme() }
+    pub fn active_backdrop(&self) -> Option<SceneBackdrop> { self.theme_engine.backdrop() }
 
     pub fn run_batch_prompts_sync(&mut self, prompts: &[String]) {
         if prompts.is_empty() { return; }
@@ -164,7 +162,8 @@ impl AgentAppState {
     }
 
     pub fn filtered_files(&self, ctx: &UiContext) -> Vec<WorkspaceFile> {
-        let q = ctx.text_inputs.get(&WidgetId::from_label(ID_FILTER_INPUT)).map(|s| s.text.trim().to_ascii_lowercase()).unwrap_or_default();
+        let q = ctx.text_inputs.get(&WidgetId::from_label(ID_FILTER_INPUT))
+            .map(|s| s.text.trim().to_ascii_lowercase()).unwrap_or_default();
         if q.is_empty() { return self.all_files.clone(); }
         self.all_files.iter().filter(|f| f.rel_path.to_ascii_lowercase().contains(&q)).cloned().collect()
     }
@@ -239,8 +238,7 @@ impl AgentAppState {
                 else if *key == KeyCode::Escape && self.popover_open {
                     self.popover_open = false;
                     self.animator.set_popover_open(false);
-                }
-                else if *key == KeyCode::Escape && self.settings_open {
+                } else if *key == KeyCode::Escape && self.settings_open {
                     let spec = self.settings_modal_spec();
                     if should_dismiss(&spec, modal_card_rect(&spec, 340.0, self.last_viewport), ModalInput::EscapePressed).is_some() {
                         self.close_settings();
@@ -257,24 +255,6 @@ impl AgentAppState {
 
     pub fn handle_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, sink: &mut AppCommandSink) {
         for act in actions { self.dispatch_action(act.action_tag, act.widget_id, ctx, sink); }
-    }
-
-    fn set_palette(&mut self, pal: GlassPalette, ctx: &mut UiContext, sink: &mut AppCommandSink) {
-        let changed = self.glass_palette != pal || !self.glass_enabled;
-        self.glass_palette = pal;
-        self.glass_enabled = true;
-        let tid = self.preferred_theme_id();
-        ctx.active_theme_id = tid;
-        sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(tid.is_dark()));
-        if changed {
-            let fallback = Point::new(
-                LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)),
-                LogicalPx(26.0),
-            );
-            let origin_phys = ctx.pointer_pos.unwrap_or(fallback).to_physical(self.last_scale_factor);
-            let ring_color = build_glass_tokens(pal, self.glass_tier, self.blur_radius_px).accent;
-            self.animator.trigger_theme_ripple(origin_phys, ring_color);
-        }
     }
 
     fn dispatch_action(&mut self, tag: u32, widget_id: WidgetId, ctx: &mut UiContext, sink: &mut AppCommandSink) {
@@ -302,8 +282,22 @@ impl AgentAppState {
             }
             return;
         }
-        if (ACT_BLUR_PRESET_BASE..=ACT_BLUR_PRESET_MAX).contains(&tag) {
-            self.blur_radius_px = ((tag - ACT_BLUR_PRESET_BASE) as f32).clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX);
+        let fallback = Point::new(LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)), LogicalPx(26.0));
+        let origin_phys = ctx.pointer_pos.unwrap_or(fallback).to_physical(self.last_scale_factor);
+        if let Some(ev) = APPEARANCE_ACTIONS.handle_action(tag, &mut self.theme_engine, Some(origin_phys)) {
+            match ev {
+                AppearanceEvent::ClosePopover => {
+                    self.popover_open = false;
+                    self.animator.set_popover_open(false);
+                }
+                AppearanceEvent::PresetChanged(_)
+                | AppearanceEvent::TierChanged(_)
+                | AppearanceEvent::BlurChanged(_) => {
+                    self.theme_engine.sync_ui_context(ctx);
+                    sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
+                }
+                AppearanceEvent::ConsumedNoop => {}
+            }
             return;
         }
         match tag {
@@ -314,21 +308,6 @@ impl AgentAppState {
                 self.popover_open = !self.popover_open;
                 self.animator.set_popover_open(self.popover_open);
             }
-            ACT_CLOSE_POPOVER => {
-                self.popover_open = false;
-                self.animator.set_popover_open(false);
-            }
-            ACT_POPOVER_NOOP => {}
-            ACT_PALETTE_TWILIGHT => self.set_palette(GlassPalette::TwilightInk, ctx, sink),
-            ACT_PALETTE_ICE => self.set_palette(GlassPalette::IceSky, ctx, sink),
-            ACT_PALETTE_SAKURA => self.set_palette(GlassPalette::SakuraDay, ctx, sink),
-            ACT_PALETTE_AMBER => self.set_palette(GlassPalette::MorningAmber, ctx, sink),
-            ACT_PALETTE_NORDIC => self.set_palette(GlassPalette::NordicFrost, ctx, sink),
-            ACT_GLASS_AIRY => { self.glass_tier = GlassTier::Airy; self.blur_radius_px = GlassTier::Airy.blur_radius_px(); }
-            ACT_GLASS_BALANCED => { self.glass_tier = GlassTier::Balanced; self.blur_radius_px = GlassTier::Balanced.blur_radius_px(); }
-            ACT_GLASS_FROSTED => { self.glass_tier = GlassTier::Frosted; self.blur_radius_px = GlassTier::Frosted.blur_radius_px(); }
-            ACT_BLUR_DEC => self.blur_radius_px = (self.blur_radius_px - 2.0).clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
-            ACT_BLUR_INC => self.blur_radius_px = (self.blur_radius_px + 2.0).clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
             ACT_TOGGLE_RIGHT_PANEL => {
                 self.right_panel_open = !self.right_panel_open;
                 self.animator.set_inspector_open(self.right_panel_open);
@@ -370,10 +349,22 @@ impl AgentAppState {
             ACT_SETTINGS_PROVIDER_CYCLE => self.draft_provider = self.draft_provider.next(),
             ACT_SETTINGS_CLEAR_KEY => {
                 self.config.api_key.clear();
-                if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) { inp.text.clear(); inp.cursor_chars = 0; }
+                if let Some(inp) = ctx.text_inputs.get_mut(&WidgetId::from_label(ID_CFG_API_KEY)) {
+                    inp.text.clear(); inp.cursor_chars = 0;
+                }
             }
-            ACT_SETTINGS_SAVE => self.save_settings(ctx),
-            ACT_OPEN_RICH_REPORT => self.open_report(ctx),
+            ACT_SETTINGS_SAVE => {
+                self.config = build_saved_config(ctx, &self.config, self.draft_provider);
+                self.close_settings();
+                self.toasts.push(ToastKind::Success, format!("配置已保存 · {}", self.config.effective_mode_label()));
+            }
+            ACT_OPEN_RICH_REPORT => {
+                let sel = self.selected_file.as_deref().map(|p| (p, self.selected_preview.as_str()));
+                match open_session_report(&self.workspace_root, &self.turns, sel, ctx.active_theme_id.slug(), &mut self.reaper) {
+                    Ok(id) => { self.toasts.push(ToastKind::Success, format!("已打开独立报告窗 #{id}")); }
+                    Err(e) => { self.toasts.push(ToastKind::Error, format!("打开报告窗失败: {e}")); }
+                }
+            }
             ACT_DISMISS_TOAST => {
                 let base = WidgetId::from_label(ID_TOAST_BASE);
                 let tid = self.toasts.visible().find(|t| toast_widget_id(base, t.id) == widget_id).map(|t| t.id);
@@ -383,50 +374,22 @@ impl AgentAppState {
         }
     }
 
-    fn save_settings(&mut self, ctx: &UiContext) {
-        let base_url = input_val(ctx, ID_CFG_BASE_URL, &self.config.base_url);
-        let model = input_val(ctx, ID_CFG_MODEL, &self.config.model);
-        let entered_key = input_val(ctx, ID_CFG_API_KEY, "");
-        let api_key = if entered_key.is_empty() { self.config.api_key.clone() } else { entered_key };
-        self.config = AgentConfig {
-            provider: self.draft_provider,
-            base_url: if base_url.is_empty() { "https://generativelanguage.googleapis.com/v1beta".into() } else { base_url },
-            model: if model.is_empty() { "gemini-4-neon".into() } else { model },
-            api_key,
-        };
-        self.close_settings();
-        self.toasts.push(ToastKind::Success, format!("配置已保存 · {}", self.config.effective_mode_label()));
-    }
-
-    fn open_report(&mut self, ctx: &UiContext) {
-        let sel = self.selected_file.as_deref().map(|p| (p, self.selected_preview.as_str()));
-        let html = build_rich_report_html(&self.workspace_root, &self.turns, sel);
-        match open_detached_rich_window("Prism Coder · 会话精读与 Diff 报告", RichContentSource::InlineHtml(&html), ctx.active_theme_id.slug()) {
-            Ok(win) => {
-                let id = win.id;
-                self.reaper.track(win);
-                self.toasts.push(ToastKind::Success, format!("已打开独立报告窗 #{id}"));
-            }
-            Err(e) => {
-                self.toasts.push(ToastKind::Error, format!("打开报告窗失败: {e}"));
-            }
-        }
-    }
-
     pub fn tick(&mut self, dt_secs: f32, _sink: &mut AppCommandSink) {
         self.poll_worker();
+        let _ = self.theme_engine.tick(dt_secs);
         let _ = self.animator.advance(dt_secs);
         let _ = self.modal_spring.advance(dt_secs);
         if self.toasts.needs_tick() { let _ = self.toasts.tick(dt_secs); }
         self.reaper.poll_cleanup();
     }
 
-    pub fn active_theme_transition(&self) -> Option<ThemeTransitionSpec> {
-        self.animator.theme_transition()
-    }
+    pub fn active_theme_transition(&self) -> Option<ThemeTransitionSpec> { self.theme_engine.theme_transition() }
 
     pub fn needs_animation_frame(&self) -> bool {
-        self.animator.is_active() || !self.modal_spring.is_settled() || self.toasts.needs_tick()
+        self.theme_engine.needs_animation_frame()
+            || self.animator.is_active()
+            || !self.modal_spring.is_settled()
+            || self.toasts.needs_tick()
     }
 
     pub fn close_settings(&mut self) { self.settings_open = false; self.modal_spring.set_target(0.0); }

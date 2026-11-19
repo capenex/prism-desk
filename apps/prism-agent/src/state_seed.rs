@@ -1,16 +1,19 @@
 //! Action Tag 常量表、Widget ID 常量与默认种子对话构建器
 
-use crate::agent_worker::{AgentConfig, ChatTurn, CodeSnippet, ToolCallLog, WorkspaceFile};
+use crate::agent_worker::{
+    build_rich_report_html, AgentConfig, ApiProvider, ChatTurn, CodeSnippet, ToolCallLog,
+    WorkspaceFile,
+};
 use prism_core::{UiContext, WidgetId};
+use prism_kit::recipes::AppearanceActions;
+use prism_webview_bridge::{open_detached_rich_window, EphemeralWindowReaper, RichContentSource};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const ACT_WIN_MIN: u32 = 1;
 pub const ACT_WIN_MAX: u32 = 2;
 pub const ACT_WIN_CLOSE: u32 = 3;
 pub const ACT_TOGGLE_POPOVER: u32 = 4;
-pub const ACT_CLOSE_POPOVER: u32 = 5;
-pub const ACT_POPOVER_NOOP: u32 = 6;
 pub const ACT_TOGGLE_RIGHT_PANEL: u32 = 7;
 pub const ACT_OPEN_SETTINGS: u32 = 8;
 pub const ACT_OPEN_RICH_REPORT: u32 = 9;
@@ -36,19 +39,8 @@ pub const ACT_SETTINGS_CLEAR_KEY: u32 = 53;
 pub const ACT_SETTINGS_PROVIDER_CYCLE: u32 = 54;
 pub const ACT_DISMISS_TOAST: u32 = 60;
 
-pub const ACT_PALETTE_TWILIGHT: u32 = 70;
-pub const ACT_PALETTE_ICE: u32 = 71;
-pub const ACT_PALETTE_SAKURA: u32 = 72;
-pub const ACT_PALETTE_AMBER: u32 = 73;
-pub const ACT_PALETTE_NORDIC: u32 = 74;
-
-pub const ACT_GLASS_AIRY: u32 = 80;
-pub const ACT_GLASS_BALANCED: u32 = 81;
-pub const ACT_GLASS_FROSTED: u32 = 82;
-pub const ACT_BLUR_DEC: u32 = 85;
-pub const ACT_BLUR_INC: u32 = 86;
-pub const ACT_BLUR_PRESET_BASE: u32 = 100;
-pub const ACT_BLUR_PRESET_MAX: u32 = 150;
+/// 外观弹出浮窗统一 Action Tag 映射（连续占用 `70..134`，零冲突）
+pub const APPEARANCE_ACTIONS: AppearanceActions = AppearanceActions::from_base(70);
 
 pub const ACT_FILE_ROW_BASE: u32 = 10_000;
 pub const ACT_COPY_CODE_BASE: u32 = 20_000;
@@ -69,6 +61,46 @@ pub(crate) fn input_val(ctx: &UiContext, label: &str, fallback: &str) -> String 
         .get(&WidgetId::from_label(label))
         .map(|s| s.text.trim().to_string())
         .unwrap_or_else(|| fallback.into())
+}
+
+pub(crate) fn build_saved_config(
+    ctx: &UiContext,
+    current: &AgentConfig,
+    provider: ApiProvider,
+) -> AgentConfig {
+    let base_url = input_val(ctx, ID_CFG_BASE_URL, &current.base_url);
+    let model = input_val(ctx, ID_CFG_MODEL, &current.model);
+    let entered_key = input_val(ctx, ID_CFG_API_KEY, "");
+    let api_key = if entered_key.is_empty() { current.api_key.clone() } else { entered_key };
+    AgentConfig {
+        provider,
+        base_url: if base_url.is_empty() {
+            "https://generativelanguage.googleapis.com/v1beta".into()
+        } else {
+            base_url
+        },
+        model: if model.is_empty() { "gemini-4-neon".into() } else { model },
+        api_key,
+    }
+}
+
+pub(crate) fn open_session_report(
+    workspace_root: &Path,
+    turns: &[ChatTurn],
+    selected: Option<(&str, &str)>,
+    theme_slug: &str,
+    reaper: &mut EphemeralWindowReaper,
+) -> Result<u64, String> {
+    let html = build_rich_report_html(workspace_root, turns, selected);
+    let win = open_detached_rich_window(
+        "Prism Coder · 会话精读与 Diff 报告",
+        RichContentSource::InlineHtml(&html),
+        theme_slug,
+    )
+    .map_err(|e| e.to_string())?;
+    let id = win.id;
+    reaper.track(win);
+    Ok(id)
 }
 
 pub(crate) fn resolve_workspace_root(workspace_override: Option<PathBuf>) -> PathBuf {
