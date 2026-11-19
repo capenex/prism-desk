@@ -10,6 +10,7 @@ members = [
     "apps/prism-mvp",
     "apps/lumina-md",
     "apps/prism-agent",
+    "apps/prism-spotlight",
 ]
 
 [workspace.package]

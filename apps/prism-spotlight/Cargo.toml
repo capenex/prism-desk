@@ -1,0 +1,17 @@
+[package]
+name = "prism-spotlight"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prism Spotlight — Raycast-style TwilightInk Pure-GPU Windows Launcher"
+
+[[bin]]
+name = "prism-spotlight"
+path = "src/main.rs"
+
+[dependencies]
+prism-math.workspace = true
+prism-core.workspace = true
+prism-kit.workspace = true
+prism-platform-win32.workspace = true
+prism-renderer-d3d11.workspace = true
