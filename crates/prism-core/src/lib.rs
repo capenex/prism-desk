@@ -39,6 +39,7 @@ pub use prism_platform_win32::{
 };
 pub use prism_renderer_d3d11::{
     save_headless_png, FontRole, RendererBackend, RendererTelemetry, SceneBackdrop,
+    ThemeTransitionSpec,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
@@ -143,6 +144,16 @@ pub trait PrismApplication: 'static {
     /// 可选纯 GPU 氛围毛玻璃底图参数（返回 `Some(SceneBackdrop)` 后自动启用 13-tap 双程高斯模糊缓存与玻璃卡片采样）。
     fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
         None
+    }
+
+    /// 可选纯 GPU 径向波纹切主题转场参数（默认 `None` 时稳态 0 开销、0 额外 DrawCall）。
+    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> {
+        None
+    }
+
+    /// 按需唤醒动效泵：返回 `true` 时平台层启动 ~8ms（~120Hz）动画定时器；返回 `false` 立即 `KillTimer` 停泵（0.000% 空闲 CPU）。
+    fn needs_animation_frame(&self) -> bool {
+        false
     }
 }
 
@@ -342,6 +353,11 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         scene.clear();
         scene.clear_color = ui_ctx.palette().bg_canvas;
         scene.backdrop = app.backdrop(&ui_ctx);
+        scene.cursor_pos = ui_ctx
+            .pointer_pos
+            .or(interaction.pointer_pos)
+            .map(|pt| pt.to_physical(scale_factor));
+        scene.theme_transition = app.theme_transition(&ui_ctx);
 
         let mut artifacts = layout_pipe.evaluate_and_emit(
             &root_el,
@@ -416,6 +432,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         }
         let keep_animating = springs_moving
             || ui_ctx.has_active_animations()
+            || app.needs_animation_frame()
             || sink.force_continuous_tick
             || needs_initial_telemetry_paint;
         frame_out.schedule = if keep_animating {

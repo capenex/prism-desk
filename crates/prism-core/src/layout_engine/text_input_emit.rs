@@ -46,40 +46,60 @@ impl LayoutPipeline {
             },
         });
 
-        let is_focused = ctx.focused_widget == Some(ti.id);
-        let focus_t = ctx.spring_value(
-            WidgetId::raw(ti.id.0 ^ 0xF0C5_0001),
-            if is_focused { 1.0 } else { 0.0 },
-            prism_math::SpringConfig::MICRO_HOVER,
-        );
+        let is_focused = ctx.is_focused(ti.id);
+        let is_borderless =
+            ti.borderless || (ti.border_color.a <= 0.001 && ti.border_focus_color.a <= 0.001);
 
-        let border_c = ti.border_color.lerp_linear(ti.border_focus_color, focus_t);
-        let border_w = PhysicalPx::snap_stroke_width(LogicalPx(1.0 + 0.6 * focus_t), scale);
-        let radii = Corners::all(ti.radius).to_physical_clamped(scale, phys_rect);
-
-        // 输入框外框与柔和焦点光晕
-        scene.sdf_rects.push(SdfRectPrimitive {
-            layer,
-            rect: phys_rect,
-            clip: clip_phys,
-            radii,
-            fill_top: ti.bg,
-            fill_bottom: ti.bg,
-            border_color: border_c,
-            border_width: border_w,
-            shadow_color: ti.border_focus_color.with_alpha(0.14 * focus_t),
-            shadow_blur: PhysicalPx(6.0 * scale.0 * focus_t),
-            shadow_offset_y: PhysicalPx::ZERO,
-            immune_to_punch_hole: is_overlay,
-            ..Default::default()
-        });
+        // 无边框模式绝对不绘制内框描边与焦点内阴影；仅在非 `.borderless()` 且存在非透明底色时绘制纯底色
+        if !is_borderless {
+            let focus_t = ctx.spring_value(
+                WidgetId::raw(ti.id.0 ^ 0xF0C5_0001),
+                if is_focused { 1.0 } else { 0.0 },
+                prism_math::SpringConfig::MICRO_HOVER,
+            );
+            let border_c = ti.border_color.lerp_linear(ti.border_focus_color, focus_t);
+            let border_w = PhysicalPx::snap_stroke_width(LogicalPx(1.0 + 0.6 * focus_t), scale);
+            let radii = Corners::all(ti.radius).to_physical_clamped(scale, phys_rect);
+            scene.sdf_rects.push(SdfRectPrimitive {
+                layer,
+                rect: phys_rect,
+                clip: clip_phys,
+                radii,
+                fill_top: ti.bg,
+                fill_bottom: ti.bg,
+                border_color: border_c,
+                border_width: border_w,
+                shadow_color: ti.border_focus_color.with_alpha(0.14 * focus_t),
+                shadow_blur: PhysicalPx(6.0 * scale.0 * focus_t),
+                shadow_offset_y: PhysicalPx::ZERO,
+                immune_to_punch_hole: is_overlay,
+                ..Default::default()
+            });
+        } else if !ti.borderless && ti.bg.a > 0.001 {
+            let radii = Corners::all(ti.radius).to_physical_clamped(scale, phys_rect);
+            scene.sdf_rects.push(SdfRectPrimitive {
+                layer,
+                rect: phys_rect,
+                clip: clip_phys,
+                radii,
+                fill_top: ti.bg,
+                fill_bottom: ti.bg,
+                border_color: Color::TRANSPARENT,
+                border_width: PhysicalPx::ZERO,
+                shadow_color: Color::TRANSPARENT,
+                shadow_blur: PhysicalPx::ZERO,
+                shadow_offset_y: PhysicalPx::ZERO,
+                immune_to_punch_hole: is_overlay,
+                ..Default::default()
+            });
+        }
 
         let pad_x = 12.0f32;
         let inner_logical = Rect::<LogicalPx>::from_xywh(
             logical_rect.x.0 + pad_x,
-            logical_rect.y.0 + 2.0,
+            logical_rect.y.0 + 1.0,
             (logical_rect.width.0 - pad_x * 2.0).max(4.0),
-            (logical_rect.height.0 - 4.0).max(4.0),
+            (logical_rect.height.0 - 2.0).max(4.0),
         );
         let inner_clip = clip_phys.intersect(inner_logical.snap_to_pixel(scale));
 

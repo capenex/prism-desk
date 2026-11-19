@@ -8,6 +8,7 @@ cbuffer SceneGlobals : register(b0)
     float  enable_srgb_manual_encode;
     float4 punch_hole_ltrb;
     float4 punch_hole_params;
+    float4 cursor_params;
 };
 
 Texture2D<float4> glyph_atlas : register(t0);
@@ -95,14 +96,18 @@ float4 ps_main(PSInput input) : SV_TARGET
     if (input.params.x < 0.5)
     {
         // Mode 0 (GrayscaleMask): DirectWrite single-channel glyph coverage stored in .a channel.
-        // Unpremultiply ink color before measuring luminance so semi-transparent text keeps accurate stem gamma.
+        // Unpremultiply ink color before measuring linear luminance so semi-transparent text keeps accurate stem contrast.
+        // Dark ink (ink_lum < 0.45) on bright/glass backgrounds uses lower gamma (~0.78) + subtle coverage gain
+        // for crisp browser/macOS-grade strokes; light ink on dark surfaces stays clean (~1.06) without blooming.
         float cov = tex.a;
         if (cov <= 0.002)
             discard;
         float3 ink_rgb = input.color_pm.rgb / max(input.color_pm.a, 0.001);
-        float lum = dot(ink_rgb, float3(0.2126, 0.7152, 0.0722));
-        float gamma_adj = lerp(1.08, 0.90, saturate(lum * 1.6));
-        float adjusted_cov = pow(saturate(cov), gamma_adj);
+        float ink_lum = dot(ink_rgb, float3(0.2126, 0.7152, 0.0722));
+        float dark_factor = 1.0 - smoothstep(0.08, 0.45, ink_lum);
+        float gamma_adj = lerp(1.06, 0.78, dark_factor);
+        float cov_gain = lerp(1.0, 1.09, dark_factor);
+        float adjusted_cov = saturate(pow(saturate(cov), gamma_adj) * cov_gain);
         out_pm = input.color_pm * adjusted_cov;
     }
     else if (input.params.x < 1.5)

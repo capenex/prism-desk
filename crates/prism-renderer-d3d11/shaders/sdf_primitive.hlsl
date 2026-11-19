@@ -15,6 +15,7 @@ cbuffer SceneGlobals : register(b0)
     float  enable_srgb_manual_encode;
     float4 punch_hole_ltrb;    // (left, top, right, bottom)
     float4 punch_hole_params;  // x = radius_px, y = active (1.0 / 0.0), z/w = reserved
+    float4 cursor_params;      // xy = physical mouse px, z = active (1.0 / 0.0), w = reserved
 };
 
 Texture2D<float4> g_blurred_backdrop : register(t0);
@@ -34,7 +35,7 @@ struct VSInput
     float4 border_color : TEXCOORD5; // Premultiplied Linear RGBA
     float4 shadow_color : TEXCOORD6; // Premultiplied Linear RGBA
     float4 params       : TEXCOORD7; // (border_width_px, shadow_blur_px, shadow_offset_y_px, mode)
-    float4 glass_params : TEXCOORD8; // (glass_strength, specular_rim, grain_strength, reserved)
+    float4 glass_params : TEXCOORD8; // (glass_strength, specular_rim, grain_strength, hover_sheen)
 };
 
 struct PSInput
@@ -271,6 +272,29 @@ float4 ps_main(PSInput input) : SV_TARGET
                 {
                     float4 spec_pm = float4(float3(1.0, 1.0, 1.0) * spec_alpha, spec_alpha);
                     body_pm = spec_pm + body_pm * (1.0 - spec_pm.a);
+                }
+            }
+
+            // Mouse-tracking Liquid Glass / Fluent Reveal micro-sheen (0 extra DrawCalls):
+            // Soft radial Gaussian falloff (R ~ 150px) inside card + restrained rim/top-lip reveal near cursor.
+            float hover_sheen = saturate(input.glass_params.w);
+            if (hover_sheen > 0.005 && cursor_params.z > 0.5)
+            {
+                float2 delta_c = p - cursor_params.xy;
+                float dist_sq = dot(delta_c, delta_c);
+                const float sheen_r = 150.0;
+                float radial = exp(-dist_sq / (2.0 * sheen_r * sheen_r));
+                float edge_band = saturate(1.0 - max(-d, 0.0) / 2.2);
+                float top_bias = 1.0 + 0.35 * saturate(1.0 - (p.y - input.rect_ltrb.y) / 6.0);
+                float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
+                float lum_t = smoothstep(0.12, 0.60, body_lum);
+                float fill_sheen = radial * hover_sheen * lerp(0.065, 0.18, lum_t);
+                float rim_sheen = radial * edge_band * top_bias * hover_sheen * lerp(0.15, 0.30, lum_t);
+                float sheen_alpha = saturate(fill_sheen + rim_sheen);
+                if (sheen_alpha > 0.001)
+                {
+                    float4 sheen_pm = float4(float3(1.0, 1.0, 1.0) * sheen_alpha, sheen_alpha);
+                    body_pm = sheen_pm + body_pm * (1.0 - sheen_pm.a);
                 }
             }
 

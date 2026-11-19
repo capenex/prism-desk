@@ -48,6 +48,8 @@ pub struct SceneGlobalsCpu {
     pub enable_srgb_manual_encode: f32,
     pub punch_hole_ltrb: [f32; 4],
     pub punch_hole_params: [f32; 4],
+    /// xy = physical cursor px, z = active (1.0 / 0.0), w = reserved
+    pub cursor_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -61,7 +63,7 @@ pub struct SdfInstanceGpu {
     pub border_color: [f32; 4],
     pub shadow_color: [f32; 4],
     pub params: [f32; 4],
-    /// (glass_strength, specular_rim, grain_strength, reserved)
+    /// (glass_strength, specular_rim, grain_strength, hover_sheen)
     pub glass_params: [f32; 4],
 }
 

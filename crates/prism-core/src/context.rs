@@ -2,7 +2,7 @@
 
 use crate::theme::{ThemeId, ThemePalette};
 use crate::virtual_list_index::VariableHeightIndex;
-use prism_math::{Spring, SpringConfig};
+use prism_math::{LogicalPx, Point, Spring, SpringConfig};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -232,6 +232,7 @@ pub struct UiContext {
     pub focused_widget: Option<WidgetId>,
     pub hovered_widget: Option<WidgetId>,
     pub captured_widget: Option<WidgetId>,
+    pub pointer_pos: Option<Point<LogicalPx>>,
     pub inspector_open: bool,
     pub win10_corner_simulation: bool,
 }
@@ -260,9 +261,18 @@ impl UiContext {
             focused_widget: None,
             hovered_widget: None,
             captured_widget: None,
+            pointer_pos: None,
             inspector_open: false,
             win10_corner_simulation: false,
         }
+    }
+
+    pub fn is_focused(&self, id: WidgetId) -> bool {
+        self.focused_widget == Some(id)
+    }
+
+    pub fn is_hovered(&self, id: WidgetId) -> bool {
+        self.hovered_widget == Some(id)
     }
 
     pub fn palette(&self) -> ThemePalette {

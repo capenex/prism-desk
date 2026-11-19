@@ -266,6 +266,7 @@ fn embedded_dxbc_shaders_magic_alignment_and_premul_no_dark_halo() {
         enable_srgb_manual_encode: 1.0,
         punch_hole_ltrb: [0.0; 4],
         punch_hole_params: [0.0; 4],
+        cursor_params: [0.0; 4],
     };
     gpu.upload_globals(&globals).unwrap();
 

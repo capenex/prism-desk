@@ -12,6 +12,7 @@ cbuffer SceneGlobals : register(b0)
     float  enable_srgb_manual_encode;
     float4 punch_hole_ltrb;
     float4 punch_hole_params;
+    float4 cursor_params;
 };
 
 cbuffer BackdropParams : register(b1)

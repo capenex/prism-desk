@@ -166,6 +166,7 @@ fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/sdf_primitive.hlsl");
     println!("cargo:rerun-if-changed=shaders/textured_glyph.hlsl");
     println!("cargo:rerun-if-changed=shaders/glass_backdrop.hlsl");
+    println!("cargo:rerun-if-changed=shaders/theme_transition.hlsl");
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = PathBuf::from(
@@ -242,6 +243,13 @@ fn run() -> Result<(), String> {
             entry: "ps_backdrop_blit",
             target: "ps_4_0",
             out_cso: "backdrop_blit_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/theme_transition.hlsl",
+            source_name: "theme_transition.hlsl",
+            entry: "ps_theme_ripple",
+            target: "ps_4_0",
+            out_cso: "theme_ripple_ps.cso",
         },
     ];
 

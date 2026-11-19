@@ -8,12 +8,15 @@ pub mod stage1_contract;
 pub mod svg_raster;
 pub mod swapchain;
 pub mod text_engine;
+pub mod theme_transition;
 pub mod wic_image;
 
 #[cfg(test)]
 mod glass_tests;
 #[cfg(test)]
 mod renderer_tests;
+#[cfg(test)]
+mod v07_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use batcher::{
@@ -22,13 +25,17 @@ pub use batcher::{
 };
 pub use device::RendererBackend;
 pub use glass_backdrop::{GlassBackdropCache, SceneBackdrop};
-pub use headless::{render_headless_png, render_headless_rgba8, save_headless_png};
+pub use headless::{
+    render_headless_png, render_headless_rgba8, render_headless_transition_rgba8,
+    save_headless_png,
+};
 pub use stage1_contract::{
     sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey,
     PositionedGlyph, SvgRasterSpec,
 };
 pub use svg_raster::compute_svg_atlas_key;
 pub use text_engine::{DirectWriteTextEngine, FontRole, RichTextSpan, TextSpanStyle};
+pub use theme_transition::{ThemeTransitionCache, ThemeTransitionSpec};
 pub use wic_image::compute_image_atlas_key;
 
 use batcher::CompiledFrameBatches;
@@ -62,6 +69,7 @@ pub struct D3d11Renderer {
     swapchain: SurfaceSwapChain,
     atlas: GlyphTextureAtlas,
     backdrop_cache: GlassBackdropCache,
+    transition_cache: ThemeTransitionCache,
     text_engine: DirectWriteTextEngine,
     batches: CompiledFrameBatches,
     frame_counter: u64,
@@ -80,6 +88,7 @@ impl D3d11Renderer {
         let swapchain = SurfaceSwapChain::create_for_window(&gpu.device, raw_hwnd, w, h)?;
         let atlas = GlyphTextureAtlas::create(&gpu.device)?;
         let backdrop_cache = GlassBackdropCache::new(&gpu.device)?;
+        let transition_cache = ThemeTransitionCache::new(&gpu.device)?;
         let text_engine = DirectWriteTextEngine::new()?;
 
         Ok(Self {
@@ -88,6 +97,7 @@ impl D3d11Renderer {
             swapchain,
             atlas,
             backdrop_cache,
+            transition_cache,
             text_engine,
             batches: CompiledFrameBatches::default(),
             frame_counter: 0,
@@ -108,6 +118,9 @@ impl D3d11Renderer {
         }
         let w = physical_size.width.0.round().clamp(1.0, 16384.0) as u32;
         let h = physical_size.height.0.round().clamp(1.0, 16384.0) as u32;
+        if w != self.swapchain.width || h != self.swapchain.height {
+            self.transition_cache.invalidate();
+        }
         if let Err((hr, _msg)) = self
             .swapchain
             .resize(&self.gpu.device, &self.gpu.context, w, h)
@@ -187,11 +200,12 @@ impl D3d11Renderer {
             }
         };
 
-        let draw_calls = execute_passes_on_rtv(
+        let draw_calls = theme_transition::execute_scene_with_transition(
             &mut self.gpu,
             &rtv,
             &self.atlas,
             &mut self.backdrop_cache,
+            &mut self.transition_cache,
             scene,
             &self.batches,
             w,
@@ -211,11 +225,12 @@ impl D3d11Renderer {
                 &mut self.text_engine,
             );
             if let Some(new_rtv) = self.swapchain.rtv.clone() {
-                let retry_dc = execute_passes_on_rtv(
+                let retry_dc = theme_transition::execute_scene_with_transition(
                     &mut self.gpu,
                     &new_rtv,
                     &self.atlas,
                     &mut self.backdrop_cache,
+                    &mut self.transition_cache,
                     scene,
                     &self.batches,
                     w,
@@ -266,10 +281,12 @@ impl D3d11Renderer {
             SurfaceSwapChain::create_for_window(&new_gpu.device, self.raw_hwnd, w, h)?;
         let new_atlas = GlyphTextureAtlas::create(&new_gpu.device)?;
         let new_backdrop_cache = GlassBackdropCache::new(&new_gpu.device)?;
+        let new_transition_cache = ThemeTransitionCache::new(&new_gpu.device)?;
         self.gpu = new_gpu;
         self.swapchain = new_swapchain;
         self.atlas = new_atlas;
         self.backdrop_cache = new_backdrop_cache;
+        self.transition_cache = new_transition_cache;
         Ok(())
     }
 }
@@ -293,6 +310,10 @@ pub(crate) fn execute_passes_on_rtv(
         .punch_out_hole
         .map(|h| [h.radius.0, 1.0, 0.0, 0.0])
         .unwrap_or([0.0; 4]);
+    let cursor_params = scene
+        .cursor_pos
+        .map(|p| [p.x.0, p.y.0, 1.0, 0.0])
+        .unwrap_or([0.0; 4]);
 
     let globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
@@ -300,6 +321,7 @@ pub(crate) fn execute_passes_on_rtv(
         enable_srgb_manual_encode: 1.0,
         punch_hole_ltrb: hole_ltrb,
         punch_hole_params: hole_params,
+        cursor_params,
     };
     gpu.upload_globals(&globals)?;
     gpu.upload_sdf_instances(&batches.all_sdf)?;
@@ -400,18 +422,9 @@ unsafe fn bind_sdf_pipeline(gpu: &GpuDeviceContext, blurred_srv: &ID3D11ShaderRe
     let ctx = &gpu.context;
     ctx.IASetInputLayout(&gpu.sdf_layout);
     let buffers = [Some(gpu.quad_vb.clone()), Some(gpu.sdf_instance_vb.clone())];
-    let strides = [
-        core::mem::size_of::<[f32; 2]>() as u32,
-        core::mem::size_of::<SdfInstanceGpu>() as u32,
-    ];
+    let strides = [core::mem::size_of::<[f32; 2]>() as u32, core::mem::size_of::<SdfInstanceGpu>() as u32];
     let offsets = [0u32, 0u32];
-    ctx.IASetVertexBuffers(
-        0,
-        2,
-        Some(buffers.as_ptr()),
-        Some(strides.as_ptr()),
-        Some(offsets.as_ptr()),
-    );
+    ctx.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
     ctx.VSSetShader(&gpu.sdf_vs, None);
     ctx.PSSetShader(&gpu.sdf_ps, None);
     ctx.PSSetShaderResources(0, Some(&[Some(blurred_srv.clone())]));
@@ -421,22 +434,10 @@ unsafe fn bind_sdf_pipeline(gpu: &GpuDeviceContext, blurred_srv: &ID3D11ShaderRe
 unsafe fn bind_glyph_pipeline(gpu: &GpuDeviceContext, atlas: &GlyphTextureAtlas) {
     let ctx = &gpu.context;
     ctx.IASetInputLayout(&gpu.glyph_layout);
-    let buffers = [
-        Some(gpu.quad_vb.clone()),
-        Some(gpu.glyph_instance_vb.clone()),
-    ];
-    let strides = [
-        core::mem::size_of::<[f32; 2]>() as u32,
-        core::mem::size_of::<GlyphInstanceGpu>() as u32,
-    ];
+    let buffers = [Some(gpu.quad_vb.clone()), Some(gpu.glyph_instance_vb.clone())];
+    let strides = [core::mem::size_of::<[f32; 2]>() as u32, core::mem::size_of::<GlyphInstanceGpu>() as u32];
     let offsets = [0u32, 0u32];
-    ctx.IASetVertexBuffers(
-        0,
-        2,
-        Some(buffers.as_ptr()),
-        Some(strides.as_ptr()),
-        Some(offsets.as_ptr()),
-    );
+    ctx.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
     ctx.VSSetShader(&gpu.glyph_vs, None);
     ctx.PSSetShader(&gpu.glyph_ps, None);
     ctx.PSSetShaderResources(0, Some(&[Some(atlas.srv.clone())]));

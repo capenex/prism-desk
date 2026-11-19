@@ -9,6 +9,13 @@ use std::collections::HashMap;
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::*;
 
+#[inline]
+fn to_descender_safe_logical(phys_sz: Size<PhysicalPx>, scale: ScaleFactor) -> Size<LogicalPx> {
+    let logical = phys_sz.to_logical(scale);
+    // 逻辑像素高度取整并增加 +2.0px 下伸部（descender）留白，彻底避免 g/y/p/q/_ 与中文底部笔画被 clip 切底
+    Size::new(logical.width, LogicalPx(logical.height.0.ceil() + 2.0))
+}
+
 pub(crate) struct LayoutCache {
     dwrite_factory: IDWriteFactory,
     ui_latin_family: String,
@@ -63,7 +70,10 @@ impl LayoutCache {
         max_logical_width: Option<LogicalPx>,
     ) -> Size<LogicalPx> {
         if text.is_empty() {
-            return Size::new(LogicalPx(0.0), LogicalPx((logical_font_size.0 * 1.35).ceil()));
+            return Size::new(
+                LogicalPx(0.0),
+                LogicalPx((logical_font_size.0 * 1.35).ceil() + 2.0),
+            );
         }
 
         let phys_font_tenths = ((logical_font_size.0 * scale.0 * 10.0).round() as u32).max(60);
@@ -73,13 +83,13 @@ impl LayoutCache {
         let key = compute_text_cache_key(text, role, phys_font_tenths, max_phys_w as u32, false);
 
         if let Some(&phys_sz) = self.measure_cache.get(&key) {
-            return phys_sz.to_logical(scale);
+            return to_descender_safe_logical(phys_sz, scale);
         }
 
         let Ok(layout) = self.build_layout(text, role, phys_font_tenths, max_phys_w, false) else {
             return Size::new(
                 LogicalPx(text.chars().count() as f32 * logical_font_size.0 * 0.55),
-                LogicalPx(logical_font_size.0 * 1.4),
+                LogicalPx((logical_font_size.0 * 1.4).ceil() + 2.0),
             );
         };
 
@@ -96,7 +106,10 @@ impl LayoutCache {
     ) -> Size<LogicalPx> {
         let total_chars: usize = spans.iter().map(|s| s.text.chars().count()).sum();
         if total_chars == 0 {
-            return Size::new(LogicalPx(0.0), LogicalPx((logical_font_size.0 * 1.35).ceil()));
+            return Size::new(
+                LogicalPx(0.0),
+                LogicalPx((logical_font_size.0 * 1.35).ceil() + 2.0),
+            );
         }
 
         let phys_font_tenths = ((logical_font_size.0 * scale.0 * 10.0).round() as u32).max(60);
@@ -112,7 +125,7 @@ impl LayoutCache {
         );
 
         if let Some(&phys_sz) = self.measure_cache.get(&key) {
-            return phys_sz.to_logical(scale);
+            return to_descender_safe_logical(phys_sz, scale);
         }
 
         let Ok(layout) =
@@ -120,7 +133,7 @@ impl LayoutCache {
         else {
             return Size::new(
                 LogicalPx(total_chars as f32 * logical_font_size.0 * 0.55),
-                LogicalPx(logical_font_size.0 * 1.4),
+                LogicalPx((logical_font_size.0 * 1.4).ceil() + 2.0),
             );
         };
 
@@ -144,9 +157,12 @@ impl LayoutCache {
                 self.measure_cache.clear();
             }
             self.measure_cache.insert(key, sz);
-            sz.to_logical(scale)
+            to_descender_safe_logical(sz, scale)
         } else {
-            Size::new(LogicalPx(0.0), LogicalPx(logical_font_size.0 * 1.4))
+            Size::new(
+                LogicalPx(0.0),
+                LogicalPx((logical_font_size.0 * 1.4).ceil() + 2.0),
+            )
         }
     }
 

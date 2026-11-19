@@ -21,6 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) const TIMER_ID_CARET_BLINK: usize = 0x5052_0002;
+pub(crate) const TIMER_ID_ANIMATION_PUMP: usize = 0x5052_0003;
 const MAX_QUEUED_PLATFORM_EVENTS: usize = 2048;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
@@ -35,6 +36,7 @@ pub(crate) struct WindowSharedState {
     pub(crate) tracking_mouse_leave: bool,
     pub(crate) passthrough_active: bool,
     pub(crate) caret_timer_active: bool,
+    pub(crate) anim_timer_active: bool,
     pub(crate) ime_caret_rect: Option<Rect<LogicalPx>>,
     pub(crate) in_sizemove: bool,
     pub(crate) pending_high_surrogate: Option<u16>,
@@ -269,11 +271,7 @@ unsafe fn prism_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 s.physical_size = phys_size;
                 let scale_factor = s.scale_factor;
-                s.push_event(PlatformEvent::Resized {
-                    physical_size: phys_size,
-                    scale_factor,
-                    is_maximized,
-                });
+                s.push_event(PlatformEvent::Resized { physical_size: phys_size, scale_factor, is_maximized });
                 s.in_sizemove
             })
             .unwrap_or(false);
@@ -337,12 +335,7 @@ unsafe fn prism_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             let modifiers = ime::current_modifiers();
             if let Some(sf) = with_state(|s| s.scale_factor) {
                 let position = screen_to_logical_client(hwnd, screen_pt, sf);
-                enqueue_platform_event(PlatformEvent::MouseWheel {
-                    position,
-                    delta_x: 0.0,
-                    delta_y,
-                    modifiers,
-                });
+                enqueue_platform_event(PlatformEvent::MouseWheel { position, delta_x: 0.0, delta_y, modifiers });
             }
             LRESULT(0)
         }
@@ -412,6 +405,8 @@ unsafe fn prism_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 refresh_passthrough(hwnd, snap);
             } else if wparam.0 == TIMER_ID_CARET_BLINK {
                 enqueue_platform_event(PlatformEvent::BlinkTick);
+            } else if wparam.0 == TIMER_ID_ANIMATION_PUMP {
+                enqueue_platform_event(PlatformEvent::RedrawRequested);
             }
             LRESULT(0)
         }

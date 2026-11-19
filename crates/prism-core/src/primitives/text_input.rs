@@ -1,6 +1,6 @@
 //! 原语 3：TextInput（单行纯文本输入框、选区、剪贴板、Undo 栈、底层真实中文 IME 坐标实时上报）
 
-use crate::context::WidgetId;
+use crate::context::{UiContext, WidgetId};
 use crate::primitives::Element;
 use prism_math::{Color, LogicalPx};
 
@@ -21,6 +21,8 @@ pub struct TextInput {
     pub placeholder_color: Color,
     pub selection_bg: Color,
     pub caret_color: Color,
+    /// 为 `true` 时彻底禁绘内框背景/描边与焦点内阴影（供外层悬浮胶囊自行实现 `:focus-within` 单层外环）
+    pub borderless: bool,
 }
 
 impl TextInput {
@@ -41,6 +43,7 @@ impl TextInput {
             placeholder_color: Color::from_rgba8(148, 163, 184, 255),
             selection_bg: Color::from_rgba8(2, 132, 199, 56),
             caret_color: Color::from_rgba8(2, 132, 199, 255),
+            borderless: false,
         }
     }
 
@@ -72,6 +75,24 @@ impl TextInput {
     pub fn flex_grow(mut self, g: f32) -> Self {
         self.flex_grow = g;
         self
+    }
+
+    pub fn radius(mut self, px: f32) -> Self {
+        self.radius = LogicalPx(px);
+        self
+    }
+
+    /// 开启无边框透明模式：彻底禁绘内框背景、内描边与焦点内阴影，根治胶囊输入框“框中框”。
+    pub fn borderless(mut self) -> Self {
+        self.borderless = true;
+        self.bg = Color::TRANSPARENT;
+        self.border_color = Color::TRANSPARENT;
+        self.border_focus_color = Color::TRANSPARENT;
+        self
+    }
+
+    pub fn is_focused(&self, ctx: &UiContext) -> bool {
+        ctx.is_focused(self.id)
     }
 
     pub fn style_colors(

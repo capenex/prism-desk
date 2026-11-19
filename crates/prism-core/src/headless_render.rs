@@ -128,6 +128,7 @@ pub fn render_element_with_backdrop_headless_png(
     let mut scene = ScenePrimitiveList {
         clear_color: ctx.palette().bg_canvas,
         backdrop,
+        cursor_pos: ctx.pointer_pos.map(|pt| pt.to_physical(scale)),
         ..Default::default()
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;

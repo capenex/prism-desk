@@ -21,6 +21,8 @@ pub struct Div {
     pub glass_strength: f32,
     /// 方向性 1px 玻璃高光描边强度（`0.0..=1.0`，上缘亮面、底部柔隐）
     pub specular_rim: f32,
+    /// 鼠标追光玻璃微反光强度（`0.0..=1.0`，复用 `glass_params.w`，0 额外 DrawCall）
+    pub hover_sheen: f32,
     pub clip_children: bool,
     pub cursor: CursorIcon,
     pub action_tag: Option<u32>,
@@ -52,6 +54,7 @@ impl Div {
             shadow_color: Color::TRANSPARENT,
             glass_strength: 0.0,
             specular_rim: 0.0,
+            hover_sheen: 0.0,
             clip_children: false,
             cursor: CursorIcon::Default,
             action_tag: None,
@@ -192,6 +195,11 @@ impl Div {
 
     pub fn specular_rim(mut self, strength: f32) -> Self {
         self.specular_rim = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn hover_sheen(mut self, strength: f32) -> Self {
+        self.hover_sheen = strength.clamp(0.0, 1.0);
         self
     }
 

@@ -379,7 +379,8 @@ impl LayoutPipeline {
             || div.bg_bottom.map(|c| c.a > 0.001).unwrap_or(false);
         let has_border = div.border_width.0 > 0.0 && div.border_color.a > 0.001;
         let has_shadow = div.shadow_blur.0 > 0.0 && div.shadow_color.a > 0.001;
-        let has_glass = div.glass_strength > 0.005 || div.specular_rim > 0.005;
+        let has_glass =
+            div.glass_strength > 0.005 || div.specular_rim > 0.005 || div.hover_sheen > 0.005;
 
         if is_overlay && (has_fill || has_glass || div.action_tag.is_some()) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
@@ -411,6 +412,7 @@ impl LayoutPipeline {
                     || div.passthrough_hole,
                 glass_strength: div.glass_strength,
                 specular_rim: div.specular_rim,
+                hover_sheen: div.hover_sheen,
             });
         }
 

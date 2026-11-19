@@ -92,3 +92,95 @@ fn system_theme_query_and_event_bridge_work_end_to_end() {
     );
     assert_eq!(translated, Some(AppEvent::SystemThemeChanged(live)));
 }
+
+#[test]
+fn v07_borderless_text_input_zero_inner_box_focus_query_and_hover_sheen_emit() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let scale = ScaleFactor::new(1.25);
+    let vp = Size::new(PhysicalPx(640.0), PhysicalPx(240.0));
+    let id_explicit = WidgetId::from_label("v07_borderless_explicit");
+    let id_alpha_zero = WidgetId::from_label("v07_borderless_alpha_zero");
+
+    let ti_explicit = TextInput::new(id_explicit)
+        .borderless()
+        .placeholder("无边框胶囊输入框")
+        .flex_grow(1.0)
+        .height(36.0);
+    let ti_alpha_zero = TextInput::new(id_alpha_zero)
+        .style_colors(
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            Color::from_rgba8(17, 37, 52, 255),
+            Color::from_rgba8(100, 116, 139, 255),
+            Color::from_rgba8(2, 132, 199, 255),
+        )
+        .placeholder("零透明描边输入框")
+        .flex_grow(1.0)
+        .height(36.0);
+
+    assert!(!ctx.is_focused(id_explicit));
+    assert!(!ti_explicit.is_focused(&ctx));
+    ctx.focused_widget = Some(id_explicit);
+    assert!(ctx.is_focused(id_explicit));
+    assert!(ti_explicit.is_focused(&ctx));
+
+    // 外层悬浮胶囊（开启 hover_sheen）包裹两个无边框 TextInput：只应产出 1 个外层胶囊 SDF + 1 个窄光标条，0 框中框！
+    let capsule_style = BoxStyle::new()
+        .bg(Color::from_rgba8(255, 255, 255, 210))
+        .radius(18.0)
+        .border(1.0, Color::from_rgba8(2, 132, 199, 180))
+        .backdrop_glass(0.92)
+        .specular_rim(0.28)
+        .hover_sheen(0.75);
+
+    let root: Element = Div::row()
+        .width_full()
+        .height(48.0)
+        .padding_xy(10.0, 6.0)
+        .gap(8.0)
+        .apply(&capsule_style)
+        .child(ti_explicit)
+        .child(ti_alpha_zero)
+        .into();
+
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+
+    let _ = pipe.evaluate_and_emit(
+        &root,
+        vp,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+
+    // 1. 外层胶囊成功下发 hover_sheen
+    assert!(
+        (scene.sdf_rects[0].hover_sheen - 0.75).abs() < 1e-5,
+        "BoxStyle::hover_sheen must propagate to SdfRectPrimitive"
+    );
+
+    // 2. 聚焦状态下除最外层胶囊和窄竖光标条（width <= 4px）外，严禁出现任何输入框内框/焦点内阴影 SDF！
+    let inner_boxes: Vec<_> = scene
+        .sdf_rects
+        .iter()
+        .skip(1)
+        .filter(|r| r.rect.width.0 > 4.0)
+        .collect();
+    assert!(
+        inner_boxes.is_empty(),
+        "Borderless TextInput must emit ZERO inner box/border/shadow SDF instances, found: {:?}",
+        inner_boxes
+    );
+    assert_eq!(
+        scene.sdf_rects.len(),
+        2,
+        "Expected only outer capsule + focused caret bar, got {} SDF rects",
+        scene.sdf_rects.len()
+    );
+}

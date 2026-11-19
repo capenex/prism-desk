@@ -3,6 +3,7 @@
 use crate::atlas::GlyphTextureAtlas;
 use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
 use crate::glass_backdrop::SceneBackdrop;
+use crate::theme_transition::ThemeTransitionSpec;
 use crate::stage1_contract::{
     sanitize_bitmap_atlas_key, AtlasSamplingMode, PositionedGlyph, SvgRasterSpec,
 };
@@ -40,6 +41,8 @@ pub struct SdfRectPrimitive {
     pub glass_strength: f32,
     /// `0.0..=1.0` 玻璃顶部与边缘方向性高光反光强度
     pub specular_rim: f32,
+    /// `0.0..=1.0` 鼠标追光玻璃微反光强度（复用 `glass_params.w`，0 额外 DrawCall）
+    pub hover_sheen: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -125,6 +128,8 @@ pub struct ScenePrimitiveList {
     pub backdrop: Option<SceneBackdrop>,
     pub window_corner_clip_px: f32,
     pub punch_out_hole: Option<PunchOutHole>,
+    pub cursor_pos: Option<Point<PhysicalPx>>,
+    pub theme_transition: Option<ThemeTransitionSpec>,
     pub sdf_rects: Vec<SdfRectPrimitive>,
     pub sdf_segments: Vec<SdfSegmentPrimitive>,
     pub texts: Vec<TextRunPrimitive>,
@@ -136,6 +141,8 @@ impl ScenePrimitiveList {
     pub fn clear(&mut self) {
         self.backdrop = None;
         self.punch_out_hole = None;
+        self.cursor_pos = None;
+        self.theme_transition = None;
         self.window_corner_clip_px = 0.0;
         self.sdf_rects.clear();
         self.sdf_segments.clear();
@@ -431,7 +438,7 @@ fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
             r.glass_strength.clamp(0.0, 1.0),
             r.specular_rim.clamp(0.0, 1.0),
             grain_strength,
-            0.0,
+            r.hover_sheen.clamp(0.0, 1.0),
         ],
     }
 }

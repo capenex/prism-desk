@@ -22,6 +22,7 @@ pub struct BoxStyle {
     pub gap: Option<LogicalPx>,
     pub glass_strength: Option<f32>,
     pub specular_rim: Option<f32>,
+    pub hover_sheen: Option<f32>,
 }
 
 impl BoxStyle {
@@ -35,6 +36,7 @@ impl BoxStyle {
             gap: None,
             glass_strength: None,
             specular_rim: None,
+            hover_sheen: None,
         }
     }
 
@@ -83,6 +85,11 @@ impl BoxStyle {
         self
     }
 
+    pub fn hover_sheen(mut self, strength: f32) -> Self {
+        self.hover_sheen = Some(strength.clamp(0.0, 1.0));
+        self
+    }
+
     /// 以 `top` 覆盖 `self` 中被显式设置的字段（右侧优先）。
     pub fn merge(self, top: BoxStyle) -> Self {
         Self {
@@ -94,6 +101,7 @@ impl BoxStyle {
             gap: top.gap.or(self.gap),
             glass_strength: top.glass_strength.or(self.glass_strength),
             specular_rim: top.specular_rim.or(self.specular_rim),
+            hover_sheen: top.hover_sheen.or(self.hover_sheen),
         }
     }
 
@@ -151,6 +159,9 @@ impl Div {
         }
         if let Some(sr) = style.specular_rim {
             self.specular_rim = sr;
+        }
+        if let Some(hs) = style.hover_sheen {
+            self.hover_sheen = hs;
         }
         self
     }

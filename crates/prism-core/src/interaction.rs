@@ -369,6 +369,7 @@ impl InteractionSystem {
             }
         }
 
+        ctx.pointer_pos = self.pointer_pos;
         out.pointer_pos = self.pointer_pos;
         out.pointer_down = self.pointer_down;
         out
