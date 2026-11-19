@@ -199,7 +199,7 @@ impl EphemeralWindowReaper {
     }
 
     pub fn reap_all_at(&mut self, now: Instant) {
-        let drained: Vec<DetachedRichWindow> = self.windows.drain(..).collect();
+        let drained: Vec<DetachedRichWindow> = std::mem::take(&mut self.windows);
         for win in drained {
             self.finalize_reap(win, ReapReason::ForceReapAll, now);
         }

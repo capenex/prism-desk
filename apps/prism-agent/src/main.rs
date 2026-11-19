@@ -4,11 +4,15 @@
 
 mod agent_worker;
 mod gemini_loop;
+mod glass_palettes;
 mod glass_themes;
 mod sandbox_tools;
 mod state;
+mod state_seed;
+mod syntax_hl;
 mod ui_chat;
 mod ui_panels;
+mod ui_popover;
 mod ui_view;
 
 use crate::glass_themes::{GlassPalette, GlassTier};
@@ -16,8 +20,7 @@ use crate::state::AgentAppState;
 use crate::ui_view::{build_main_view, build_overlays};
 use prism_core::{
     render_app_headless_png, run_app, AppCommandSink, AppEvent, DispatchedAction, Element,
-    EngineFrameMetrics, PrismApplication, SceneBackdrop, ThemeId, UiContext, WakeHandle,
-    WindowConfig,
+    EngineFrameMetrics, PrismApplication, SceneBackdrop, UiContext, WakeHandle, WindowConfig,
 };
 use prism_math::ScaleFactor;
 use std::path::PathBuf;
@@ -30,14 +33,15 @@ impl PrismCoderApp {
     fn new_with_cli(cli: &CliArgs) -> Self {
         let mut state = AgentAppState::new_with_workspace(cli.workspace.clone());
         state.apply_cli_overrides(cli.model.clone(), cli.base_url.clone());
-        state.apply_theme_cli(cli.palette, cli.glass, cli.light);
+        state.apply_theme_cli(cli.palette, cli.glass, cli.light, cli.open_popover);
         Self { state }
     }
 }
 
 impl PrismApplication for PrismCoderApp {
-    fn on_init(&mut self, _ctx: &mut UiContext, wake: WakeHandle) {
+    fn on_init(&mut self, ctx: &mut UiContext, wake: WakeHandle) {
         self.state.wake_handle = Some(wake);
+        ctx.active_theme_id = self.state.preferred_theme_id();
     }
 
     fn on_event(&mut self, event: &AppEvent, ctx: &mut UiContext, sink: &mut AppCommandSink) {
@@ -79,6 +83,7 @@ struct CliArgs {
     headless_png: Option<PathBuf>,
     palette: Option<GlassPalette>,
     glass: Option<GlassTier>,
+    open_popover: bool,
     light: bool,
     settings: bool,
 }
@@ -121,6 +126,10 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
                 cli.headless_png = Some(PathBuf::from(path));
                 i += if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) { 2 } else { 1 };
             }
+            "--open-popover" => {
+                cli.open_popover = true;
+                i += 1;
+            }
             "--light" => {
                 cli.light = true;
                 i += 1;
@@ -153,11 +162,7 @@ fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
         app.state.run_batch_prompts_sync(&cli.batch_prompts);
     }
 
-    let mut ctx = UiContext::new(if cli.light {
-        ThemeId::NordicFrost
-    } else {
-        ThemeId::InkNight
-    });
+    let mut ctx = UiContext::new(app.state.preferred_theme_id());
     if cli.settings {
         app.state.sync_settings_inputs(&mut ctx);
         app.state.settings_open = true;
@@ -186,16 +191,17 @@ fn main() {
         return;
     }
 
+    let app = PrismCoderApp::new_with_cli(&cli);
     let config = WindowConfig {
         title: "Prism Coder · 琉璃毛玻璃编程助手".to_string(),
         logical_width: 1280.0,
         logical_height: 820.0,
         min_logical_width: 980.0,
         min_logical_height: 680.0,
-        dark_mode: true,
+        dark_mode: !app.state.glass_palette.is_light(),
     };
 
-    if run_app(config, PrismCoderApp::new_with_cli(&cli)).is_err() {
+    if run_app(config, app).is_err() {
         std::process::exit(1);
     }
 }
@@ -240,40 +246,43 @@ mod tests {
     }
 
     #[test]
-    fn view_builds_cleanly_in_all_liuli_palettes_and_solid_themes() {
+    fn view_and_popover_build_cleanly_across_all_five_palettes_and_three_tiers() {
         let metrics = EngineFrameMetrics::default();
         for pal in GlassPalette::ALL {
             for tier in GlassTier::ALL {
                 let cli = CliArgs {
                     palette: Some(pal),
                     glass: Some(tier),
+                    open_popover: true,
                     ..Default::default()
                 };
                 let mut app = PrismCoderApp::new_with_cli(&cli);
-                let mut ctx = UiContext::new(ThemeId::InkNight);
-                assert!(app.backdrop(&ctx).is_some());
-                let root = app.view(&mut ctx, &metrics);
-                assert!(matches!(root, Element::Div(_)));
-                assert!(app.overlays(&mut ctx, &metrics).is_empty());
+                let mut ctx = UiContext::new(app.state.preferred_theme_id());
+                let bd = app.backdrop(&ctx);
+                assert!(bd.is_some());
+                assert_eq!(bd.map(|b| b.window_opacity), Some(1.0));
+                assert!(matches!(app.view(&mut ctx, &metrics), Element::Div(_)));
+                assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
             }
         }
-        let mut light_app = PrismCoderApp::new_with_cli(&CliArgs { light: true, ..Default::default() });
-        let mut light_ctx = UiContext::new(ThemeId::NordicFrost);
-        assert!(light_app.backdrop(&light_ctx).is_none());
-        assert!(matches!(light_app.view(&mut light_ctx, &metrics), Element::Div(_)));
+        let default_app = PrismCoderApp::new_with_cli(&CliArgs::default());
+        assert_eq!(default_app.state.glass_palette, GlassPalette::TwilightInk);
+        assert_eq!(default_app.state.glass_tier, GlassTier::Balanced);
+        assert_eq!(default_app.state.blur_radius_px, 22.0);
     }
 
     #[test]
-    fn cli_parses_palette_and_glass_flags() {
+    fn cli_parses_new_and_legacy_palette_glass_and_popover_flags() {
         let raw: Vec<String> = [
-            "--palette", "sakura-mist", "--glass", "frosted", "--headless-png", "out.png",
+            "--palette", "sakura-day", "--glass", "frosted", "--open-popover", "--headless-png", "out.png",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
         let cli = parse_cli_args_from(&raw);
-        assert_eq!(cli.palette, Some(GlassPalette::SakuraMist));
+        assert_eq!(cli.palette, Some(GlassPalette::SakuraDay));
         assert_eq!(cli.glass, Some(GlassTier::Frosted));
+        assert!(cli.open_popover);
         assert_eq!(cli.headless_png, Some(PathBuf::from("out.png")));
     }
 

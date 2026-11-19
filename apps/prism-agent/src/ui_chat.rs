@@ -1,251 +1,395 @@
-//! 「琉璃 Liuli」中央毛玻璃聊天气泡流与底部悬浮输入条（左右分侧气泡 + 富文本 + 嵌套代码卡）
+//! 中央开放清透对话画布（外部弱化元数据 + 非对称圆角磨砂气泡 + 语法高亮嵌套代码卡 + 悬浮输入胶囊）
 
 use crate::agent_worker::ChatTurn;
 use crate::glass_themes::GlassThemeTokens;
 use crate::state::{
-    AgentAppState, ACT_CLEAR_ATTACHED, ACT_CLEAR_CHAT, ACT_COPY_CODE_BASE, ACT_PAGE_NEXT,
-    ACT_PAGE_PREV, ACT_SELECT_TURN_BASE, ACT_SEND_PROMPT, ID_CHAT_VLIST, ID_COMPOSER_INPUT,
+    AgentAppState, ACT_CLEAR_ATTACHED, ACT_CLEAR_CHAT, ACT_COPY_CODE_BASE, ACT_SEND_PROMPT,
+    ID_CHAT_VLIST, ID_COMPOSER_INPUT,
 };
+use crate::syntax_hl::highlight_code_block;
 use prism_core::{
-    col, row, Align, Div, Element, ImageSvg, Justify, Text, TextInput, UiContext, VectorIcon,
-    VirtualList, WidgetId,
+    col, row, Align, Div, Element, ImageSvg, Justify, Text, TextInput, UiContext, VirtualList,
+    WidgetId,
 };
 use prism_kit::{parse_inline_markdown, InlineMdStyle};
-use prism_math::{Color, Edges, LogicalPx};
+use prism_math::{Color, Corners, LogicalPx};
 
-pub fn build_center_stream(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
-    let total_pages = state.turns.len().max(1);
-    let cur_idx = state.visible_turn_index();
-    let cur_page = cur_idx.map(|i| i + 1).unwrap_or(1);
+const ARROW_RIGHT_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>"#;
 
-    let header = row()
-        .height(34.0).flex_shrink(0.0).padding_xy(12.0, 0.0).radius(11.0)
-        .bg_gradient(tk.panel_bg_top, tk.panel_bg_bottom)
-        .backdrop_glass(tk.panel_glass * 0.92).specular_rim(tk.panel_rim * 0.72)
-        .border(1.0, tk.panel_border).align(Align::Center).justify(Justify::SpaceBetween)
+pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
+    let clear_id = WidgetId::from_label("btn_clear_chat");
+    let clear_hov = ctx.hovered_widget == Some(clear_id);
+    let micro_header = row()
+        .flex_shrink(0.0)
+        .padding_ltrb(24.0, 12.0, 24.0, 4.0)
+        .align(Align::Center)
+        .justify(Justify::SpaceBetween)
         .child(
-            row().align(Align::Center).gap(8.0)
-                .child(Text::new("琉璃对话流").size(12.8).semibold().color(tk.ai_text_primary))
-                .child(glass_badge(format!("Turn {cur_page}/{total_pages}"), tk.ai_text_secondary, tk.sub_surface, tk.panel_border))
-                .child(glass_badge(state.config.effective_mode_label(), tk.ai_badge_text, tk.ai_badge_bg, tk.ai_badge_border)),
+            row()
+                .align(Align::Center)
+                .gap(8.0)
+                .child(
+                    Text::new(format!("会话 · {}", state.mode_label_zh()))
+                        .size(12.0)
+                        .semibold()
+                        .color(tk.text_secondary),
+                )
+                .child(Text::new("·").size(12.0).color(tk.text_muted))
+                .child(
+                    Text::new(format!("{} 轮", state.turns.len()))
+                        .size(12.0)
+                        .mono()
+                        .color(tk.text_muted),
+                ),
         )
         .child(
-            row().align(Align::Center).gap(5.0)
-                .child(glass_mini_pill(ctx, tk, "btn_prev_turn", ACT_PAGE_PREV, "‹ 上一轮"))
-                .child(glass_mini_pill(ctx, tk, "btn_next_turn", ACT_PAGE_NEXT, "下一轮 ›"))
-                .child(glass_mini_pill(ctx, tk, "btn_clear_chat", ACT_CLEAR_CHAT, "清空")),
+            row()
+                .height(24.0)
+                .padding_xy(8.0, 0.0)
+                .radius(7.0)
+                .align(Align::Center)
+                .bg(if clear_hov { tk.hover_fill } else { Color::TRANSPARENT })
+                .on_click(clear_id, ACT_CLEAR_CHAT)
+                .child(
+                    Text::new("清空会话")
+                        .size(11.0)
+                        .color(if clear_hov { tk.text_primary } else { tk.text_muted }),
+                ),
         );
 
-    let mut stream_col = col().flex_grow(1.0).min_width(0.0).min_height(0.0).gap(8.0).clip();
-    if state.turns.len() > 2 {
-        stream_col = stream_col.child(build_rounds_overview(&state.turns, cur_idx, tk));
-    }
-
-    let turn_area: Element = if state.turns.is_empty() {
-        col().padding_all(18.0).gap(8.0).radius(14.0)
-            .bg_gradient(tk.ai_bubble_top, tk.ai_bubble_bottom)
-            .backdrop_glass(tk.ai_bubble_glass).specular_rim(tk.ai_bubble_rim)
-            .border(1.0, tk.ai_bubble_border).shadow(16.0, 6.0, tk.panel_shadow)
-            .child(Text::new("会话已清空").size(14.5).semibold().color(tk.ai_text_primary))
-            .child(Text::new("输入编程问题、文件路径，或点击左侧快捷指令立即开始。").size(13.2).color(tk.ai_text_secondary).wrap())
+    let hovered_id = ctx.hovered_widget;
+    let stream_area: Element = if state.turns.is_empty() {
+        col()
+            .flex_grow(1.0)
+            .padding_xy(24.0, 16.0)
+            .child(
+                col()
+                    .padding_xy(18.0, 14.0)
+                    .gap(6.0)
+                    .corners(agent_bubble_corners())
+                    .bg(tk.agent_bubble_bg)
+                    .backdrop_glass(tk.agent_bubble_glass)
+                    .specular_rim(tk.agent_bubble_rim)
+                    .border(1.0, tk.agent_bubble_border)
+                    .shadow(24.0, 10.0, tk.bubble_shadow)
+                    .child(Text::new("会话已清空").size(13.5).semibold().color(tk.text_primary))
+                    .child(
+                        Text::new("输入编程指令、@引用工作区文件，或点击左侧快捷指令立即开始。")
+                            .size(13.0)
+                            .color(tk.text_secondary)
+                            .wrap(),
+                    ),
+            )
             .into()
     } else {
         let turns_snapshot = state.turns.clone();
         let tk_v = *tk;
-        VirtualList::new_variable(WidgetId::from_label(ID_CHAT_VLIST), turns_snapshot.len(), 230.0, move |idx| {
-            let Some(turn) = turns_snapshot.get(idx) else { return Div::new().height(20.0).into(); };
-            col().min_width(0.0).padding_xy(4.0, 5.0).child(build_turn_bubbles(turn, idx, &tk_v)).into()
-        })
+        VirtualList::new_variable(
+            WidgetId::from_label(ID_CHAT_VLIST),
+            turns_snapshot.len(),
+            260.0,
+            move |idx| {
+                let Some(turn) = turns_snapshot.get(idx) else {
+                    return Div::new().height(20.0).into();
+                };
+                col()
+                    .min_width(0.0)
+                    .padding_ltrb(24.0, 8.0, 24.0, 8.0)
+                    .child(build_turn_pair(turn, idx, hovered_id, &tk_v))
+                    .into()
+            },
+        )
         .flex_grow(1.0)
-        .chrome(Color::TRANSPARENT, Color::TRANSPARENT, 0.0, tk.panel_border.with_alpha(0.28), tk.panel_border_strong)
+        .chrome(
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            0.0,
+            Color::TRANSPARENT,
+            tk.scrollbar_thumb,
+        )
         .into()
     };
 
-    col().flex_grow(1.0).min_width(0.0).min_height(0.0).gap(9.0)
-        .child(header)
-        .child(stream_col.child(turn_area))
+    col()
+        .flex_grow(1.0)
+        .min_width(0.0)
+        .min_height(0.0)
+        .bg(tk.canvas_wash)
+        .child(micro_header)
+        .child(stream_area)
         .child(build_composer(state, ctx, tk))
 }
 
-fn build_rounds_overview(turns: &[ChatTurn], cur_idx: Option<usize>, tk: &GlassThemeTokens) -> Div {
-    let mut list = col().flex_shrink(0.0).gap(4.0).padding_xy(10.0, 7.0).radius(12.0)
-        .bg_gradient(tk.panel_bg_top, tk.panel_bg_bottom)
-        .backdrop_glass(tk.panel_glass * 0.9).specular_rim(tk.panel_rim * 0.6).border(1.0, tk.panel_border)
-        .child(Text::new(format!("多轮执行总览 ({} Rounds)", turns.len())).size(11.2).semibold().color(tk.ai_text_muted));
-    let start = turns.len().saturating_sub(4);
-    for (idx, t) in turns.iter().enumerate().skip(start) {
-        let is_cur = cur_idx == Some(idx);
-        let has_block = t.tools.iter().any(|tl| !tl.ok);
-        let dot_c = if has_block { tk.tool_err_dot } else { tk.tool_pill_dot };
-        let tool_names = if t.tools.is_empty() {
-            "no-tool".to_string()
-        } else {
-            t.tools.iter().map(|tl| format!("{}{}", tl.tool, if tl.ok { "✓" } else { "✕" })).collect::<Vec<_>>().join(" → ")
-        };
-        list = list.child(
-            row().min_height(24.0).padding_xy(8.0, 3.0).gap(8.0).radius(7.0).align(Align::Center).justify(Justify::SpaceBetween)
-                .bg(if is_cur { tk.sub_surface_active } else { tk.sub_surface })
-                .border(1.0, if is_cur { tk.ai_badge_border } else { tk.panel_border })
-                .on_click(WidgetId::from_label(&format!("round_sel_{idx}")), ACT_SELECT_TURN_BASE + idx as u32)
-                .child(
-                    row().flex_grow(1.0).min_width(0.0).align(Align::Center).gap(6.0)
-                        .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c))
-                        .child(Text::new(format!("R{}", idx + 1)).size(11.0).mono().semibold().color(if is_cur { tk.ai_inline_code } else { tk.ai_text_secondary }))
-                        .child(Text::new(t.prompt.as_str()).size(11.3).color(tk.ai_text_primary).ellipsis()),
-                )
-                .child(Text::new(format!("{tool_names} · {}ms", t.duration_ms)).size(10.6).mono().color(if has_block { tk.tool_err_text } else { tk.ai_text_muted })),
-        );
+fn user_bubble_corners() -> Corners<LogicalPx> {
+    Corners {
+        top_left: LogicalPx(16.0),
+        top_right: LogicalPx(16.0),
+        bottom_right: LogicalPx(5.0),
+        bottom_left: LogicalPx(16.0),
     }
-    list
 }
 
-fn build_turn_bubbles(turn: &ChatTurn, turn_idx: usize, tk: &GlassThemeTokens) -> Div {
-    let mut u_head = row().align(Align::Center).gap(6.0)
-        .child(glass_badge(format!("YOU · R{}", turn_idx + 1), tk.user_pill_text, tk.user_pill_bg, tk.user_pill_border));
+fn agent_bubble_corners() -> Corners<LogicalPx> {
+    Corners {
+        top_left: LogicalPx(16.0),
+        top_right: LogicalPx(16.0),
+        bottom_right: LogicalPx(16.0),
+        bottom_left: LogicalPx(5.0),
+    }
+}
+
+fn build_turn_pair(
+    turn: &ChatTurn,
+    turn_idx: usize,
+    hovered_id: Option<WidgetId>,
+    tk: &GlassThemeTokens,
+) -> Div {
+    // 1. 用户气泡（元数据移至气泡外上方，右对齐，max ~72%，非对称圆角）
+    let mut user_meta = row().padding_xy(4.0, 0.0).align(Align::Center).gap(6.0);
     if let Some(att) = &turn.attached_file {
-        u_head = u_head.child(glass_badge(format!("@{att}"), tk.user_pill_text, tk.user_pill_bg.with_alpha(0.62), tk.user_pill_border));
+        user_meta = user_meta.child(
+            Text::new(format!("@{att}"))
+                .size(11.0)
+                .mono()
+                .color(tk.text_muted),
+        );
+    }
+    if turn_idx == 0 {
+        if turn.attached_file.is_some() {
+            user_meta = user_meta.child(Text::new("·").size(11.0).color(tk.text_muted));
+        }
+        user_meta = user_meta.child(Text::new("刚刚").size(11.0).color(tk.text_muted));
     }
 
     let user_md = InlineMdStyle {
-        base_color: tk.user_text, bold_color: Some(tk.user_text), italic_color: Some(tk.user_text), code_color: tk.user_text,
+        base_color: tk.user_bubble_fg,
+        bold_color: Some(tk.user_bubble_fg),
+        italic_color: Some(tk.user_bubble_fg),
+        code_color: tk.user_bubble_fg,
     };
-    let user_bubble = col().min_width(0.0).padding_xy(13.0, 9.0).gap(5.0).radius(14.0)
-        .bg_gradient(tk.user_bubble_top, tk.user_bubble_bottom)
-        .backdrop_glass(tk.user_bubble_glass).specular_rim(tk.user_bubble_rim)
-        .border(1.0, tk.user_bubble_border).shadow(14.0, 5.0, tk.panel_shadow)
-        .child(u_head)
-        .child(Text::spans(parse_inline_markdown(turn.prompt.as_str(), &user_md)).size(12.8).color(tk.user_text).wrap());
-
-    let user_row = row().width_full().justify(Justify::End)
-        .padding(Edges { left: LogicalPx(74.0), right: LogicalPx(2.0), top: LogicalPx(0.0), bottom: LogicalPx(0.0) })
-        .child(user_bubble);
-
-    let meta = if turn.duration_ms > 0 {
-        format!("{} · {}ms · ~{} tok", turn.mode_label, turn.duration_ms, turn.est_tokens)
-    } else {
-        format!("{} · running", turn.mode_label)
-    };
-    let ai_md = InlineMdStyle {
-        base_color: tk.ai_text_primary, bold_color: Some(tk.ai_bold_color),
-        italic_color: Some(tk.ai_italic_color), code_color: tk.ai_inline_code,
-    };
-
-    let mut ai_bubble = col().flex_grow(1.0).min_width(0.0).padding_xy(14.0, 10.0).gap(7.0).radius(14.0)
-        .bg_gradient(tk.ai_bubble_top, tk.ai_bubble_bottom)
-        .backdrop_glass(tk.ai_bubble_glass).specular_rim(tk.ai_bubble_rim)
-        .border(1.0, tk.ai_bubble_border).shadow(16.0, 6.0, tk.panel_shadow)
+    let user_bubble = col()
+        .min_width(0.0)
+        .padding_xy(16.0, 11.0)
+        .corners(user_bubble_corners())
+        .bg(tk.user_bubble_bg)
+        .backdrop_glass(tk.user_bubble_glass)
+        .specular_rim(tk.user_bubble_rim)
+        .border(1.0, tk.user_bubble_border)
+        .shadow(22.0, 8.0, tk.bubble_shadow)
         .child(
-            row().align(Align::Center).gap(7.0)
-                .child(glass_badge("PRISM CODER", tk.ai_badge_text, tk.ai_badge_bg, tk.ai_badge_border))
-                .child(glass_badge(&meta, tk.ai_text_muted, tk.sub_surface, tk.panel_border)),
+            Text::spans(parse_inline_markdown(turn.prompt.as_str(), &user_md))
+                .size(13.5)
+                .color(tk.user_bubble_fg)
+                .wrap(),
         );
 
+    let user_block = col()
+        .width_full()
+        .align(Align::End)
+        .gap(4.0)
+        .child(user_meta)
+        .child(
+            row()
+                .width_full()
+                .justify(Justify::End)
+                .padding_ltrb(156.0, 0.0, 0.0, 0.0)
+                .child(user_bubble),
+        );
+
+    // 2. Agent 气泡（元数据移至气泡外上方，左对齐，max ~86%，无边框工具行 + 富文本 + 语法高亮代码卡）
+    let meta_str = if turn.duration_ms > 0 {
+        format!("{}ms · ~{} tok", turn.duration_ms, turn.est_tokens)
+    } else {
+        "running...".into()
+    };
+    let agent_meta = row()
+        .padding_xy(4.0, 0.0)
+        .align(Align::Center)
+        .gap(6.0)
+        .child(Text::new("Prism Coder").size(11.0).semibold().color(tk.accent))
+        .child(Text::new("·").size(11.0).color(tk.text_muted))
+        .child(Text::new(meta_str).size(11.0).mono().color(tk.text_muted));
+
+    let ai_md = InlineMdStyle {
+        base_color: tk.text_primary,
+        bold_color: Some(tk.text_primary),
+        italic_color: Some(tk.text_secondary),
+        code_color: tk.code_inline_fg,
+    };
+
+    let mut agent_bubble = col()
+        .min_width(0.0)
+        .padding_xy(18.0, 14.0)
+        .gap(10.0)
+        .corners(agent_bubble_corners())
+        .bg(tk.agent_bubble_bg)
+        .backdrop_glass(tk.agent_bubble_glass)
+        .specular_rim(tk.agent_bubble_rim)
+        .border(1.0, tk.agent_bubble_border)
+        .shadow(26.0, 10.0, tk.bubble_shadow);
+
     if !turn.tools.is_empty() {
-        let mut pills_col = col().gap(4.0);
+        let mut tool_rows = col().gap(4.0);
         for chunk in turn.tools.chunks(2) {
-            let mut trow = row().gap(6.0).align(Align::Center);
+            let mut tr = row().align(Align::Center).gap(16.0);
             for tl in chunk {
-                let (dot_c, border_c, text_c) = if tl.ok {
-                    (tk.tool_pill_dot, tk.tool_pill_border, tk.tool_pill_text)
-                } else {
-                    (tk.tool_err_dot, tk.tool_err_border, tk.tool_err_text)
-                };
-                trow = trow.child(
-                    row().align(Align::Center).gap(6.0).padding_xy(9.0, 3.0).radius(999.0)
-                        .bg(tk.tool_pill_bg).backdrop_glass(tk.ai_bubble_glass * 0.72)
-                        .specular_rim(tk.ai_bubble_rim * 0.45).border(1.0, border_c)
+                let dot_c = if tl.ok { tk.status_green } else { tk.status_err };
+                let txt_c = if tl.ok { tk.tool_fg } else { tk.status_err };
+                tr = tr.child(
+                    row()
+                        .align(Align::Center)
+                        .gap(6.0)
                         .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c))
-                        .child(Text::new(format!("{} · {} · {}ms", tl.tool, tl.detail, tl.duration_ms)).size(10.8).mono().color(text_c)),
+                        .child(
+                            Text::new(format!("{} · {} · {}ms", tl.tool, tl.detail, tl.duration_ms))
+                                .size(11.5)
+                                .mono()
+                                .color(txt_c),
+                        ),
                 );
             }
-            pills_col = pills_col.child(trow);
+            tool_rows = tool_rows.child(tr);
         }
-        ai_bubble = ai_bubble.child(pills_col);
+        agent_bubble = agent_bubble.child(tool_rows);
     }
 
-    ai_bubble = ai_bubble.child(
-        Text::spans(parse_inline_markdown(turn.reply.as_str(), &ai_md)).size(12.8).color(tk.ai_text_primary).wrap(),
+    agent_bubble = agent_bubble.child(
+        Text::spans(parse_inline_markdown(turn.reply.as_str(), &ai_md))
+            .size(13.5)
+            .color(tk.text_primary)
+            .wrap(),
     );
 
     if let Some(code) = &turn.code {
-        ai_bubble = ai_bubble.child(
-            col().min_width(0.0).radius(10.0).bg(tk.code_card_bg).border(1.0, tk.code_card_border)
-                .child(
-                    row().height(26.0).padding_xy(10.0, 0.0).bg(tk.code_card_header).align(Align::Center).justify(Justify::SpaceBetween)
-                        .child(Text::new(format!("{} · {}", code.lang, code.title)).size(11.0).mono().color(tk.ai_text_secondary))
-                        .child(
-                            row().padding_xy(8.0, 2.0).radius(6.0).bg(tk.sub_surface).border(1.0, tk.panel_border)
-                                .on_click(WidgetId::from_label(&format!("copy_code_{turn_idx}")), ACT_COPY_CODE_BASE + turn_idx as u32)
-                                .child(Text::new("复制").size(10.8).color(tk.ai_text_primary)),
-                        ),
-                )
-                .child(
-                    col().min_width(0.0).padding_xy(10.0, 7.0)
-                        .child(Text::new(code.content.as_str()).size(11.2).mono().color(tk.code_text).wrap()),
-                ),
-        );
+        let copy_id = WidgetId::from_label(&format!("copy_code_{turn_idx}"));
+        let copy_hov = hovered_id == Some(copy_id);
+        let code_spans = highlight_code_block(code.content.as_str(), code.lang.as_str(), &tk.syntax);
+
+        let code_card = col()
+            .min_width(0.0)
+            .radius(10.0)
+            .bg(tk.code_block_bg)
+            .border(1.0, tk.code_block_border)
+            .clip()
+            .child(
+                row()
+                    .height(28.0)
+                    .padding_xy(12.0, 0.0)
+                    .bg(tk.code_header_bg)
+                    .align(Align::Center)
+                    .justify(Justify::SpaceBetween)
+                    .child(
+                        Text::new(format!("{} · {}", code.lang, code.title))
+                            .size(11.0)
+                            .mono()
+                            .color(tk.text_muted),
+                    )
+                    .child(
+                        row()
+                            .padding_xy(6.0, 2.0)
+                            .radius(5.0)
+                            .bg(if copy_hov { tk.hover_fill } else { Color::TRANSPARENT })
+                            .on_click(copy_id, ACT_COPY_CODE_BASE + turn_idx as u32)
+                            .child(
+                                Text::new("复制")
+                                    .size(11.0)
+                                    .color(if copy_hov { tk.text_primary } else { tk.text_secondary }),
+                            ),
+                    ),
+            )
+            .child(
+                col()
+                    .min_width(0.0)
+                    .padding_xy(13.0, 10.0)
+                    .child(Text::spans(code_spans).size(11.5).mono().color(tk.syntax.code_fg).wrap()),
+            );
+        agent_bubble = agent_bubble.child(code_card);
     }
 
-    let ai_row = row().width_full().justify(Justify::Start)
-        .padding(Edges { left: LogicalPx(2.0), right: LogicalPx(34.0), top: LogicalPx(0.0), bottom: LogicalPx(0.0) })
-        .child(ai_bubble);
+    let agent_block = col()
+        .width_full()
+        .align(Align::Start)
+        .gap(4.0)
+        .child(agent_meta)
+        .child(
+            row()
+                .width_full()
+                .justify(Justify::Start)
+                .padding_ltrb(0.0, 0.0, 48.0, 0.0)
+                .child(agent_bubble),
+        );
 
-    col().min_width(0.0).gap(8.0).child(user_row).child(ai_row)
+    col().min_width(0.0).gap(16.0).child(user_block).child(agent_block)
 }
 
 fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
     let input = TextInput::new(WidgetId::from_label(ID_COMPOSER_INPUT))
-        .height(36.0).font_size(12.8).placeholder("输入编程指令或沙箱任务（Enter 发送）")
-        .style_colors(tk.input_bg, tk.input_border, tk.input_focus, tk.input_text, tk.input_placeholder, tk.ai_inline_code)
-        .flex_grow(1.0);
+        .height(32.0)
+        .font_size(13.0)
+        .placeholder("输入编程指令或 @引用文件（Enter 发送）...")
+        .flex_grow(1.0)
+        .style_colors(
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            tk.text_primary,
+            tk.text_muted,
+            tk.accent,
+        );
 
     let send_id = WidgetId::from_label("btn_send");
     let send_hov = ctx.hovered_widget == Some(send_id);
     let send_btn = row()
-        .height(36.0).padding_xy(14.0, 0.0).gap(6.0).radius(10.0).align(Align::Center).justify(Justify::Center)
-        .bg(if send_hov { tk.send_btn_hover } else { tk.send_btn_bg })
-        .specular_rim(if tk.glass_enabled { 0.55 } else { 0.0 })
-        .border(1.0, tk.send_btn_border).on_click(send_id, ACT_SEND_PROMPT)
-        .child(ImageSvg::icon(VectorIcon::Bolt, 14.0, tk.send_btn_text))
-        .child(Text::new(if state.is_running { "执行中" } else { "发送指令" }).size(12.8).semibold().color(tk.send_btn_text));
+        .height(32.0)
+        .padding_xy(14.0, 0.0)
+        .gap(6.0)
+        .radius(12.0)
+        .flex_shrink(0.0)
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .bg(if send_hov { tk.accent_hover } else { tk.accent })
+        .on_click(send_id, ACT_SEND_PROMPT)
+        .child(
+            Text::new(if state.is_running { "执行中" } else { "发送" })
+                .size(12.0)
+                .semibold()
+                .color(tk.accent_fg),
+        )
+        .child(ImageSvg::svg_tinted(ARROW_RIGHT_SVG, 12.0, tk.accent_fg));
 
-    let (dot_c, st_txt) = if state.is_running {
-        (tk.ui_palette.status_warning, "后台工具链执行中...")
-    } else {
-        (tk.tool_pill_dot, "空闲休眠 · 0.0% CPU · Canonical Path Jail 已启用")
-    };
+    let capsule = row()
+        .width_full()
+        .padding_ltrb(14.0, 8.0, 10.0, 8.0)
+        .gap(10.0)
+        .radius(16.0)
+        .align(Align::Center)
+        .bg(tk.composer_bg)
+        .backdrop_glass(tk.composer_glass)
+        .specular_rim(tk.composer_rim)
+        .border(1.0, tk.composer_border)
+        .shadow(28.0, 12.0, tk.bubble_shadow)
+        .child(input)
+        .child(send_btn);
 
-    let mut box_col = col().flex_shrink(0.0).padding_xy(12.0, 9.0).gap(6.0).radius(14.0)
-        .bg_gradient(tk.composer_bg_top, tk.composer_bg_bottom)
-        .backdrop_glass(tk.panel_glass).specular_rim(tk.panel_rim)
-        .border(1.0, tk.panel_border_strong).shadow(18.0, 6.0, tk.panel_shadow);
-
+    let mut wrap = col().flex_shrink(0.0).padding_ltrb(22.0, 6.0, 22.0, 16.0).gap(6.0);
     if let Some(att) = &state.attached_file {
-        box_col = box_col.child(
-            row().align(Align::Center).gap(7.0)
-                .child(glass_badge(format!("上下文 @{att}"), tk.ai_badge_text, tk.ai_badge_bg, tk.ai_badge_border))
-                .child(glass_mini_pill(ctx, tk, "btn_clear_att", ACT_CLEAR_ATTACHED, "移除")),
+        let rm_id = WidgetId::from_label("btn_clear_att");
+        let rm_hov = ctx.hovered_widget == Some(rm_id);
+        wrap = wrap.child(
+            row()
+                .padding_xy(6.0, 0.0)
+                .align(Align::Center)
+                .gap(8.0)
+                .child(Text::new(format!("已附加 @{att}")).size(11.0).mono().color(tk.accent))
+                .child(
+                    row()
+                        .padding_xy(6.0, 2.0)
+                        .radius(5.0)
+                        .bg(if rm_hov { tk.hover_fill } else { Color::TRANSPARENT })
+                        .on_click(rm_id, ACT_CLEAR_ATTACHED)
+                        .child(Text::new("移除").size(11.0).color(tk.text_muted)),
+                ),
         );
     }
-
-    box_col
-        .child(row().align(Align::Center).gap(8.0).child(input).child(send_btn))
-        .child(
-            row().align(Align::Center).justify(Justify::SpaceBetween)
-                .child(row().align(Align::Center).gap(6.0).child(Div::new().width(6.0).height(6.0).radius(999.0).bg(dot_c)).child(Text::new(st_txt).size(10.8).color(tk.ai_text_muted)))
-                .child(Text::new("Enter 发送 · Key 已脱敏 · F12 透视镜").size(10.6).color(tk.ai_text_muted)),
-        )
-}
-
-pub fn glass_badge(label: impl Into<String>, text: Color, bg: Color, border: Color) -> Div {
-    row().align(Align::Center).padding_xy(8.0, 2.0).radius(999.0).bg(bg).border(1.0, border)
-        .child(Text::new(label).size(11.0).semibold().color(text))
-}
-
-pub fn glass_mini_pill(ctx: &mut UiContext, tk: &GlassThemeTokens, id: &str, tag: u32, lbl: &str) -> Div {
-    let wid = WidgetId::from_label(id);
-    let hov = ctx.hovered_widget == Some(wid);
-    row().height(23.0).padding_xy(8.0, 0.0).radius(7.0).align(Align::Center)
-        .bg(if hov { tk.sub_surface_hover } else { tk.sub_surface }).border(1.0, tk.panel_border)
-        .on_click(wid, tag).child(Text::new(lbl).size(11.2).color(tk.ai_text_secondary))
+    wrap.child(capsule)
 }

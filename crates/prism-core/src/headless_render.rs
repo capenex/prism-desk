@@ -198,14 +198,15 @@ pub fn render_app_headless_png<A: PrismApplication>(
     out_path: &std::path::Path,
 ) -> Result<(), String> {
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+    let backdrop = app.backdrop(ctx);
     let metrics = EngineFrameMetrics {
+        draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,
         viewport_logical: vp.to_logical(scale),
         ..Default::default()
     };
     let root = app.view(ctx, &metrics);
     let overlays = app.overlays(ctx, &metrics);
-    let backdrop = app.backdrop(ctx);
     render_element_with_backdrop_headless_png(
         &root, &overlays, backdrop, ctx, width, height, scale, force_warp, out_path,
     )
