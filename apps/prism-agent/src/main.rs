@@ -1,21 +1,25 @@
 #![windows_subsystem = "windows"]
 
-//! Prism Coder — 基于 Prism 纯 GPU 引擎的轻量桌面编程助手 (`apps/prism-agent`)
+//! Prism Coder — 基于 Prism 纯 GPU「琉璃 Liuli」毛玻璃引擎的轻量桌面编程助手 (`apps/prism-agent`)
 
 mod agent_worker;
 mod gemini_loop;
+mod glass_themes;
 mod sandbox_tools;
 mod state;
+mod ui_chat;
+mod ui_panels;
 mod ui_view;
 
+use crate::glass_themes::{GlassPalette, GlassTier};
 use crate::state::AgentAppState;
 use crate::ui_view::{build_main_view, build_overlays};
 use prism_core::{
-    render_element_with_overlays_headless_png, run_app, AppCommandSink, AppEvent,
-    DispatchedAction, Element, EngineFrameMetrics, PrismApplication, ThemeId, UiContext, WakeHandle,
+    render_app_headless_png, run_app, AppCommandSink, AppEvent, DispatchedAction, Element,
+    EngineFrameMetrics, PrismApplication, SceneBackdrop, ThemeId, UiContext, WakeHandle,
     WindowConfig,
 };
-use prism_math::{LogicalPx, ScaleFactor, Size};
+use prism_math::ScaleFactor;
 use std::path::PathBuf;
 
 struct PrismCoderApp {
@@ -26,6 +30,7 @@ impl PrismCoderApp {
     fn new_with_cli(cli: &CliArgs) -> Self {
         let mut state = AgentAppState::new_with_workspace(cli.workspace.clone());
         state.apply_cli_overrides(cli.model.clone(), cli.base_url.clone());
+        state.apply_theme_cli(cli.palette, cli.glass, cli.light);
         Self { state }
     }
 }
@@ -59,6 +64,10 @@ impl PrismApplication for PrismCoderApp {
     fn overlays(&mut self, ctx: &mut UiContext, metrics: &EngineFrameMetrics) -> Vec<Element> {
         build_overlays(&self.state, ctx, metrics)
     }
+
+    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
+        self.state.active_backdrop()
+    }
 }
 
 #[derive(Default)]
@@ -68,12 +77,13 @@ struct CliArgs {
     model: Option<String>,
     base_url: Option<String>,
     headless_png: Option<PathBuf>,
+    palette: Option<GlassPalette>,
+    glass: Option<GlassTier>,
     light: bool,
     settings: bool,
 }
 
-fn parse_cli_args() -> CliArgs {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn parse_cli_args_from(args: &[String]) -> CliArgs {
     let mut cli = CliArgs::default();
     let mut i = 0;
     while i < args.len() {
@@ -92,6 +102,14 @@ fn parse_cli_args() -> CliArgs {
             }
             "--base-url" if i + 1 < args.len() => {
                 cli.base_url = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--palette" if i + 1 < args.len() => {
+                cli.palette = GlassPalette::from_cli(&args[i + 1]);
+                i += 2;
+            }
+            "--glass" if i + 1 < args.len() => {
+                cli.glass = GlassTier::from_cli(&args[i + 1]);
                 i += 2;
             }
             "--headless-png" => {
@@ -119,6 +137,11 @@ fn parse_cli_args() -> CliArgs {
     cli
 }
 
+fn parse_cli_args() -> CliArgs {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    parse_cli_args_from(&args)
+}
+
 fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
     let out_path = cli.headless_png.as_ref()?;
     let force_warp = std::env::var("PRISM_FORCE_WARP")
@@ -141,15 +164,8 @@ fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
         app.state.modal_spring.snap_to(1.0);
     }
 
-    let metrics = EngineFrameMetrics {
-        viewport_logical: Size::new(LogicalPx(1280.0), LogicalPx(820.0)),
-        ..Default::default()
-    };
-    let root = app.view(&mut ctx, &metrics);
-    let overlays = app.overlays(&mut ctx, &metrics);
-    Some(render_element_with_overlays_headless_png(
-        &root,
-        &overlays,
+    Some(render_app_headless_png(
+        &mut app,
         &mut ctx,
         1280,
         820,
@@ -171,7 +187,7 @@ fn main() {
     }
 
     let config = WindowConfig {
-        title: "Prism Coder · 沙箱安全编程助手".to_string(),
+        title: "Prism Coder · 琉璃毛玻璃编程助手".to_string(),
         logical_width: 1280.0,
         logical_height: 820.0,
         min_logical_width: 980.0,
@@ -224,16 +240,41 @@ mod tests {
     }
 
     #[test]
-    fn view_builds_cleanly_in_both_themes() {
-        let mut app = PrismCoderApp::new_with_cli(&CliArgs::default());
+    fn view_builds_cleanly_in_all_liuli_palettes_and_solid_themes() {
         let metrics = EngineFrameMetrics::default();
-        for theme in [ThemeId::InkNight, ThemeId::NordicFrost] {
-            let mut ctx = UiContext::new(theme);
-            let root = app.view(&mut ctx, &metrics);
-            assert!(matches!(root, Element::Div(_)));
-            let overlays = app.overlays(&mut ctx, &metrics);
-            assert!(overlays.is_empty());
+        for pal in GlassPalette::ALL {
+            for tier in GlassTier::ALL {
+                let cli = CliArgs {
+                    palette: Some(pal),
+                    glass: Some(tier),
+                    ..Default::default()
+                };
+                let mut app = PrismCoderApp::new_with_cli(&cli);
+                let mut ctx = UiContext::new(ThemeId::InkNight);
+                assert!(app.backdrop(&ctx).is_some());
+                let root = app.view(&mut ctx, &metrics);
+                assert!(matches!(root, Element::Div(_)));
+                assert!(app.overlays(&mut ctx, &metrics).is_empty());
+            }
         }
+        let mut light_app = PrismCoderApp::new_with_cli(&CliArgs { light: true, ..Default::default() });
+        let mut light_ctx = UiContext::new(ThemeId::NordicFrost);
+        assert!(light_app.backdrop(&light_ctx).is_none());
+        assert!(matches!(light_app.view(&mut light_ctx, &metrics), Element::Div(_)));
+    }
+
+    #[test]
+    fn cli_parses_palette_and_glass_flags() {
+        let raw: Vec<String> = [
+            "--palette", "sakura-mist", "--glass", "frosted", "--headless-png", "out.png",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let cli = parse_cli_args_from(&raw);
+        assert_eq!(cli.palette, Some(GlassPalette::SakuraMist));
+        assert_eq!(cli.glass, Some(GlassTier::Frosted));
+        assert_eq!(cli.headless_png, Some(PathBuf::from("out.png")));
     }
 
     #[test]
