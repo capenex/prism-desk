@@ -4,6 +4,7 @@
 
 mod agent_worker;
 mod animator;
+mod demo_recorder;
 mod gemini_loop;
 mod sandbox_tools;
 mod state;
@@ -38,7 +39,7 @@ impl PrismCoderApp {
     fn new_with_cli(cli: &CliArgs) -> Self {
         let mut state = AgentAppState::new_with_workspace(cli.workspace.clone());
         #[cfg(not(test))]
-        if cli.headless_png.is_none() && cli.demo_ripple.is_none() {
+        if cli.headless_png.is_none() && cli.demo_ripple.is_none() && cli.record_demo.is_none() {
             state.load_persisted_visual_prefs();
         }
         state.apply_cli_overrides(cli.model.clone(), cli.base_url.clone());
@@ -118,6 +119,7 @@ struct CliArgs {
     base_url: Option<String>,
     headless_png: Option<PathBuf>,
     demo_ripple: Option<PathBuf>,
+    record_demo: Option<PathBuf>,
     preset: Option<StylePreset>,
     palette: Option<LiuliPalette>,
     glass: Option<GlassTier>,
@@ -179,6 +181,10 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
                     .unwrap_or_else(|| "scripts/v07_ripple_midframe.png".into());
                 cli.demo_ripple = Some(PathBuf::from(path));
                 i += if args.get(i + 1).is_some_and(|s| !s.starts_with("--")) { 2 } else { 1 };
+            }
+            "--record-demo" if i + 1 < args.len() => {
+                cli.record_demo = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
             }
             "--open-popover" => {
                 cli.open_popover = true;
@@ -321,6 +327,10 @@ fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
     if let Some(out_path) = cli.demo_ripple.as_ref() {
         return Some(render_demo_ripple_midframe(cli, out_path, force_warp));
     }
+    if let Some(out_path) = cli.record_demo.as_ref() {
+        let mut app = PrismCoderApp::new_with_cli(cli);
+        return Some(demo_recorder::record_demo_mp4(&mut app, out_path, force_warp));
+    }
 
     let out_path = cli.headless_png.as_ref()?;
     let mut app = PrismCoderApp::new_with_cli(cli);
@@ -351,7 +361,8 @@ fn main() {
     let cli = parse_cli_args();
 
     if let Some(res) = try_run_headless_cli(&cli) {
-        if res.is_err() {
+        if let Err(err) = res {
+            eprintln!("headless cli error: {err}");
             std::process::exit(1);
         }
         return;

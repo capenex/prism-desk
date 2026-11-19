@@ -22,6 +22,7 @@ pub use executor::BackgroundExecutor;
 pub use headless_render::{
     render_app_headless_png, render_element_headless_png,
     render_element_with_backdrop_headless_png, render_element_with_overlays_headless_png,
+    HeadlessAppDriver,
 };
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::DispatchedAction;
@@ -34,8 +35,8 @@ pub use prism_platform_win32::{
     load_placement_file, query_system_theme, sanitize_and_clamp_placement, save_placement_file,
     ClipboardError, ClipboardPayload, CursorIcon, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent,
     HotkeyModifiers, KeyCode, Modifiers, MonitorWorkArea, MouseButton, PlacementError,
-    SystemThemeInfo, TrayEvent, TrayIconSpec, TrayMenuItem, WakeHandle, WindowCommand,
-    WindowConfig, WindowPlacementState,
+    PlatformEvent, SystemThemeInfo, TrayEvent, TrayIconSpec, TrayMenuItem, WakeHandle,
+    WindowCommand, WindowConfig, WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
     save_headless_png, ClickPulseSpec, FontRole, RendererBackend, RendererTelemetry,
@@ -54,7 +55,7 @@ use interaction::InteractionSystem;
 use layout_engine::LayoutPipeline;
 use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
-    log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule, PlatformEvent,
+    log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule,
 };
 use prism_renderer_d3d11::{D3d11Renderer, ScenePrimitiveList};
 use std::time::Instant;

@@ -97,6 +97,7 @@ pub struct AgentAppState {
     pub wake_handle: Option<WakeHandle>,
     pub reaper: EphemeralWindowReaper,
     pub toasts: ToastQueue,
+    pub persist_visual_prefs: bool,
 }
 
 impl AgentAppState {
@@ -135,6 +136,7 @@ impl AgentAppState {
             last_scale_factor: ScaleFactor::new(1.0),
             worker_tx, worker_rx, wake_handle: None,
             reaper: EphemeralWindowReaper::default(), toasts: ToastQueue::new(3),
+            persist_visual_prefs: true,
         };
         state.refresh_preview_spans_cache();
         state
@@ -179,6 +181,9 @@ impl AgentAppState {
     }
 
     pub fn save_persisted_visual_prefs(&self) {
+        if !self.persist_visual_prefs {
+            return;
+        }
         #[cfg(not(test))]
         if let Some(path) = default_visual_prefs_path() {
             let _ = crate::visual_prefs::save_visual_prefs_to(

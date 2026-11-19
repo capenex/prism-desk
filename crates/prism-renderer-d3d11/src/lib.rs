@@ -29,7 +29,7 @@ pub use device::RendererBackend;
 pub use glass_backdrop::{GlassBackdropCache, SceneBackdrop};
 pub use headless::{
     render_headless_png, render_headless_rgba8, render_headless_transition_rgba8,
-    save_headless_png,
+    save_headless_png, HeadlessSession,
 };
 pub use stage1_contract::{
     sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage, GlyphCacheKey,
