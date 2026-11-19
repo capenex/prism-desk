@@ -14,6 +14,7 @@ pub struct CanvasPainter<'a> {
     pub clip_physical: Rect<PhysicalPx>,
     pub scale: ScaleFactor,
     layer: PaintLayer,
+    opacity: f32,
     scene: &'a mut ScenePrimitiveList,
 }
 
@@ -25,14 +26,33 @@ impl<'a> CanvasPainter<'a> {
         scale: ScaleFactor,
         scene: &'a mut ScenePrimitiveList,
     ) -> Self {
-        Self::new_on_layer(PaintLayer::Base, bounds_logical, clip_physical, scale, scene)
+        Self::new_on_layer_with_opacity(
+            PaintLayer::Base,
+            bounds_logical,
+            clip_physical,
+            scale,
+            1.0,
+            scene,
+        )
     }
 
+    #[allow(dead_code)]
     pub(crate) fn new_on_layer(
         layer: PaintLayer,
         bounds_logical: Rect<LogicalPx>,
         clip_physical: Rect<PhysicalPx>,
         scale: ScaleFactor,
+        scene: &'a mut ScenePrimitiveList,
+    ) -> Self {
+        Self::new_on_layer_with_opacity(layer, bounds_logical, clip_physical, scale, 1.0, scene)
+    }
+
+    pub(crate) fn new_on_layer_with_opacity(
+        layer: PaintLayer,
+        bounds_logical: Rect<LogicalPx>,
+        clip_physical: Rect<PhysicalPx>,
+        scale: ScaleFactor,
+        opacity: f32,
         scene: &'a mut ScenePrimitiveList,
     ) -> Self {
         let bounds_physical = bounds_logical.snap_to_pixel(scale);
@@ -43,7 +63,22 @@ impl<'a> CanvasPainter<'a> {
             clip_physical: merged_clip,
             scale,
             layer,
+            opacity: opacity.clamp(0.0, 1.0),
             scene,
+        }
+    }
+
+    #[inline]
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    #[inline]
+    fn modulate(&self, c: Color) -> Color {
+        if (self.opacity - 1.0).abs() <= 1e-6 {
+            c
+        } else {
+            c.with_alpha((c.a * self.opacity).clamp(0.0, 1.0))
         }
     }
 
@@ -78,8 +113,8 @@ impl<'a> CanvasPainter<'a> {
             p1: Point::new(PhysicalPx(x1), PhysicalPx(y1)),
             half_thickness: PhysicalPx(half_t),
             clip: self.clip_physical,
-            color_start: c0,
-            color_end: c1,
+            color_start: self.modulate(c0),
+            color_end: self.modulate(c1),
         });
     }
 
@@ -104,8 +139,8 @@ impl<'a> CanvasPainter<'a> {
             rect: phys,
             clip: self.clip_physical,
             radii,
-            fill_top,
-            fill_bottom,
+            fill_top: self.modulate(fill_top),
+            fill_bottom: self.modulate(fill_bottom),
             immune_to_punch_hole: self.layer == PaintLayer::Overlay,
             ..Default::default()
         });
@@ -132,7 +167,7 @@ impl<'a> CanvasPainter<'a> {
             text: text.into(),
             font_role: FontRole::Mono,
             logical_font_size: LogicalPx(font_size_px),
-            color,
+            color: self.modulate(color),
             max_logical_width: Some(LogicalPx(max_w)),
             ellipsis: true,
         });

@@ -1,5 +1,6 @@
 //! `VirtualList` 十万行虚拟滚动列表布局与图元发射子模块（支持 Base 与 Overlay 双渲染层）
 
+use super::compositor::CompositorState;
 use super::{measure_leaf, LayoutFrameArtifacts, LayoutPipeline, LeafMeasureCtx};
 use crate::context::{UiContext, WidgetId};
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
@@ -17,9 +18,11 @@ impl LayoutPipeline {
         &mut self,
         vl: &VirtualList,
         logical_rect: Rect<LogicalPx>,
+        visual_rect: Rect<LogicalPx>,
         phys_rect: Rect<PhysicalPx>,
         clip_phys: Rect<PhysicalPx>,
         scale: ScaleFactor,
+        comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
@@ -29,27 +32,32 @@ impl LayoutPipeline {
         let layer = self.current_layer;
         let is_overlay = layer == PaintLayer::Overlay;
 
-        if is_overlay && logical_rect.y.0 < artifacts.hit_regions.caption_height.0 {
+        if is_overlay && visual_rect.y.0 < artifacts.hit_regions.caption_height.0 {
             artifacts
                 .hit_regions
                 .caption_interactive_rects
-                .push(logical_rect);
+                .push(visual_rect);
         }
 
-        let radii = Corners::all(vl.radius).to_physical_clamped(scale, phys_rect);
-        if vl.bg.a > 0.001 || vl.border_color.a > 0.001 {
+        let eff_bg = comp.modulate_color(vl.bg);
+        let eff_border = comp.modulate_color(vl.border_color);
+        let radii =
+            Corners::all(comp.scale_length(vl.radius)).to_physical_clamped(scale, phys_rect);
+        if eff_bg.a > 0.001 || eff_border.a > 0.001 {
+            let border_w = if eff_border.a > 0.001 {
+                PhysicalPx::snap_stroke_width(comp.scale_length(LogicalPx(1.0)), scale)
+            } else {
+                PhysicalPx::ZERO
+            };
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: phys_rect,
                 clip: clip_phys,
                 radii,
-                fill_top: vl.bg,
-                fill_bottom: vl.bg,
-                border_color: vl.border_color,
-                border_width: PhysicalPx::snap_stroke_width(
-                    LogicalPx(if vl.border_color.a > 0.001 { 1.0 } else { 0.0 }),
-                    scale,
-                ),
+                fill_top: eff_bg,
+                fill_bottom: eff_bg,
+                border_color: eff_border,
+                border_width: border_w,
                 immune_to_punch_hole: is_overlay,
                 ..Default::default()
             });
@@ -63,7 +71,7 @@ impl LayoutPipeline {
         interaction.focus_order.push(vl.id);
         interaction.hit_targets.push(HitTarget {
             id: vl.id,
-            rect: logical_rect,
+            rect: visual_rect,
             cursor: CursorIcon::Default,
             kind: InteractiveKind::VirtualListViewport {
                 total_rows: vl.total_items,
@@ -79,6 +87,7 @@ impl LayoutPipeline {
                 row_h,
                 view_h,
                 scale,
+                comp,
                 ctx,
                 interaction,
                 text_engine,
@@ -93,6 +102,7 @@ impl LayoutPipeline {
                 row_h,
                 view_h,
                 scale,
+                comp,
                 ctx,
                 interaction,
                 text_engine,
@@ -109,14 +119,15 @@ impl LayoutPipeline {
                 5.0,
                 (view_h - 8.0).max(8.0),
             );
-            let track_phys = track_logical.snap_to_pixel(scale);
+            let track_phys = comp.transform_rect(track_logical).snap_to_pixel(scale);
+            let eff_track = comp.modulate_color(vl.scrollbar_track);
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: track_phys,
                 clip: vp_clip,
                 radii: Corners::all(LogicalPx(99.0)).to_physical_clamped(scale, track_phys),
-                fill_top: vl.scrollbar_track,
-                fill_bottom: vl.scrollbar_track,
+                fill_top: eff_track,
+                fill_bottom: eff_track,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
@@ -130,15 +141,16 @@ impl LayoutPipeline {
             let thumb_logical =
                 Rect::<LogicalPx>::from_xywh(track_logical.x.0 - 0.5, thumb_y, 6.0, thumb_h);
             let thumb_id = WidgetId::raw(vl.id.0 ^ 0x5C80_11B0);
+            let thumb_hit_rect = comp.transform_rect(Rect::<LogicalPx>::from_xywh(
+                track_logical.x.0 - 4.0,
+                thumb_y,
+                12.0,
+                thumb_h,
+            ));
 
             interaction.hit_targets.push(HitTarget {
                 id: thumb_id,
-                rect: Rect::<LogicalPx>::from_xywh(
-                    track_logical.x.0 - 4.0,
-                    thumb_y,
-                    12.0,
-                    thumb_h,
-                ),
+                rect: thumb_hit_rect,
                 cursor: CursorIcon::Pointer,
                 kind: InteractiveKind::VirtualListThumb {
                     total_rows: vl.total_items,
@@ -147,14 +159,15 @@ impl LayoutPipeline {
                 },
             });
 
-            let thumb_phys = thumb_logical.snap_to_pixel(scale);
+            let thumb_phys = comp.transform_rect(thumb_logical).snap_to_pixel(scale);
+            let eff_thumb = comp.modulate_color(vl.scrollbar_thumb);
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
                 rect: thumb_phys,
                 clip: vp_clip,
                 radii: Corners::all(LogicalPx(99.0)).to_physical_clamped(scale, thumb_phys),
-                fill_top: vl.scrollbar_thumb,
-                fill_bottom: vl.scrollbar_thumb,
+                fill_top: eff_thumb,
+                fill_bottom: eff_thumb,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
@@ -172,6 +185,7 @@ impl LayoutPipeline {
         row_h: f32,
         view_h: f32,
         scale: ScaleFactor,
+        comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
@@ -205,7 +219,7 @@ impl LayoutPipeline {
             row_avail_w,
             (logical_rect.height.0 - 2.0).max(4.0),
         );
-        let row_clip_phys = vp_clip.intersect(row_clip_logical.snap_to_pixel(scale));
+        let row_clip_phys = vp_clip.intersect(comp.transform_rect(row_clip_logical).snap_to_pixel(scale));
 
         let mut sub_builder = LayoutPipeline {
             taffy: TaffyTree::<LeafMeasureCtx>::with_capacity(16),
@@ -240,6 +254,7 @@ impl LayoutPipeline {
                 Point::new(LogicalPx(row_x), LogicalPx(row_y)),
                 row_clip_phys,
                 scale,
+                comp,
                 ctx,
                 interaction,
                 text_engine,
@@ -260,6 +275,7 @@ impl LayoutPipeline {
         est_row_h: f32,
         view_h: f32,
         scale: ScaleFactor,
+        comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
@@ -312,7 +328,7 @@ impl LayoutPipeline {
             row_avail_w,
             (logical_rect.height.0 - 2.0).max(4.0),
         );
-        let row_clip_phys = vp_clip.intersect(row_clip_logical.snap_to_pixel(scale));
+        let row_clip_phys = vp_clip.intersect(comp.transform_rect(row_clip_logical).snap_to_pixel(scale));
 
         let mut sub_builder = LayoutPipeline {
             taffy: TaffyTree::<LeafMeasureCtx>::with_capacity(16),
@@ -359,6 +375,7 @@ impl LayoutPipeline {
                 Point::new(LogicalPx(row_x), LogicalPx(cursor_y)),
                 row_clip_phys,
                 scale,
+                comp,
                 ctx,
                 interaction,
                 text_engine,

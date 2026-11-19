@@ -1,6 +1,7 @@
 //! 内置 F12 调试透视镜（Inspector）：一键叠加布局盒线框、局部穿透区染色与实时 GPU 遥测 HUD
 
 use crate::layout_engine::{InspectorBox, InspectorTag};
+use crate::EngineFrameMetrics;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_renderer_d3d11::{
     FontRole, PaintLayer, RendererTelemetry, ScenePrimitiveList, SdfRectPrimitive,
@@ -11,7 +12,7 @@ pub fn emit_f12_inspector_overlay(
     boxes: &[InspectorBox],
     viewport_physical: Size<PhysicalPx>,
     scale: ScaleFactor,
-    frame_build_ms: f32,
+    metrics: &EngineFrameMetrics,
     telemetry: &RendererTelemetry,
     scene: &mut ScenePrimitiveList,
 ) {
@@ -97,7 +98,7 @@ pub fn emit_f12_inspector_overlay(
     // 2. 右上角 F12 透视镜遥测面板（Overlay 合批：仅消耗 1 SDF + 1 Glyph DrawCall）
     let vp_logical = viewport_physical.to_logical(scale);
     let panel_w = 384.0f32;
-    let panel_h = 198.0f32;
+    let panel_h = 220.0f32;
     let panel_logical = Rect::<LogicalPx>::from_xywh(
         (vp_logical.width.0 - panel_w - 18.0).max(12.0),
         56.0,
@@ -130,9 +131,16 @@ pub fn emit_f12_inspector_overlay(
         (
             format!(
                 "Frame Build : {:>5.2} ms  (SLA <= 1.50 ms)",
-                frame_build_ms
+                metrics.frame_build_ms
             ),
             Color::from_rgba8(226, 232, 240, 255),
+        ),
+        (
+            format!(
+                "Timings : Layout {:.2} | Shape {:.2} | GPU {:.2} ms",
+                metrics.layout_ms, metrics.text_shape_ms, metrics.gpu_submit_ms
+            ),
+            Color::from_rgba8(147, 197, 253, 255),
         ),
         (
             format!(

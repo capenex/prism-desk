@@ -23,6 +23,12 @@ pub struct Div {
     pub specular_rim: f32,
     /// 鼠标追光玻璃微反光强度（`0.0..=1.0`，复用 `glass_params.w`，0 额外 DrawCall）
     pub hover_sheen: f32,
+    /// 零重排合成不透明度（`0.0..=1.0`，级联作用于本节点与整棵子树全部原语）
+    pub opacity: f32,
+    /// 零重排视觉平移偏移（逻辑像素 `(dx, dy)`，不影响 Taffy 布局与排版缓存）
+    pub visual_offset: (f32, f32),
+    /// 零重排中心视觉缩放因子（`0.01..=4.0`，围绕自身逻辑盒中心缩放，不影响 Taffy 布局）
+    pub visual_scale: f32,
     pub clip_children: bool,
     pub cursor: CursorIcon,
     pub action_tag: Option<u32>,
@@ -55,6 +61,9 @@ impl Div {
             glass_strength: 0.0,
             specular_rim: 0.0,
             hover_sheen: 0.0,
+            opacity: 1.0,
+            visual_offset: (0.0, 0.0),
+            visual_scale: 1.0,
             clip_children: false,
             cursor: CursorIcon::Default,
             action_tag: None,
@@ -200,6 +209,21 @@ impl Div {
 
     pub fn hover_sheen(mut self, strength: f32) -> Self {
         self.hover_sheen = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn opacity(mut self, alpha: f32) -> Self {
+        self.opacity = alpha.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn visual_offset(mut self, dx: f32, dy: f32) -> Self {
+        self.visual_offset = (dx, dy);
+        self
+    }
+
+    pub fn visual_scale(mut self, scale: f32) -> Self {
+        self.visual_scale = scale.clamp(0.01, 4.0);
         self
     }
 

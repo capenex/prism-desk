@@ -23,6 +23,9 @@ pub struct BoxStyle {
     pub glass_strength: Option<f32>,
     pub specular_rim: Option<f32>,
     pub hover_sheen: Option<f32>,
+    pub opacity: Option<f32>,
+    pub visual_offset: Option<(f32, f32)>,
+    pub visual_scale: Option<f32>,
 }
 
 impl BoxStyle {
@@ -37,6 +40,9 @@ impl BoxStyle {
             glass_strength: None,
             specular_rim: None,
             hover_sheen: None,
+            opacity: None,
+            visual_offset: None,
+            visual_scale: None,
         }
     }
 
@@ -90,6 +96,21 @@ impl BoxStyle {
         self
     }
 
+    pub fn opacity(mut self, alpha: f32) -> Self {
+        self.opacity = Some(alpha.clamp(0.0, 1.0));
+        self
+    }
+
+    pub fn visual_offset(mut self, dx: f32, dy: f32) -> Self {
+        self.visual_offset = Some((dx, dy));
+        self
+    }
+
+    pub fn visual_scale(mut self, scale: f32) -> Self {
+        self.visual_scale = Some(scale.clamp(0.01, 4.0));
+        self
+    }
+
     /// 以 `top` 覆盖 `self` 中被显式设置的字段（右侧优先）。
     pub fn merge(self, top: BoxStyle) -> Self {
         Self {
@@ -102,6 +123,9 @@ impl BoxStyle {
             glass_strength: top.glass_strength.or(self.glass_strength),
             specular_rim: top.specular_rim.or(self.specular_rim),
             hover_sheen: top.hover_sheen.or(self.hover_sheen),
+            opacity: top.opacity.or(self.opacity),
+            visual_offset: top.visual_offset.or(self.visual_offset),
+            visual_scale: top.visual_scale.or(self.visual_scale),
         }
     }
 
@@ -162,6 +186,15 @@ impl Div {
         }
         if let Some(hs) = style.hover_sheen {
             self.hover_sheen = hs;
+        }
+        if let Some(op) = style.opacity {
+            self.opacity = op.clamp(0.0, 1.0);
+        }
+        if let Some(off) = style.visual_offset {
+            self.visual_offset = off;
+        }
+        if let Some(sc) = style.visual_scale {
+            self.visual_scale = sc.clamp(0.01, 4.0);
         }
         self
     }
@@ -359,5 +392,30 @@ mod tests {
         let clamped = Div::new().backdrop_glass(1.8).specular_rim(-0.5);
         assert_eq!(clamped.glass_strength, 1.0);
         assert_eq!(clamped.specular_rim, 0.0);
+    }
+
+    #[test]
+    fn compositor_style_merge_apply_and_clamp() {
+        let base = BoxStyle::new()
+            .opacity(0.6)
+            .visual_offset(10.0, -4.0)
+            .visual_scale(0.95);
+        let top = BoxStyle::new().opacity(0.35).visual_scale(1.2);
+        let merged = base.merge(top);
+        assert_eq!(merged.opacity, Some(0.35));
+        assert_eq!(merged.visual_offset, Some((10.0, -4.0)));
+        assert_eq!(merged.visual_scale, Some(1.2));
+
+        let d = Div::new().apply(&merged);
+        assert!((d.opacity - 0.35).abs() < 1e-6);
+        assert_eq!(d.visual_offset, (10.0, -4.0));
+        assert!((d.visual_scale - 1.2).abs() < 1e-6);
+
+        let clamped = Div::new().opacity(2.5).visual_scale(0.0);
+        assert_eq!(clamped.opacity, 1.0);
+        assert_eq!(clamped.visual_scale, 0.01);
+        let clamped_hi = Div::new().opacity(-1.0).visual_scale(9.0);
+        assert_eq!(clamped_hi.opacity, 0.0);
+        assert_eq!(clamped_hi.visual_scale, 4.0);
     }
 }

@@ -52,18 +52,30 @@ use headless_render::emit_window_outer_chrome_border;
 use host_io::HostIoRuntime;
 use interaction::InteractionSystem;
 use layout_engine::LayoutPipeline;
-use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
+use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
     log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule, PlatformEvent,
 };
 use prism_renderer_d3d11::{D3d11Renderer, ScenePrimitiveList};
 use std::time::Instant;
 
+/// 纯 GPU 点击高光脉冲规格（Phase 1 同构定义，Phase 2 合流后改为 `pub use prism_renderer_d3d11::ClickPulseSpec;`）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClickPulseSpec {
+    pub origin: Point<PhysicalPx>,
+    pub progress: f32,
+    pub color: Color,
+    pub strength: f32,
+}
+
 /// 实时传递给业务层展示状态栏的引擎帧级诊断快照（无任何底层平台句柄泄漏）
 #[derive(Debug, Clone)]
 pub struct EngineFrameMetrics {
     pub draw_calls: u32,
     pub frame_build_ms: f32,
+    pub layout_ms: f32,
+    pub text_shape_ms: f32,
+    pub gpu_submit_ms: f32,
     pub scale_factor: ScaleFactor,
     pub viewport_logical: Size<LogicalPx>,
     pub pointer_pos: Option<Point<LogicalPx>>,
@@ -82,6 +94,9 @@ impl Default for EngineFrameMetrics {
         Self {
             draw_calls: 2,
             frame_build_ms: 0.18,
+            layout_ms: 0.0,
+            text_shape_ms: 0.0,
+            gpu_submit_ms: 0.0,
             scale_factor: ScaleFactor::default(),
             viewport_logical: Size::new(LogicalPx(1200.0), LogicalPx(780.0)),
             pointer_pos: None,
@@ -127,6 +142,8 @@ pub trait PrismApplication: 'static {
     fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> { None }
     /// 可选纯 GPU 径向波纹切主题转场参数（默认 `None` 时稳态 0 开销、0 额外 DrawCall）。
     fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> { None }
+    /// 可选纯 GPU 点击高光脉冲参数（默认 `None` 时稳态 0 开销、0 额外 DrawCall）。
+    fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> { None }
     /// 按需唤醒硬件 VSync 动效帧：返回 `true` 时直走 DXGI `Present(1, 0)` 锁步推进；返回 `false` 立即 `WaitMessage` 休眠（0.000% 空闲 CPU）。
     fn needs_animation_frame(&self) -> bool { false }
 }
@@ -340,7 +357,10 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             .or(interaction.pointer_pos)
             .map(|pt| pt.to_physical(scale_factor));
         scene.theme_transition = app.theme_transition(&ui_ctx);
+        // Phase 2 合流后接通 scene.click_pulse = app.click_pulse(&ui_ctx);
+        let _ = app.click_pulse(&ui_ctx);
 
+        let layout_start = Instant::now();
         let mut artifacts = layout_pipe.evaluate_and_emit(
             &root_el,
             viewport_phys,
@@ -362,6 +382,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                 &mut artifacts,
             );
         }
+        let layout_elapsed_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
+        metrics.layout_ms = metrics.layout_ms * 0.7 + layout_elapsed_ms * 0.3;
+
         emit_window_outer_chrome_border(
             viewport_phys,
             scale_factor,
@@ -380,7 +403,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                 &artifacts.inspector_boxes,
                 viewport_phys,
                 scale_factor,
-                metrics.frame_build_ms,
+                &metrics,
                 &tel,
                 &mut scene,
             );
@@ -394,6 +417,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             Ok(dc) => {
                 let tel = rend.telemetry();
                 metrics.draw_calls = dc;
+                // Phase 2 合流后接通 tel.text_shape_ms 与 tel.gpu_submit_ms
+                metrics.text_shape_ms = 0.0;
+                metrics.gpu_submit_ms = 0.0;
                 metrics.backend_label = tel.backend.label();
                 metrics.adapter_name = tel.adapter_name;
                 metrics.uses_direct_composition = tel.uses_direct_composition;

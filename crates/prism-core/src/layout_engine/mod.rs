@@ -1,9 +1,12 @@
 //! Taffy (Flexbox) 逻辑布局桥接器与物理整数像素网格对齐发射管线（铁律 4 & 铁律 8）
 
+mod compositor;
 mod leaf_emit;
 mod style;
 mod text_input_emit;
 mod virtual_list_emit;
+
+pub use compositor::CompositorState;
 
 use crate::context::UiContext;
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
@@ -188,6 +191,7 @@ impl LayoutPipeline {
             Point::<LogicalPx>::ZERO,
             root_clip_phys,
             scale,
+            CompositorState::IDENTITY,
             ctx,
             interaction,
             text_engine,
@@ -204,12 +208,16 @@ impl LayoutPipeline {
         parent_origin: Point<LogicalPx>,
         clip_phys: Rect<PhysicalPx>,
         scale: ScaleFactor,
+        comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
         scene: &mut ScenePrimitiveList,
         artifacts: &mut LayoutFrameArtifacts,
     ) {
+        if comp.is_culled() {
+            return;
+        }
         let Ok(layout) = self.taffy.layout(node_id).copied() else {
             return;
         };
@@ -220,95 +228,65 @@ impl LayoutPipeline {
             layout.size.width,
             layout.size.height,
         );
-        let phys_rect = logical_rect.snap_to_pixel(scale);
+
+        if let Element::Div(div) = el {
+            self.emit_div(
+                div,
+                node_id,
+                logical_rect,
+                clip_phys,
+                scale,
+                comp,
+                ctx,
+                interaction,
+                text_engine,
+                scene,
+                artifacts,
+            );
+            return;
+        }
+
+        let visual_rect = comp.transform_rect(logical_rect);
+        let phys_rect = visual_rect.snap_to_pixel(scale);
+
+        if ctx.inspector_open {
+            let tag = match el {
+                Element::Div(_) => InspectorTag::Div,
+                Element::Text(_) => InspectorTag::Text,
+                Element::TextInput(_) => InspectorTag::TextInput,
+                Element::VirtualList(_) => InspectorTag::VirtualList,
+                Element::ImageSvg(_) => InspectorTag::ImageSvg,
+                Element::ShaderCanvas(_) => InspectorTag::ShaderCanvas,
+            };
+            artifacts.inspector_boxes.push(InspectorBox {
+                rect_logical: visual_rect,
+                clip_phys,
+                tag,
+            });
+        }
 
         match el {
-            Element::Div(div) => {
-                self.emit_div(
-                    div,
-                    node_id,
-                    logical_rect,
-                    phys_rect,
-                    clip_phys,
-                    scale,
-                    ctx,
-                    interaction,
-                    text_engine,
-                    scene,
-                    artifacts,
-                );
-            }
+            Element::Div(_) => {}
             Element::Text(txt) => {
-                if ctx.inspector_open {
-                    artifacts.inspector_boxes.push(InspectorBox {
-                        rect_logical: logical_rect,
-                        clip_phys,
-                        tag: InspectorTag::Text,
-                    });
-                }
-                self.emit_text(txt, logical_rect, phys_rect, clip_phys, scene);
+                self.emit_text(txt, logical_rect, phys_rect, clip_phys, comp, scene);
             }
             Element::TextInput(ti) => {
-                if ctx.inspector_open {
-                    artifacts.inspector_boxes.push(InspectorBox {
-                        rect_logical: logical_rect,
-                        clip_phys,
-                        tag: InspectorTag::TextInput,
-                    });
-                }
                 self.emit_text_input(
-                    ti,
-                    logical_rect,
-                    phys_rect,
-                    clip_phys,
-                    scale,
-                    ctx,
-                    interaction,
-                    text_engine,
-                    scene,
-                    artifacts,
+                    ti, visual_rect, phys_rect, clip_phys, scale, comp, ctx, interaction,
+                    text_engine, scene, artifacts,
                 );
             }
             Element::VirtualList(vl) => {
-                if ctx.inspector_open {
-                    artifacts.inspector_boxes.push(InspectorBox {
-                        rect_logical: logical_rect,
-                        clip_phys,
-                        tag: InspectorTag::VirtualList,
-                    });
-                }
                 self.emit_virtual_list(
-                    vl,
-                    logical_rect,
-                    phys_rect,
-                    clip_phys,
-                    scale,
-                    ctx,
-                    interaction,
-                    text_engine,
-                    scene,
-                    artifacts,
+                    vl, logical_rect, visual_rect, phys_rect, clip_phys, scale, comp, ctx,
+                    interaction, text_engine, scene, artifacts,
                 );
             }
             Element::ImageSvg(img) => {
-                if ctx.inspector_open {
-                    artifacts.inspector_boxes.push(InspectorBox {
-                        rect_logical: logical_rect,
-                        clip_phys,
-                        tag: InspectorTag::ImageSvg,
-                    });
-                }
-                self.emit_svg(img, logical_rect, clip_phys, scale, scene);
+                self.emit_svg(img, visual_rect, clip_phys, scale, comp, scene);
             }
             Element::ShaderCanvas(sc) => {
-                if ctx.inspector_open {
-                    artifacts.inspector_boxes.push(InspectorBox {
-                        rect_logical: logical_rect,
-                        clip_phys,
-                        tag: InspectorTag::ShaderCanvas,
-                    });
-                }
-                self.emit_shader_canvas(sc, logical_rect, phys_rect, clip_phys, scale, scene);
+                self.emit_shader_canvas(sc, visual_rect, phys_rect, clip_phys, scale, comp, scene);
             }
         }
     }
@@ -319,20 +297,31 @@ impl LayoutPipeline {
         div: &Div,
         node_id: NodeId,
         logical_rect: Rect<LogicalPx>,
-        phys_rect: Rect<PhysicalPx>,
         clip_phys: Rect<PhysicalPx>,
         scale: ScaleFactor,
+        parent_comp: CompositorState,
         ctx: &mut UiContext,
         interaction: &mut InteractionSystem,
         text_engine: &mut DirectWriteTextEngine,
         scene: &mut ScenePrimitiveList,
         artifacts: &mut LayoutFrameArtifacts,
     ) {
+        let div_comp = parent_comp.combine_div(
+            logical_rect,
+            div.opacity,
+            div.visual_offset,
+            div.visual_scale,
+        );
+        if div_comp.is_culled() {
+            return;
+        }
+        let visual_rect = div_comp.transform_rect(logical_rect);
+        let phys_rect = visual_rect.snap_to_pixel(scale);
         let is_overlay = self.current_layer == PaintLayer::Overlay;
 
         if ctx.inspector_open {
             artifacts.inspector_boxes.push(InspectorBox {
-                rect_logical: logical_rect,
+                rect_logical: visual_rect,
                 clip_phys,
                 tag: if div.passthrough_hole {
                     InspectorTag::PassthroughHole
@@ -345,17 +334,17 @@ impl LayoutPipeline {
         if div.caption_interactive
             || (is_overlay
                 && div.action_tag.is_some()
-                && logical_rect.y.0 < artifacts.hit_regions.caption_height.0)
+                && visual_rect.y.0 < artifacts.hit_regions.caption_height.0)
         {
             artifacts
                 .hit_regions
                 .caption_interactive_rects
-                .push(logical_rect);
+                .push(visual_rect);
         }
 
         if div.passthrough_hole && !is_overlay {
-            artifacts.hit_regions.passthrough_rects.push(logical_rect);
-            let r_phys = (div.corners.top_left.0 * scale.0).round();
+            artifacts.hit_regions.passthrough_rects.push(visual_rect);
+            let r_phys = (div.corners.top_left.0 * div_comp.scale * scale.0).round();
             scene.punch_out_hole = Some(PunchOutHole {
                 rect: phys_rect,
                 radius: PhysicalPx(r_phys),
@@ -369,50 +358,60 @@ impl LayoutPipeline {
             };
             interaction.hit_targets.push(HitTarget {
                 id,
-                rect: logical_rect,
+                rect: visual_rect,
                 cursor: div.cursor,
                 kind,
             });
         }
 
-        let has_fill = div.bg_top.map(|c| c.a > 0.001).unwrap_or(false)
-            || div.bg_bottom.map(|c| c.a > 0.001).unwrap_or(false);
-        let has_border = div.border_width.0 > 0.0 && div.border_color.a > 0.001;
-        let has_shadow = div.shadow_blur.0 > 0.0 && div.shadow_color.a > 0.001;
-        let has_glass =
-            div.glass_strength > 0.005 || div.specular_rim > 0.005 || div.hover_sheen > 0.005;
+        let fill_top = div.bg_top.map(|c| div_comp.modulate_color(c));
+        let fill_bottom = div
+            .bg_bottom
+            .or(div.bg_top)
+            .map(|c| div_comp.modulate_color(c));
+        let border_color = div_comp.modulate_color(div.border_color);
+        let shadow_color = div_comp.modulate_color(div.shadow_color);
+        let glass_strength = div_comp.modulate_alpha(div.glass_strength);
+        let specular_rim = div_comp.modulate_alpha(div.specular_rim);
+        let hover_sheen = div_comp.modulate_alpha(div.hover_sheen);
+
+        let has_fill = fill_top.map(|c| c.a > 0.001).unwrap_or(false)
+            || fill_bottom.map(|c| c.a > 0.001).unwrap_or(false);
+        let has_border = div.border_width.0 > 0.0 && border_color.a > 0.001;
+        let has_shadow = div.shadow_blur.0 > 0.0 && shadow_color.a > 0.001;
+        let has_glass = glass_strength > 0.005 || specular_rim > 0.005 || hover_sheen > 0.005;
 
         if is_overlay && (has_fill || has_glass || div.action_tag.is_some()) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
-                let ix = r.intersect(logical_rect);
+                let ix = r.intersect(visual_rect);
                 ix.width.0 <= 0.5 || ix.height.0 <= 0.5
             });
         }
 
         if has_fill || has_border || has_shadow || has_glass {
-            let radii_phys = div.corners.to_physical_clamped(scale, phys_rect);
-            let border_w_phys = PhysicalPx::snap_stroke_width(div.border_width, scale);
+            let radii_phys = div_comp
+                .scale_corners(div.corners)
+                .to_physical_clamped(scale, phys_rect);
+            let border_w_phys =
+                PhysicalPx::snap_stroke_width(div_comp.scale_length(div.border_width), scale);
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer: self.current_layer,
                 rect: phys_rect,
                 clip: clip_phys,
                 radii: radii_phys,
-                fill_top: div.bg_top.unwrap_or(Color::TRANSPARENT),
-                fill_bottom: div
-                    .bg_bottom
-                    .or(div.bg_top)
-                    .unwrap_or(Color::TRANSPARENT),
-                border_color: div.border_color,
+                fill_top: fill_top.unwrap_or(Color::TRANSPARENT),
+                fill_bottom: fill_bottom.unwrap_or(Color::TRANSPARENT),
+                border_color,
                 border_width: border_w_phys,
-                shadow_color: div.shadow_color,
-                shadow_blur: div.shadow_blur.to_physical(scale),
-                shadow_offset_y: div.shadow_offset_y.to_physical(scale),
+                shadow_color,
+                shadow_blur: div_comp.scale_length(div.shadow_blur).to_physical(scale),
+                shadow_offset_y: div_comp.scale_length(div.shadow_offset_y).to_physical(scale),
                 immune_to_punch_hole: is_overlay
                     || div.immune_to_punch_hole
                     || div.passthrough_hole,
-                glass_strength: div.glass_strength,
-                specular_rim: div.specular_rim,
-                hover_sheen: div.hover_sheen,
+                glass_strength,
+                specular_rim,
+                hover_sheen,
             });
         }
 
@@ -433,6 +432,7 @@ impl LayoutPipeline {
                 origin,
                 next_clip,
                 scale,
+                div_comp,
                 ctx,
                 interaction,
                 text_engine,
