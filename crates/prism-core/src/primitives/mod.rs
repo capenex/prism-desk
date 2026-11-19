@@ -10,7 +10,7 @@ pub mod virtual_list;
 pub use canvas::{CanvasPainter, ShaderCanvas};
 pub use div::Div;
 pub use image_svg::{ImageSource, ImageSvg, VectorIcon};
-pub use text::Text;
+pub use text::{SpanStyle, Text, TextSpan};
 pub use text_input::TextInput;
 pub use virtual_list::VirtualList;
 

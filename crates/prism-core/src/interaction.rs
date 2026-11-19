@@ -114,12 +114,15 @@ impl InteractionSystem {
                                 if let Some(vp_hit) = self.hit_targets.get(viewport_rect_idx) {
                                     let list_id = vp_hit.id;
                                     let vp_rect = vp_hit.rect;
-                                    let row_h = (row_height_tenths as f32) / 10.0;
-                                    let content_h = (total_rows as f32) * row_h;
-                                    let max_scroll = (content_h - vp_rect.height.0).max(0.0);
                                     let thumb_h = thumb_hit.rect.height.0;
                                     let track_travel = (vp_rect.height.0 - thumb_h - 8.0).max(1.0);
                                     let vl = ctx.virtual_list(list_id);
+                                    let (max_scroll, _) = resolve_vlist_scroll_metrics(
+                                        vl,
+                                        total_rows,
+                                        row_height_tenths,
+                                        vp_rect.height.0,
+                                    );
                                     if vl.dragging_thumb && max_scroll > 0.0 {
                                         let rel_y = (position.y.0 - vp_rect.y.0 - 4.0 - vl.drag_grab_offset_y)
                                             .clamp(0.0, track_travel);
@@ -238,11 +241,14 @@ impl InteractionSystem {
                             row_height_tenths,
                         } = vp_hit.kind
                         {
-                            let row_h = (row_height_tenths as f32) / 10.0;
-                            let max_scroll =
-                                ((total_rows as f32) * row_h - vp_hit.rect.height.0).max(0.0);
                             let vl = ctx.virtual_list(vp_hit.id);
-                            let next = (vl.scroll_spring.target - delta_y * row_h * 4.5)
+                            let (max_scroll, step_h) = resolve_vlist_scroll_metrics(
+                                vl,
+                                total_rows,
+                                row_height_tenths,
+                                vp_hit.rect.height.0,
+                            );
+                            let next = (vl.scroll_spring.target - delta_y * step_h * 4.5)
                                 .clamp(0.0, max_scroll);
                             vl.scroll_spring.set_target(next);
                         }
@@ -282,11 +288,14 @@ impl InteractionSystem {
                                 row_height_tenths,
                             } = vp_hit.kind
                             {
-                                let row_h = (row_height_tenths as f32) / 10.0;
-                                let max_scroll =
-                                    ((total_rows as f32) * row_h - vp_hit.rect.height.0).max(0.0);
-                                let page = (vp_hit.rect.height.0 - row_h).max(row_h);
                                 let vl = ctx.virtual_list(focus_id);
+                                let (max_scroll, step_h) = resolve_vlist_scroll_metrics(
+                                    vl,
+                                    total_rows,
+                                    row_height_tenths,
+                                    vp_hit.rect.height.0,
+                                );
+                                let page = (vp_hit.rect.height.0 - step_h).max(step_h);
                                 match key {
                                     KeyCode::PageDown => {
                                         let t = (vl.scroll_spring.target + page).min(max_scroll);
@@ -351,11 +360,9 @@ impl InteractionSystem {
                     }
                 }
 
-                PlatformEvent::FocusChanged(focused) => {
-                    if !focused {
-                        self.pointer_down = false;
-                        ctx.captured_widget = None;
-                    }
+                PlatformEvent::FocusChanged(focused) if !focused => {
+                    self.pointer_down = false;
+                    ctx.captured_widget = None;
                 }
 
                 _ => {}
@@ -476,4 +483,23 @@ fn handle_text_input_keydown(
         }
         _ => {}
     }
+}
+
+fn resolve_vlist_scroll_metrics(
+    vl: &crate::context::VirtualListState,
+    total_rows: usize,
+    row_height_tenths: u32,
+    viewport_h: f32,
+) -> (f32, f32) {
+    let fallback_row_h = ((row_height_tenths as f32) / 10.0).max(16.0);
+    let total_h = vl
+        .last_total_height
+        .unwrap_or((total_rows as f32) * fallback_row_h);
+    let step_h = if vl.last_step_height > 0.0 {
+        vl.last_step_height
+    } else {
+        fallback_row_h
+    };
+    let max_scroll = (total_h - viewport_h).max(0.0);
+    (max_scroll, step_h)
 }

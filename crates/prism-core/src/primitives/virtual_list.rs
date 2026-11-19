@@ -10,6 +10,7 @@ pub struct VirtualList {
     pub id: WidgetId,
     pub total_items: usize,
     pub row_height: LogicalPx,
+    pub variable_height: bool,
     pub flex_grow: f32,
     pub height: Option<LogicalPx>,
     pub bg: Color,
@@ -29,6 +30,7 @@ impl VirtualList {
             id,
             total_items,
             row_height: LogicalPx(row_height_px.max(16.0)),
+            variable_height: false,
             flex_grow: 1.0,
             height: None,
             bg: Color::TRANSPARENT,
@@ -38,6 +40,24 @@ impl VirtualList {
             scrollbar_thumb: Color::from_rgba8(100, 116, 139, 140),
             row_builder: Rc::new(builder),
         }
+    }
+
+    /// 构造不定高虚拟列表（按 `estimated_row_height_px` 预估未测行高，可见行按 Taffy 实际测量高度回填并增量更新前缀和）
+    pub fn new_variable<F>(
+        id: WidgetId,
+        total_items: usize,
+        estimated_row_height_px: f32,
+        builder: F,
+    ) -> Self
+    where
+        F: Fn(usize) -> Element + 'static,
+    {
+        Self::new(id, total_items, estimated_row_height_px, builder).variable_height(true)
+    }
+
+    pub fn variable_height(mut self, enabled: bool) -> Self {
+        self.variable_height = enabled;
+        self
     }
 
     pub fn height(mut self, px: f32) -> Self {

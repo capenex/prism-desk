@@ -2,12 +2,14 @@
 //! 严格遵循 ui-aesthetic-baseline：北欧冷雾 / 墨夜纯读高结构感、无强毛玻璃与高饱和光污染。
 
 pub mod context_menu;
+pub mod inline_md;
 pub mod modal;
 pub mod text_edit;
 pub mod toast;
 pub mod tooltip;
 
 pub use context_menu::{MenuEntry, MenuNav};
+pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
 pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
 pub use text_edit::{hit_test_char_index, EditKind, TextEditState, UndoStack};
 pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
@@ -132,11 +134,7 @@ pub fn spring_switch(
     let track_border = pal.border_default.lerp_linear(pal.accent_primary, clamped);
     let left_pad = (3.0 + slide * 18.0).clamp(1.5, 22.5);
 
-    let thumb_color = if checked && pal.accent_on_primary.r < 0.2 {
-        Color::WHITE
-    } else {
-        Color::WHITE
-    };
+    let thumb_color = Color::WHITE;
 
     Div::row()
         .align(Align::Center)

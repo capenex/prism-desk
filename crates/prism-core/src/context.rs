@@ -1,6 +1,7 @@
 //! 扁平状态池（替代 Rc<RefCell> 树）与二阶弹簧、输入框、虚拟列表持久化状态管理
 
 use crate::theme::{ThemeId, ThemePalette};
+use crate::virtual_list_index::VariableHeightIndex;
 use prism_math::{Spring, SpringConfig};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -174,6 +175,9 @@ pub struct VirtualListState {
     pub scroll_spring: Spring,
     pub dragging_thumb: bool,
     pub drag_grab_offset_y: f32,
+    pub height_index: VariableHeightIndex,
+    pub last_total_height: Option<f32>,
+    pub last_step_height: f32,
 }
 
 impl Default for VirtualListState {
@@ -191,6 +195,26 @@ impl Default for VirtualListState {
             ),
             dragging_thumb: false,
             drag_grab_offset_y: 0.0,
+            height_index: VariableHeightIndex::default(),
+            last_total_height: None,
+            last_step_height: 0.0,
+        }
+    }
+}
+
+impl VirtualListState {
+    /// 主动失效不定高行高缓存（列表数据源大幅切换或字号缩放时调用）
+    pub fn invalidate_heights(&mut self) {
+        self.height_index.invalidate_heights();
+        self.last_total_height = None;
+    }
+
+    /// 返回当前已知的精确累计总高度（优先使用不定高索引，否则回退至最近布局快照）
+    pub fn total_height_px(&mut self) -> f32 {
+        if !self.height_index.is_empty() {
+            self.height_index.total_height_px()
+        } else {
+            self.last_total_height.unwrap_or(0.0)
         }
     }
 }

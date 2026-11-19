@@ -37,8 +37,10 @@ fn passthrough_hole_punches_exact_zero_rgba_over_opaque_ancestors() {
 
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
-    let mut scene = ScenePrimitiveList::default();
-    scene.clear_color = pal.bg_canvas;
+    let mut scene = ScenePrimitiveList {
+        clear_color: pal.bg_canvas,
+        ..Default::default()
+    };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
 
@@ -226,8 +228,10 @@ fn stage1_image_svg_and_emoji_text_render_without_dark_fringes() {
 
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
-    let mut scene = ScenePrimitiveList::default();
-    scene.clear_color = Color::WHITE;
+    let mut scene = ScenePrimitiveList {
+        clear_color: Color::WHITE,
+        ..Default::default()
+    };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
 
@@ -314,8 +318,10 @@ fn stage2_overlay_roots_occlude_base_text_prioritize_hit_test_and_support_hovera
 
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
-    let mut scene = ScenePrimitiveList::default();
-    scene.clear_color = Color::WHITE;
+    let mut scene = ScenePrimitiveList {
+        clear_color: Color::WHITE,
+        ..Default::default()
+    };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
 
     let mut artifacts = pipe.evaluate_and_emit(
@@ -444,4 +450,153 @@ fn stage2_overlay_roots_occlude_base_text_prioritize_hit_test_and_support_hovera
             "Overlay emerald card must cleanly occlude Base red text and passthrough hole at ({sx},{sy}), got RGBA={px:?}"
         );
     }
+}
+
+#[test]
+fn text_spans_preserves_concatenated_content_and_style_builders() {
+    let accent = Color::from_rgba8(2, 132, 199, 255);
+    let txt = Text::spans(vec![
+        TextSpan::plain("Hello "),
+        TextSpan::styled("Bold", SpanStyle::new().bold()),
+        TextSpan::styled("Code", SpanStyle::new().mono().color(accent)),
+        TextSpan::styled("Italic", SpanStyle::new().italic()),
+    ])
+    .size(15.0)
+    .wrap();
+
+    assert_eq!(txt.content, "Hello BoldCodeItalic");
+    assert_eq!(txt.size, LogicalPx(15.0));
+    assert!(txt.wrap);
+    let spans = txt.spans.expect("spans must be present");
+    assert_eq!(spans.len(), 4);
+    assert!(spans[1].style.bold && !spans[1].style.italic);
+    assert!(spans[2].style.mono && spans[2].style.color == Some(accent));
+    assert!(spans[3].style.italic);
+}
+
+#[test]
+fn variable_height_virtual_list_measures_backfills_scrolls_and_invalidates_on_width_change() {
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let mut pipe = LayoutPipeline::new();
+    let mut interaction = InteractionSystem::default();
+    let mut scene = ScenePrimitiveList::default();
+    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+    let scale = ScaleFactor::new(1.0);
+    let list_id = WidgetId::from_label("var_height_list");
+
+    // 20 行：偶数行高 24px（小于预估 60px），奇数行高 72px（大于预估 60px）
+    let make_root = |expand_row0: bool| -> Element {
+        Div::col()
+            .width_full()
+            .height_full()
+            .child(
+                VirtualList::new_variable(list_id, 20, 60.0, move |idx| {
+                    let h = if idx == 0 && expand_row0 {
+                        120.0
+                    } else if idx % 2 == 0 {
+                        24.0
+                    } else {
+                        72.0
+                    };
+                    Div::col()
+                        .height(h)
+                        .child(Text::new(format!("Row {idx}")).size(13.0))
+                        .into()
+                })
+                .height(200.0),
+            )
+            .into()
+    };
+
+    // 1. 首次布局（宽 400）：应测量并回填可见行，且顺延补排至填满 200px 视口
+    let root1 = make_root(false);
+    let vp1 = Size::new(PhysicalPx(400.0), PhysicalPx(200.0));
+    let _ = pipe.evaluate_and_emit(
+        &root1,
+        vp1,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+
+    let (h0, h1, h2, h3, h4, total1) = {
+        let st = ctx.virtual_list(list_id);
+        (
+            st.height_index.height_of(0),
+            st.height_index.height_of(1),
+            st.height_index.height_of(2),
+            st.height_index.height_of(3),
+            st.height_index.height_of(4),
+            st.total_height_px(),
+        )
+    };
+    assert!((h0 - 24.0).abs() < 0.5 && (h1 - 72.0).abs() < 0.5);
+    assert!((h2 - 24.0).abs() < 0.5 && (h3 - 72.0).abs() < 0.5);
+    assert!((h4 - 24.0).abs() < 0.5, "row 4 must be backfilled into 200px viewport");
+    assert!(total1 > 200.0);
+
+    // 2. 动态条目变高：第 0 行由 24px 展开至 120px，总高精确增加 96px
+    let root2 = make_root(true);
+    scene.clear();
+    let _ = pipe.evaluate_and_emit(
+        &root2,
+        vp1,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    let total2 = ctx.virtual_list(list_id).total_height_px();
+    assert!(
+        (total2 - (total1 + 96.0)).abs() < 1.0,
+        "expanding row 0 from 24 to 120 must grow total height by ~96px (was {total1}, now {total2})"
+    );
+
+    // 3. 滚轮与键盘 End 应基于精确总高度计算 max_scroll
+    ctx.focused_widget = Some(list_id);
+    let _ = interaction.process_events(
+        &[PlatformEvent::KeyDown {
+            key: KeyCode::End,
+            modifiers: Modifiers::default(),
+        }],
+        &mut ctx,
+        &mut text_engine,
+        scale,
+    );
+    let expected_max = (total2 - 200.0).max(0.0);
+    assert!(
+        (ctx.virtual_list(list_id).scroll_spring.target - expected_max).abs() < 1.0,
+        "End key must scroll to exact variable max_scroll={expected_max}"
+    );
+
+    // 4. 宽度变化（400 -> 300）：未在当前视口内的旧测量缓存应自动失效
+    ctx.virtual_list(list_id).scroll_spring.snap_to(0.0);
+    // 先把第 18 行手动标记为已测量，随后缩窄视口宽度验证它被自动失效
+    ctx.virtual_list(list_id)
+        .height_index
+        .set_measured_height(18, 99.0);
+    assert!(ctx.virtual_list(list_id).height_index.is_measured(18));
+
+    scene.clear();
+    let vp_narrow = Size::new(PhysicalPx(300.0), PhysicalPx(200.0));
+    let _ = pipe.evaluate_and_emit(
+        &root2,
+        vp_narrow,
+        scale,
+        &mut ctx,
+        &mut interaction,
+        &mut text_engine,
+        &mut scene,
+    );
+    assert!(
+        !ctx.virtual_list(list_id).height_index.is_measured(18),
+        "width change must invalidate previously measured off-screen rows"
+    );
+    assert!(
+        ctx.virtual_list(list_id).height_index.is_measured(0),
+        "visible row 0 must be re-measured at the new width"
+    );
 }

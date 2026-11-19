@@ -8,6 +8,7 @@ pub mod layout_engine;
 pub mod primitives;
 pub mod system_action;
 pub mod theme;
+pub mod virtual_list_index;
 
 #[cfg(test)]
 mod core_tests;
@@ -18,9 +19,10 @@ pub use executor::BackgroundExecutor;
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::DispatchedAction;
 pub use primitives::{
-    Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas, Text,
-    TextInput, VectorIcon, VirtualList,
+    Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas,
+    SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
 };
+pub use virtual_list_index::VariableHeightIndex;
 pub use prism_platform_win32::{
     decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,
     load_placement_file, sanitize_and_clamp_placement, save_placement_file, ClipboardError,
@@ -216,8 +218,10 @@ pub fn render_element_with_overlays_headless_png(
 ) -> Result<(), String> {
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
-    let mut scene = ScenePrimitiveList::default();
-    scene.clear_color = ctx.palette().bg_canvas;
+    let mut scene = ScenePrimitiveList {
+        clear_color: ctx.palette().bg_canvas,
+        ..Default::default()
+    };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
     let mut artifacts = pipe.evaluate_and_emit(
@@ -251,7 +255,7 @@ pub fn render_element_with_overlays_headless_png(
             },
             adapter_name: "Headless Offscreen Target".to_string(),
             uses_direct_composition: false,
-            draw_calls_last_frame: if overlays.is_empty() { 4 } else { 4 },
+            draw_calls_last_frame: 4,
             sdf_instances_last_frame: scene.sdf_rects.len() + scene.sdf_segments.len(),
             glyph_instances_last_frame: scene
                 .texts
