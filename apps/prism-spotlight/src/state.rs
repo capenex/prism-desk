@@ -29,7 +29,7 @@ pub const ACT_PRIMARY_EXEC: u32 = 30;
 pub const ACT_SECONDARY_COPY: u32 = 31;
 pub const ACT_DISMISS_TOAST: u32 = 40;
 pub const ACT_ROW_BASE: u32 = 1000;
-pub const RESULT_ROW_STRIDE: f32 = 46.0;
+pub const RESULT_ROW_STRIDE: f32 = 48.0;
 
 #[derive(Debug, Clone)]
 pub enum QuotaState { Idle, Loading, Ready(String), Error(String) }

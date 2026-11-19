@@ -23,6 +23,7 @@ pub(crate) struct LayoutCache {
     ui_cjk_family_w: Vec<u16>,
     mono_family_w: Vec<u16>,
     emoji_family_w: Vec<u16>,
+    tabular_typography: Option<IDWriteTypography>,
     format_cache: HashMap<(FontRole, u32), IDWriteTextFormat>,
     measure_cache: HashMap<u64, Size<PhysicalPx>>,
 }
@@ -48,6 +49,15 @@ impl LayoutCache {
                 .chain(core::iter::once(0))
                 .collect()
         };
+        let tabular_typography = unsafe {
+            dwrite_factory.CreateTypography().ok().and_then(|typo| {
+                let feat = DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                };
+                typo.AddFontFeature(feat).ok().map(|()| typo)
+            })
+        };
 
         Self {
             dwrite_factory,
@@ -56,6 +66,7 @@ impl LayoutCache {
             ui_cjk_family_w,
             mono_family_w,
             emoji_family_w,
+            tabular_typography,
             format_cache: HashMap::with_capacity(32),
             measure_cache: HashMap::with_capacity(2048),
         }
@@ -258,6 +269,17 @@ impl LayoutCache {
 
         self.configure_wrapping_and_trimming(&layout, &fmt, max_phys_w, ellipsis);
         self.apply_cjk_and_emoji_ranges(&layout, text, &utf16);
+        if role != FontRole::Mono && !utf16.is_empty() {
+            if let Some(typo) = &self.tabular_typography {
+                let full_range = DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: utf16.len() as u32,
+                };
+                unsafe {
+                    let _ = layout.SetTypography(typo, full_range);
+                }
+            }
+        }
         Ok(layout)
     }
 
@@ -329,12 +351,16 @@ impl LayoutCache {
         }
 
         let family = match role {
-            FontRole::UiRegular | FontRole::UiSemibold => &self.ui_latin_family,
+            FontRole::UiRegular | FontRole::UiMedium | FontRole::UiSemibold | FontRole::UiBold => {
+                &self.ui_latin_family
+            }
             FontRole::Mono => &self.mono_family,
         };
         let weight = match role {
+            FontRole::UiMedium => DWRITE_FONT_WEIGHT_MEDIUM,
             FontRole::UiSemibold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            _ => DWRITE_FONT_WEIGHT_REGULAR,
+            FontRole::UiBold => DWRITE_FONT_WEIGHT_BOLD,
+            FontRole::UiRegular | FontRole::Mono => DWRITE_FONT_WEIGHT_REGULAR,
         };
 
         let family_w: Vec<u16> = family.encode_utf16().chain(core::iter::once(0)).collect();

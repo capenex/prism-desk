@@ -279,23 +279,27 @@ impl LayoutPipeline {
 
         // 激活焦点时绘制闪烁光标并上报真实 IME 候选框锚点坐标！
         if is_focused {
+            // 扣除 descender +2px 留白后，将光标高度收紧至 ~1.16× 字号并垂直居中对齐正文基线
+            let text_box_h = (text_size.height.0 - 2.0).max(ti.font_size.0);
+            let caret_h = (ti.font_size.0 * 1.16).min(text_box_h);
+            let caret_y = text_y_logical + ((text_box_h - caret_h) * 0.5).max(0.0);
             let caret_logical = Rect::<LogicalPx>::from_xywh(
                 inner_logical.x.0 + caret_x_unscrolled - scroll_x,
-                text_y_logical,
-                1.6,
-                text_size.height.0,
+                caret_y,
+                1.5,
+                caret_h,
             );
             artifacts.active_ime_caret = Some(caret_logical);
 
             if state.blink_visible {
                 let mut caret_phys = caret_logical.snap_to_pixel(scale);
-                caret_phys.width = PhysicalPx((1.6 * scale.0).round().max(2.0));
+                caret_phys.width = PhysicalPx((1.5 * scale.0).round().max(2.0));
                 let caret_c = comp.modulate_color(ti.caret_color);
                 scene.sdf_rects.push(SdfRectPrimitive {
                     layer,
                     rect: caret_phys,
                     clip: inner_clip,
-                    radii: Corners::<PhysicalPx>::ZERO,
+                    radii: Corners::all(LogicalPx(1.0)).to_physical_clamped(scale, caret_phys),
                     fill_top: caret_c,
                     fill_bottom: caret_c,
                     border_color: Color::TRANSPARENT,

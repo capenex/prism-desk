@@ -16,7 +16,9 @@ use windows_core::{implement, interface, IUnknown, IUnknown_Vtbl, Ref, HRESULT};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontRole {
     UiRegular,
+    UiMedium,
     UiSemibold,
+    UiBold,
     Mono,
 }
 

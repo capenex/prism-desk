@@ -122,8 +122,18 @@ impl Text {
         self
     }
 
+    pub fn medium(mut self) -> Self {
+        self.font_role = FontRole::UiMedium;
+        self
+    }
+
     pub fn semibold(mut self) -> Self {
         self.font_role = FontRole::UiSemibold;
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.font_role = FontRole::UiBold;
         self
     }
 

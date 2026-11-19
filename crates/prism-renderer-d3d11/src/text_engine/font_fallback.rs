@@ -7,6 +7,15 @@ use windows::Win32::Graphics::DirectWrite::{IDWriteFactory, IDWriteFontCollectio
 pub(crate) const UNIVERSAL_LATIN_FALLBACKS: &[&str] =
     &["Segoe UI", "Tahoma", "Arial", "MS Shell Dlg 2"];
 
+/// 现代中日英同族无衬线字体（拉丁与汉字共享字重、字高与基线，彻底消除中英混排割裂感）
+pub(crate) const UNIFIED_CJK_LATIN_FONTS: &[&str] = &[
+    "Noto Sans SC",
+    "HarmonyOS Sans SC",
+    "MiSans",
+    "Source Han Sans SC",
+    "PingFang SC",
+];
+
 pub(crate) struct ResolvedFonts {
     pub ui_latin_family: String,
     pub ui_cjk_family: String,
@@ -14,38 +23,37 @@ pub(crate) struct ResolvedFonts {
     pub emoji_family: String,
 }
 
-/// 解析整套系统字体栈：即使处于无微软雅黑、无 Segoe UI 的精简英文系统，
-/// 也按 `Segoe UI -> Tahoma -> Arial -> MS Shell Dlg 2 -> 枚举系统字体族首项` 逐级兜底，绝不初始化失败。
+/// 解析整套系统字体栈：
+/// - 若系统安装了现代同族 CJK+Latin 无衬线字体（如 Noto Sans SC / HarmonyOS Sans SC / MiSans），
+///   优先令中英文 UI 共享同一字体族，保证混排字重、字高、数字风格与基线 100% 协调；
+/// - 否则按 `Atkinson Hyperlegible -> Segoe UI -> Tahoma -> Arial -> MS Shell Dlg 2 -> 枚举首项` 逐级安全兜底。
 pub(crate) fn resolve_system_fonts(factory: &IDWriteFactory) -> ResolvedFonts {
-    let ui_latin_family = resolve_font_with_safe_fallback(
-        factory,
-        &[
-            "Atkinson Hyperlegible Next",
-            "Atkinson Hyperlegible",
-            "Segoe UI",
-            "Tahoma",
-            "Arial",
-            "MS Shell Dlg 2",
-        ],
-        UNIVERSAL_LATIN_FALLBACKS,
-        "Arial",
-    );
+    let unified = resolve_optional_font(factory, UNIFIED_CJK_LATIN_FONTS);
 
-    let ui_cjk_family = resolve_font_with_safe_fallback(
-        factory,
-        &[
-            "Noto Sans SC",
-            "HarmonyOS Sans SC",
-            "MiSans",
-            "Source Han Sans SC",
-            "PingFang SC",
-            "Microsoft YaHei UI",
-            "Microsoft YaHei",
-            "SimHei",
-        ],
-        UNIVERSAL_LATIN_FALLBACKS,
-        &ui_latin_family,
-    );
+    let (ui_latin_family, ui_cjk_family) = if let Some(family) = unified {
+        (family.clone(), family)
+    } else {
+        let latin = resolve_font_with_safe_fallback(
+            factory,
+            &[
+                "Atkinson Hyperlegible Next",
+                "Atkinson Hyperlegible",
+                "Segoe UI",
+                "Tahoma",
+                "Arial",
+                "MS Shell Dlg 2",
+            ],
+            UNIVERSAL_LATIN_FALLBACKS,
+            "Arial",
+        );
+        let cjk = resolve_font_with_safe_fallback(
+            factory,
+            &["Microsoft YaHei UI", "Microsoft YaHei", "SimHei"],
+            UNIVERSAL_LATIN_FALLBACKS,
+            &latin,
+        );
+        (latin, cjk)
+    };
 
     let mono_family = resolve_font_with_safe_fallback(
         factory,

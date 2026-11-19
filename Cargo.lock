@@ -158,6 +158,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-spotlight"
+version = "0.1.0"
+dependencies = [
+ "prism-core",
+ "prism-kit",
+ "prism-math",
+ "prism-platform-win32",
+ "prism-renderer-d3d11",
+]
+
+[[package]]
 name = "prism-webview-bridge"
 version = "0.1.0"
 dependencies = [
