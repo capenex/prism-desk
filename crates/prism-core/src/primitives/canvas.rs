@@ -106,12 +106,8 @@ impl<'a> CanvasPainter<'a> {
             radii,
             fill_top,
             fill_bottom,
-            border_color: Color::TRANSPARENT,
-            border_width: PhysicalPx::ZERO,
-            shadow_color: Color::TRANSPARENT,
-            shadow_blur: PhysicalPx::ZERO,
-            shadow_offset_y: PhysicalPx::ZERO,
             immune_to_punch_hole: self.layer == PaintLayer::Overlay,
+            ..Default::default()
         });
     }
 

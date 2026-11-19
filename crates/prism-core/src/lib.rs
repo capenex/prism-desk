@@ -2,6 +2,7 @@ pub mod builder;
 pub mod context;
 pub mod devtools;
 pub mod executor;
+mod headless_render;
 pub mod host_io;
 pub mod interaction;
 pub mod layout_engine;
@@ -18,13 +19,16 @@ mod v04_tests;
 pub use builder::{col, divider, label, overlay_at, row, spacer, BoxStyle};
 pub use context::{TextInputState, UiContext, VirtualListState, WidgetId};
 pub use executor::BackgroundExecutor;
+pub use headless_render::{
+    render_app_headless_png, render_element_headless_png,
+    render_element_with_backdrop_headless_png, render_element_with_overlays_headless_png,
+};
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::DispatchedAction;
 pub use primitives::{
     Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas,
     SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
 };
-pub use virtual_list_index::VariableHeightIndex;
 pub use prism_platform_win32::{
     decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,
     load_placement_file, query_system_theme, sanitize_and_clamp_placement, save_placement_file,
@@ -33,21 +37,25 @@ pub use prism_platform_win32::{
     SystemThemeInfo, TrayEvent, TrayIconSpec, TrayMenuItem, WakeHandle, WindowCommand,
     WindowConfig, WindowPlacementState,
 };
-pub use prism_renderer_d3d11::{save_headless_png, FontRole, RendererBackend, RendererTelemetry};
+pub use prism_renderer_d3d11::{
+    save_headless_png, FontRole, RendererBackend, RendererTelemetry, SceneBackdrop,
+};
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
 };
 pub use theme::{ThemeId, ThemePalette};
+pub use virtual_list_index::VariableHeightIndex;
 
 use devtools::emit_f12_inspector_overlay;
+use headless_render::emit_window_outer_chrome_border;
 use host_io::HostIoRuntime;
 use interaction::InteractionSystem;
 use layout_engine::LayoutPipeline;
-use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
+use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
     log_diagnostic_error, run_window_loop, FrameOutput, FrameSchedule, PlatformEvent,
 };
-use prism_renderer_d3d11::{D3d11Renderer, PaintLayer, ScenePrimitiveList, SdfRectPrimitive};
+use prism_renderer_d3d11::{D3d11Renderer, ScenePrimitiveList};
 use std::time::Instant;
 
 /// 实时传递给业务层展示状态栏的引擎帧级诊断快照（无任何底层平台句柄泄漏）
@@ -131,155 +139,11 @@ pub trait PrismApplication: 'static {
     fn overlays(&mut self, _ctx: &mut UiContext, _metrics: &EngineFrameMetrics) -> Vec<Element> {
         Vec::new()
     }
-}
 
-/// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
-fn emit_window_outer_chrome_border(
-    viewport_phys: Size<PhysicalPx>,
-    scale: ScaleFactor,
-    is_maximized: bool,
-    has_overlays: bool,
-    ctx: &UiContext,
-    scene: &mut ScenePrimitiveList,
-) {
-    if is_maximized {
-        scene.window_corner_clip_px = 0.0;
-        return;
+    /// 可选纯 GPU 氛围毛玻璃底图参数（返回 `Some(SceneBackdrop)` 后自动启用 13-tap 双程高斯模糊缓存与玻璃卡片采样）。
+    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
+        None
     }
-    let corner_logical = if ctx.win10_corner_simulation {
-        10.0
-    } else {
-        8.0
-    };
-    scene.window_corner_clip_px = (corner_logical * scale.0).round();
-
-    let vp_rect = Rect::<PhysicalPx>::from_xywh(
-        0.0,
-        0.0,
-        viewport_phys.width.0,
-        viewport_phys.height.0,
-    );
-    let pal = ctx.palette();
-    let border_col = if ctx.active_theme_id.is_dark() {
-        pal.border_strong.with_alpha(0.88)
-    } else {
-        pal.border_strong.with_alpha(0.82)
-    };
-    scene.sdf_rects.push(SdfRectPrimitive {
-        layer: if has_overlays {
-            PaintLayer::Overlay
-        } else {
-            PaintLayer::Base
-        },
-        rect: vp_rect,
-        clip: vp_rect,
-        radii: Corners::all(LogicalPx(corner_logical)).to_physical_clamped(scale, vp_rect),
-        fill_top: Color::TRANSPARENT,
-        fill_bottom: Color::TRANSPARENT,
-        border_color: border_col,
-        border_width: PhysicalPx::snap_stroke_width(LogicalPx(1.0), scale),
-        shadow_color: Color::TRANSPARENT,
-        shadow_blur: PhysicalPx::ZERO,
-        shadow_offset_y: PhysicalPx::ZERO,
-        immune_to_punch_hole: true,
-    });
-}
-
-/// 无窗口离屏渲染任意声明式 Element 树为 PNG 快照（自动化视觉回归专用）
-pub fn render_element_headless_png(
-    root: &Element,
-    ctx: &mut UiContext,
-    width: u32,
-    height: u32,
-    scale: ScaleFactor,
-    force_warp: bool,
-    out_path: &std::path::Path,
-) -> Result<(), String> {
-    render_element_with_overlays_headless_png(
-        root,
-        &[],
-        ctx,
-        width,
-        height,
-        scale,
-        force_warp,
-        out_path,
-    )
-}
-
-/// 无窗口离屏渲染主视图树 + 任意数量顶层叠加层（`overlays`）为 PNG 快照
-#[allow(clippy::too_many_arguments)]
-pub fn render_element_with_overlays_headless_png(
-    root: &Element,
-    overlays: &[Element],
-    ctx: &mut UiContext,
-    width: u32,
-    height: u32,
-    scale: ScaleFactor,
-    force_warp: bool,
-    out_path: &std::path::Path,
-) -> Result<(), String> {
-    let mut pipe = LayoutPipeline::new();
-    let mut interaction = InteractionSystem::default();
-    let mut scene = ScenePrimitiveList {
-        clear_color: ctx.palette().bg_canvas,
-        ..Default::default()
-    };
-    let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
-    let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
-    let mut artifacts = pipe.evaluate_and_emit(
-        root,
-        vp,
-        scale,
-        ctx,
-        &mut interaction,
-        &mut text_engine,
-        &mut scene,
-    );
-    if !overlays.is_empty() {
-        pipe.evaluate_overlays_and_emit(
-            overlays,
-            vp,
-            scale,
-            ctx,
-            &mut interaction,
-            &mut text_engine,
-            &mut scene,
-            &mut artifacts,
-        );
-    }
-    emit_window_outer_chrome_border(vp, scale, false, !overlays.is_empty(), ctx, &mut scene);
-    if ctx.inspector_open {
-        let tel = RendererTelemetry {
-            backend: if force_warp {
-                RendererBackend::WarpSoftware
-            } else {
-                RendererBackend::HardwareD3d11
-            },
-            adapter_name: "Headless Offscreen Target".to_string(),
-            uses_direct_composition: false,
-            draw_calls_last_frame: 4,
-            sdf_instances_last_frame: scene.sdf_rects.len() + scene.sdf_segments.len(),
-            glyph_instances_last_frame: scene
-                .texts
-                .iter()
-                .map(|t| t.text.chars().count())
-                .sum::<usize>()
-                + scene
-                    .rich_texts
-                    .iter()
-                    .flat_map(|rt| rt.spans.iter())
-                    .map(|s| s.text.chars().count())
-                    .sum::<usize>()
-                + scene.bitmaps.len(),
-            atlas_occupancy_ratio: 0.016,
-            atlas_entries: 180 + scene.bitmaps.len(),
-            device_recovery_count: 0,
-            resolved_fonts: text_engine.resolved_font_summary(),
-        };
-        emit_f12_inspector_overlay(&artifacts.inspector_boxes, vp, scale, 0.21, &tel, &mut scene);
-    }
-    save_headless_png(out_path, &scene, width, height, scale, force_warp)
 }
 
 /// 启动 Prism-Desk 自研轻量 GPU 桌面应用主循环
@@ -477,6 +341,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
 
         scene.clear();
         scene.clear_color = ui_ctx.palette().bg_canvas;
+        scene.backdrop = app.backdrop(&ui_ctx);
 
         let mut artifacts = layout_pipe.evaluate_and_emit(
             &root_el,

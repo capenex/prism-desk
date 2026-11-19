@@ -71,6 +71,7 @@ impl LayoutPipeline {
             shadow_blur: PhysicalPx(6.0 * scale.0 * focus_t),
             shadow_offset_y: PhysicalPx::ZERO,
             immune_to_punch_hole: is_overlay,
+            ..Default::default()
         });
 
         let pad_x = 12.0f32;
@@ -172,10 +173,8 @@ impl LayoutPipeline {
                     fill_bottom: ti.selection_bg,
                     border_color: Color::TRANSPARENT,
                     border_width: PhysicalPx::ZERO,
-                    shadow_color: Color::TRANSPARENT,
-                    shadow_blur: PhysicalPx::ZERO,
-                    shadow_offset_y: PhysicalPx::ZERO,
                     immune_to_punch_hole: is_overlay,
+                    ..Default::default()
                 });
             }
         } else {
@@ -206,10 +205,8 @@ impl LayoutPipeline {
                 fill_bottom: ti.caret_color,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
+                ..Default::default()
             });
         }
 
@@ -271,10 +268,8 @@ impl LayoutPipeline {
                     fill_bottom: ti.caret_color,
                     border_color: Color::TRANSPARENT,
                     border_width: PhysicalPx::ZERO,
-                    shadow_color: Color::TRANSPARENT,
-                    shadow_blur: PhysicalPx::ZERO,
-                    shadow_offset_y: PhysicalPx::ZERO,
                     immune_to_punch_hole: is_overlay,
+                    ..Default::default()
                 });
             }
         }

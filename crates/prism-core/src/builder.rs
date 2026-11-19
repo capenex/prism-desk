@@ -20,6 +20,8 @@ pub struct BoxStyle {
     pub shadow: Option<(LogicalPx, LogicalPx, Color)>,
     pub padding: Option<Edges<LogicalPx>>,
     pub gap: Option<LogicalPx>,
+    pub glass_strength: Option<f32>,
+    pub specular_rim: Option<f32>,
 }
 
 impl BoxStyle {
@@ -31,6 +33,8 @@ impl BoxStyle {
             shadow: None,
             padding: None,
             gap: None,
+            glass_strength: None,
+            specular_rim: None,
         }
     }
 
@@ -69,6 +73,16 @@ impl BoxStyle {
         self
     }
 
+    pub fn backdrop_glass(mut self, strength: f32) -> Self {
+        self.glass_strength = Some(strength.clamp(0.0, 1.0));
+        self
+    }
+
+    pub fn specular_rim(mut self, strength: f32) -> Self {
+        self.specular_rim = Some(strength.clamp(0.0, 1.0));
+        self
+    }
+
     /// 以 `top` 覆盖 `self` 中被显式设置的字段（右侧优先）。
     pub fn merge(self, top: BoxStyle) -> Self {
         Self {
@@ -78,6 +92,8 @@ impl BoxStyle {
             shadow: top.shadow.or(self.shadow),
             padding: top.padding.or(self.padding),
             gap: top.gap.or(self.gap),
+            glass_strength: top.glass_strength.or(self.glass_strength),
+            specular_rim: top.specular_rim.or(self.specular_rim),
         }
     }
 
@@ -129,6 +145,12 @@ impl Div {
         }
         if let Some(g) = style.gap {
             self.layout.gap = g;
+        }
+        if let Some(gs) = style.glass_strength {
+            self.glass_strength = gs;
+        }
+        if let Some(sr) = style.specular_rim {
+            self.specular_rim = sr;
         }
         self
     }
@@ -309,5 +331,22 @@ mod tests {
         assert_eq!(o.layout.padding.left, LogicalPx(30.0));
         assert_eq!(o.layout.padding.top, LogicalPx(0.0));
         assert_eq!(o.child_count(), 1);
+    }
+
+    #[test]
+    fn glass_style_builder_and_div_propagation() {
+        let base = BoxStyle::new().backdrop_glass(0.82).specular_rim(0.65);
+        let top = BoxStyle::new().specular_rim(0.95);
+        let merged = base.merge(top);
+        assert_eq!(merged.glass_strength, Some(0.82));
+        assert_eq!(merged.specular_rim, Some(0.95));
+
+        let d = Div::new().apply(&merged);
+        assert!((d.glass_strength - 0.82).abs() < 1e-6);
+        assert!((d.specular_rim - 0.95).abs() < 1e-6);
+
+        let clamped = Div::new().backdrop_glass(1.8).specular_rim(-0.5);
+        assert_eq!(clamped.glass_strength, 1.0);
+        assert_eq!(clamped.specular_rim, 0.0);
     }
 }

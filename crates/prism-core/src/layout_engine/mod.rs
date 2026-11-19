@@ -1,20 +1,20 @@
 //! Taffy (Flexbox) 逻辑布局桥接器与物理整数像素网格对齐发射管线（铁律 4 & 铁律 8）
 
+mod leaf_emit;
 mod style;
 mod text_input_emit;
 mod virtual_list_emit;
 
 use crate::context::UiContext;
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
-use crate::primitives::image_svg::emit_image_svg_on_layer;
-use crate::primitives::{CanvasPainter, Div, Element, ImageSvg, ShaderCanvas, Text};
-use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
+use crate::primitives::{Div, Element};
+use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::HitTestRegions;
 use prism_renderer_d3d11::{
-    DirectWriteTextEngine, FontRole, PaintLayer, PunchOutHole, RichTextRunPrimitive, RichTextSpan,
-    ScenePrimitiveList, SdfRectPrimitive, TextRunPrimitive,
+    DirectWriteTextEngine, FontRole, PaintLayer, PunchOutHole, RichTextSpan, ScenePrimitiveList,
+    SdfRectPrimitive,
 };
-use style::{measure_leaf, to_rich_spans};
+use style::measure_leaf;
 use taffy::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,15 +379,16 @@ impl LayoutPipeline {
             || div.bg_bottom.map(|c| c.a > 0.001).unwrap_or(false);
         let has_border = div.border_width.0 > 0.0 && div.border_color.a > 0.001;
         let has_shadow = div.shadow_blur.0 > 0.0 && div.shadow_color.a > 0.001;
+        let has_glass = div.glass_strength > 0.005 || div.specular_rim > 0.005;
 
-        if is_overlay && (has_fill || div.action_tag.is_some()) {
+        if is_overlay && (has_fill || has_glass || div.action_tag.is_some()) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
                 let ix = r.intersect(logical_rect);
                 ix.width.0 <= 0.5 || ix.height.0 <= 0.5
             });
         }
 
-        if has_fill || has_border || has_shadow {
+        if has_fill || has_border || has_shadow || has_glass {
             let radii_phys = div.corners.to_physical_clamped(scale, phys_rect);
             let border_w_phys = PhysicalPx::snap_stroke_width(div.border_width, scale);
             scene.sdf_rects.push(SdfRectPrimitive {
@@ -408,6 +409,8 @@ impl LayoutPipeline {
                 immune_to_punch_hole: is_overlay
                     || div.immune_to_punch_hole
                     || div.passthrough_hole,
+                glass_strength: div.glass_strength,
+                specular_rim: div.specular_rim,
             });
         }
 
@@ -435,103 +438,5 @@ impl LayoutPipeline {
                 artifacts,
             );
         }
-    }
-
-    fn emit_text(
-        &self,
-        txt: &Text,
-        logical_rect: Rect<LogicalPx>,
-        phys_rect: Rect<PhysicalPx>,
-        clip_phys: Rect<PhysicalPx>,
-        scene: &mut ScenePrimitiveList,
-    ) {
-        if txt.content.is_empty() || txt.color.a <= 0.001 {
-            return;
-        }
-        let max_w = if txt.wrap || txt.ellipsis {
-            Some(LogicalPx(logical_rect.width.0.max(4.0)))
-        } else {
-            None
-        };
-        if let Some(spans) = &txt.spans {
-            if spans.is_empty() {
-                return;
-            }
-            scene.rich_texts.push(RichTextRunPrimitive {
-                layer: self.current_layer,
-                origin: Point::new(phys_rect.x, phys_rect.y),
-                clip: clip_phys,
-                spans: to_rich_spans(spans),
-                base_font_role: txt.font_role,
-                logical_font_size: txt.size,
-                base_color: txt.color,
-                max_logical_width: max_w,
-                ellipsis: txt.ellipsis,
-            });
-            return;
-        }
-        scene.texts.push(TextRunPrimitive {
-            layer: self.current_layer,
-            origin: Point::new(phys_rect.x, phys_rect.y),
-            clip: clip_phys,
-            text: txt.content.clone(),
-            font_role: txt.font_role,
-            logical_font_size: txt.size,
-            color: txt.color,
-            max_logical_width: max_w,
-            ellipsis: txt.ellipsis,
-        });
-    }
-
-    fn emit_svg(
-        &self,
-        img: &ImageSvg,
-        logical_rect: Rect<LogicalPx>,
-        clip_phys: Rect<PhysicalPx>,
-        scale: ScaleFactor,
-        scene: &mut ScenePrimitiveList,
-    ) {
-        emit_image_svg_on_layer(
-            img,
-            self.current_layer,
-            logical_rect,
-            clip_phys,
-            scale,
-            scene,
-        );
-    }
-
-    fn emit_shader_canvas(
-        &self,
-        sc: &ShaderCanvas,
-        logical_rect: Rect<LogicalPx>,
-        phys_rect: Rect<PhysicalPx>,
-        clip_phys: Rect<PhysicalPx>,
-        scale: ScaleFactor,
-        scene: &mut ScenePrimitiveList,
-    ) {
-        if sc.bg.a > 0.001 || sc.border_color.a > 0.001 {
-            let radii = Corners::all(sc.radius).to_physical_clamped(scale, phys_rect);
-            scene.sdf_rects.push(SdfRectPrimitive {
-                layer: self.current_layer,
-                rect: phys_rect,
-                clip: clip_phys,
-                radii,
-                fill_top: sc.bg,
-                fill_bottom: sc.bg,
-                border_color: sc.border_color,
-                border_width: PhysicalPx::snap_stroke_width(
-                    LogicalPx(if sc.border_color.a > 0.001 { 1.0 } else { 0.0 }),
-                    scale,
-                ),
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
-                immune_to_punch_hole: self.current_layer == PaintLayer::Overlay,
-            });
-        }
-        let mut painter =
-            CanvasPainter::new_on_layer(self.current_layer, logical_rect, clip_phys, scale, scene);
-        (sc.draw_fn)(&mut painter);
     }
 }

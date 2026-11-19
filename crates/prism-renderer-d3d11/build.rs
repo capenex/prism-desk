@@ -165,6 +165,7 @@ fn compile_shader_to_cso(
 fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/sdf_primitive.hlsl");
     println!("cargo:rerun-if-changed=shaders/textured_glyph.hlsl");
+    println!("cargo:rerun-if-changed=shaders/glass_backdrop.hlsl");
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = PathBuf::from(
@@ -213,6 +214,34 @@ fn run() -> Result<(), String> {
             entry: "ps_main",
             target: "ps_4_0",
             out_cso: "glyph_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/glass_backdrop.hlsl",
+            source_name: "glass_backdrop.hlsl",
+            entry: "vs_fullscreen",
+            target: "vs_4_0",
+            out_cso: "backdrop_vs.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/glass_backdrop.hlsl",
+            source_name: "glass_backdrop.hlsl",
+            entry: "ps_backdrop_gen",
+            target: "ps_4_0",
+            out_cso: "backdrop_gen_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/glass_backdrop.hlsl",
+            source_name: "glass_backdrop.hlsl",
+            entry: "ps_gaussian_blur",
+            target: "ps_4_0",
+            out_cso: "backdrop_blur_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/glass_backdrop.hlsl",
+            source_name: "glass_backdrop.hlsl",
+            entry: "ps_backdrop_blit",
+            target: "ps_4_0",
+            out_cso: "backdrop_blit_ps.cso",
         },
     ];
 

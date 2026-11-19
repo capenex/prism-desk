@@ -2,6 +2,7 @@
 
 use crate::atlas::GlyphTextureAtlas;
 use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
+use crate::glass_backdrop::SceneBackdrop;
 use crate::stage1_contract::{
     sanitize_bitmap_atlas_key, AtlasSamplingMode, PositionedGlyph, SvgRasterSpec,
 };
@@ -12,15 +13,16 @@ use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor
 use std::collections::HashSet;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaintLayer {
     /// 常规主界面层（1 次 SDF DrawCall + 1 次 Glyph/Atlas DrawCall）
+    #[default]
     Base,
     /// 浮层与 F12 调试透视镜层（关闭时 0 DrawCall；开启时最多 +2 DrawCall，总计 ≤ 4）
     Overlay,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SdfRectPrimitive {
     pub layer: PaintLayer,
     pub rect: Rect<PhysicalPx>,
@@ -34,6 +36,10 @@ pub struct SdfRectPrimitive {
     pub shadow_blur: PhysicalPx,
     pub shadow_offset_y: PhysicalPx,
     pub immune_to_punch_hole: bool,
+    /// `0.0` 为普通 SDF 矩形，`0.01..=1.0` 开启硬件毛玻璃背景模糊采样
+    pub glass_strength: f32,
+    /// `0.0..=1.0` 玻璃顶部与边缘方向性高光反光强度
+    pub specular_rim: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -116,6 +122,7 @@ pub struct PunchOutHole {
 #[derive(Debug, Clone, Default)]
 pub struct ScenePrimitiveList {
     pub clear_color: Color,
+    pub backdrop: Option<SceneBackdrop>,
     pub window_corner_clip_px: f32,
     pub punch_out_hole: Option<PunchOutHole>,
     pub sdf_rects: Vec<SdfRectPrimitive>,
@@ -127,6 +134,7 @@ pub struct ScenePrimitiveList {
 
 impl ScenePrimitiveList {
     pub fn clear(&mut self) {
+        self.backdrop = None;
         self.punch_out_hole = None;
         self.window_corner_clip_px = 0.0;
         self.sdf_rects.clear();
@@ -164,9 +172,14 @@ impl CompiledFrameBatches {
         self.all_sdf.clear();
         self.all_glyphs.clear();
 
+        let grain_strength = scene
+            .backdrop
+            .map(|b| b.grain_strength.clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+
         // 1. Base 层 SDF 实例（矩形 + 胶囊线段合入同一批！）
         for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Base) {
-            self.all_sdf.push(encode_rect(r));
+            self.all_sdf.push(encode_rect(r, grain_strength));
         }
         for seg in scene.sdf_segments.iter().filter(|x| x.layer == PaintLayer::Base) {
             self.all_sdf.push(encode_segment(seg));
@@ -175,7 +188,7 @@ impl CompiledFrameBatches {
 
         // 2. Overlay 层 SDF 实例
         for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Overlay) {
-            self.all_sdf.push(encode_rect(r));
+            self.all_sdf.push(encode_rect(r, grain_strength));
         }
         for seg in scene.sdf_segments.iter().filter(|x| x.layer == PaintLayer::Overlay) {
             self.all_sdf.push(encode_segment(seg));
@@ -203,26 +216,9 @@ impl CompiledFrameBatches {
         text_engine: &mut DirectWriteTextEngine,
     ) {
         self.all_glyphs.clear();
-        self.emit_layer_glyphs(
-            PaintLayer::Base,
-            scene,
-            scale,
-            frame_id,
-            gpu,
-            atlas,
-            text_engine,
-        );
+        self.emit_layer_glyphs(PaintLayer::Base, scene, scale, frame_id, gpu, atlas, text_engine);
         self.base_glyph_count = self.all_glyphs.len();
-
-        self.emit_layer_glyphs(
-            PaintLayer::Overlay,
-            scene,
-            scale,
-            frame_id,
-            gpu,
-            atlas,
-            text_engine,
-        );
+        self.emit_layer_glyphs(PaintLayer::Overlay, scene, scale, frame_id, gpu, atlas, text_engine);
         self.overlay_glyph_count = self.all_glyphs.len() - self.base_glyph_count;
     }
 
@@ -411,7 +407,7 @@ fn push_glyph_scratch(
     }
 }
 
-fn encode_rect(r: &SdfRectPrimitive) -> SdfInstanceGpu {
+fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
     let mode = if r.immune_to_punch_hole || r.layer == PaintLayer::Overlay {
         2.0
     } else {
@@ -431,6 +427,12 @@ fn encode_rect(r: &SdfRectPrimitive) -> SdfInstanceGpu {
             r.shadow_offset_y.0,
             mode,
         ],
+        glass_params: [
+            r.glass_strength.clamp(0.0, 1.0),
+            r.specular_rim.clamp(0.0, 1.0),
+            grain_strength,
+            0.0,
+        ],
     }
 }
 
@@ -444,5 +446,6 @@ fn encode_segment(s: &SdfSegmentPrimitive) -> SdfInstanceGpu {
         border_color: [0.0; 4],
         shadow_color: [0.0; 4],
         params: [0.0, 0.0, 0.0, 1.0],
+        glass_params: [0.0; 4],
     }
 }

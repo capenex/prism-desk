@@ -336,25 +336,15 @@ fn emit_vector_icon(
                     bottom_right: PhysicalPx(rad),
                     bottom_left: PhysicalPx(rad),
                 },
-                fill_top: Color::TRANSPARENT,
-                fill_bottom: Color::TRANSPARENT,
                 border_color: color,
                 border_width: stroke_1px,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: immune,
+                ..Default::default()
             });
             for i in 0..8 {
                 let ang = (i as f32) * core::f32::consts::FRAC_PI_4;
-                let r0 = s * 0.31;
-                let r1 = s * 0.44;
-                seg(
-                    cx + ang.cos() * r0,
-                    cy + ang.sin() * r0,
-                    cx + ang.cos() * r1,
-                    cy + ang.sin() * r1,
-                );
+                let (r0, r1) = (s * 0.31, s * 0.44);
+                seg(cx + ang.cos() * r0, cy + ang.sin() * r0, cx + ang.cos() * r1, cy + ang.sin() * r1);
             }
         }
         VectorIcon::Moon => {
@@ -383,10 +373,8 @@ fn emit_vector_icon(
                 fill_bottom: Color::TRANSPARENT,
                 border_color: color,
                 border_width: stroke_1px,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: immune,
+                ..Default::default()
             });
             seg(cx, cy - h * 0.5, cx, cy + h * 0.5);
             seg(cx - w * 0.5, cy, cx + w * 0.5, cy);
@@ -413,14 +401,10 @@ fn emit_vector_icon(
                     bottom_right: PhysicalPx(rad),
                     bottom_left: PhysicalPx(rad),
                 },
-                fill_top: Color::TRANSPARENT,
-                fill_bottom: Color::TRANSPARENT,
                 border_color: color,
                 border_width: stroke_1px,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: true,
+                ..Default::default()
             });
             seg(cx - s * 0.46, cy, cx - s * 0.16, cy);
             seg(cx + s * 0.16, cy, cx + s * 0.46, cy);
@@ -438,29 +422,16 @@ fn emit_vector_icon(
         }
         VectorIcon::Maximize => {
             let half = (s * 0.29).round();
+            let r = PhysicalPx((1.5 * scale.0).round());
             scene.sdf_rects.push(SdfRectPrimitive {
                 layer,
-                rect: Rect::<PhysicalPx>::from_xywh(
-                    (cx - half).round(),
-                    (cy - half).round(),
-                    half * 2.0,
-                    half * 2.0,
-                ),
+                rect: Rect::<PhysicalPx>::from_xywh((cx - half).round(), (cy - half).round(), half * 2.0, half * 2.0),
                 clip,
-                radii: Corners {
-                    top_left: PhysicalPx((1.5 * scale.0).round()),
-                    top_right: PhysicalPx((1.5 * scale.0).round()),
-                    bottom_right: PhysicalPx((1.5 * scale.0).round()),
-                    bottom_left: PhysicalPx((1.5 * scale.0).round()),
-                },
-                fill_top: Color::TRANSPARENT,
-                fill_bottom: Color::TRANSPARENT,
+                radii: Corners { top_left: r, top_right: r, bottom_right: r, bottom_left: r },
                 border_color: color,
                 border_width: PhysicalPx::snap_stroke_width(LogicalPx(1.2), scale),
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: immune,
+                ..Default::default()
             });
         }
         VectorIcon::Close => {

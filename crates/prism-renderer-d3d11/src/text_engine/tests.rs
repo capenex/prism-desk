@@ -564,7 +564,18 @@ fn rich_text_span_styles_color_override_emoji_and_warp_zero_extra_drawcall() {
         (rt, rtv.unwrap(), st.unwrap())
     };
 
-    let dc = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &scene, &batches, rt_w, rt_h).unwrap();
+    let mut backdrop_cache = crate::GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
+    let dc = execute_passes_on_rtv(
+        &mut gpu,
+        &rtv,
+        &atlas,
+        &mut backdrop_cache,
+        &scene,
+        &batches,
+        rt_w,
+        rt_h,
+    )
+    .unwrap();
     assert_eq!(dc, 1, "RichTextRunPrimitive must share the single Base Glyph Pass (0 extra DrawCall)");
 
     let mut red_dominant_px = 0usize;

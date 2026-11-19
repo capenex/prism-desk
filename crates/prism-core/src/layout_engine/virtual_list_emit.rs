@@ -50,10 +50,8 @@ impl LayoutPipeline {
                     LogicalPx(if vl.border_color.a > 0.001 { 1.0 } else { 0.0 }),
                     scale,
                 ),
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
+                ..Default::default()
             });
         }
 
@@ -121,10 +119,8 @@ impl LayoutPipeline {
                 fill_bottom: vl.scrollbar_track,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
+                ..Default::default()
             });
 
             let thumb_h = ((view_h / total_h.max(1.0)) * track_logical.height.0)
@@ -161,10 +157,8 @@ impl LayoutPipeline {
                 fill_bottom: vl.scrollbar_thumb,
                 border_color: Color::TRANSPARENT,
                 border_width: PhysicalPx::ZERO,
-                shadow_color: Color::TRANSPARENT,
-                shadow_blur: PhysicalPx::ZERO,
-                shadow_offset_y: PhysicalPx::ZERO,
                 immune_to_punch_hole: is_overlay,
+                ..Default::default()
             });
         }
     }

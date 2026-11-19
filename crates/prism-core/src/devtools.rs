@@ -67,10 +67,8 @@ pub fn emit_f12_inspector_overlay(
             fill_bottom: fill_tint,
             border_color: wire_color,
             border_width: one_px,
-            shadow_color: Color::TRANSPARENT,
-            shadow_blur: PhysicalPx::ZERO,
-            shadow_offset_y: PhysicalPx::ZERO,
             immune_to_punch_hole: true,
+            ..Default::default()
         });
 
         if b.tag == InspectorTag::PassthroughHole {
@@ -121,6 +119,7 @@ pub fn emit_f12_inspector_overlay(
         shadow_blur: PhysicalPx(14.0 * scale.0),
         shadow_offset_y: PhysicalPx(5.0 * scale.0),
         immune_to_punch_hole: true,
+        ..Default::default()
     });
 
     let lines = [

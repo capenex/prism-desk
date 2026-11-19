@@ -17,6 +17,10 @@ pub struct Div {
     pub shadow_blur: LogicalPx,
     pub shadow_offset_y: LogicalPx,
     pub shadow_color: Color,
+    /// 纯 GPU 毛玻璃背景模糊采样强度（`0.0` 关闭，`0.01..=1.0` 开启）
+    pub glass_strength: f32,
+    /// 方向性 1px 玻璃高光描边强度（`0.0..=1.0`，上缘亮面、底部柔隐）
+    pub specular_rim: f32,
     pub clip_children: bool,
     pub cursor: CursorIcon,
     pub action_tag: Option<u32>,
@@ -46,6 +50,8 @@ impl Div {
             shadow_blur: LogicalPx::ZERO,
             shadow_offset_y: LogicalPx::ZERO,
             shadow_color: Color::TRANSPARENT,
+            glass_strength: 0.0,
+            specular_rim: 0.0,
             clip_children: false,
             cursor: CursorIcon::Default,
             action_tag: None,
@@ -176,6 +182,16 @@ impl Div {
         self.shadow_blur = LogicalPx(blur_px);
         self.shadow_offset_y = LogicalPx(offset_y_px);
         self.shadow_color = color;
+        self
+    }
+
+    pub fn backdrop_glass(mut self, strength: f32) -> Self {
+        self.glass_strength = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn specular_rim(mut self, strength: f32) -> Self {
+        self.specular_rim = strength.clamp(0.0, 1.0);
         self
     }
 

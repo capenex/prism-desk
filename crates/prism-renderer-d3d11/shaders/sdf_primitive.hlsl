@@ -17,6 +17,9 @@ cbuffer SceneGlobals : register(b0)
     float4 punch_hole_params;  // x = radius_px, y = active (1.0 / 0.0), z/w = reserved
 };
 
+Texture2D<float4> g_blurred_backdrop : register(t0);
+SamplerState      g_linear_sampler   : register(s0);
+
 struct VSInput
 {
     // Per-vertex unit quad [0, 1]^2 (Slot 0)
@@ -31,6 +34,7 @@ struct VSInput
     float4 border_color : TEXCOORD5; // Premultiplied Linear RGBA
     float4 shadow_color : TEXCOORD6; // Premultiplied Linear RGBA
     float4 params       : TEXCOORD7; // (border_width_px, shadow_blur_px, shadow_offset_y_px, mode)
+    float4 glass_params : TEXCOORD8; // (glass_strength, specular_rim, grain_strength, reserved)
 };
 
 struct PSInput
@@ -45,6 +49,7 @@ struct PSInput
     nointerpolation float4 border_color : TEXCOORD6;
     nointerpolation float4 shadow_color : TEXCOORD7;
     nointerpolation float4 params       : TEXCOORD8;
+    nointerpolation float4 glass_params : TEXCOORD9;
 };
 
 float sd_rounded_box(float2 p, float2 half_b, float4 r)
@@ -64,6 +69,13 @@ float sd_segment(float2 p, float2 a, float2 b)
     float denom = max(dot(ba, ba), 0.0001);
     float h = saturate(dot(pa, ba) / denom);
     return length(pa - ba * h);
+}
+
+float hash_micro_grain(float2 px)
+{
+    float3 p3 = frac(float3(px.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
 }
 
 float3 linear_to_srgb3(float3 l)
@@ -133,6 +145,7 @@ PSInput vs_main(VSInput input)
     o.border_color = input.border_color;
     o.shadow_color = input.shadow_color;
     o.params       = input.params;
+    o.glass_params = input.glass_params;
     return o;
 }
 
@@ -193,23 +206,58 @@ float4 ps_main(PSInput input) : SV_TARGET
             out_pm = input.shadow_color * (shadow_cov * outside_shape);
         }
 
-        // Fill + Crisp 1px Inner Border
+        // Fill + Frosted Glass Backdrop + Crisp 1px Inner Border + Directional Specular Glass Rim
         float shape_cov = saturate(0.5 - d);
         if (shape_cov > 0.0005)
         {
-            float grad_t = saturate((p.y - input.rect_ltrb.y) / max(half_size.y * 2.0, 1.0));
-            float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_t);
+            float grad_y = saturate((p.y - input.rect_ltrb.y) / max(half_size.y * 2.0, 1.0));
+            float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_y);
+            float4 body_pm = fill_pm;
+
+            // Hardware Frosted Glass Backdrop sampling in Linear RGB space
+            float glass_strength = saturate(input.glass_params.x);
+            if (glass_strength > 0.005)
+            {
+                float2 screen_uv = p / max(viewport_size, float2(1.0, 1.0));
+                float4 blur_sample = g_blurred_backdrop.Sample(g_linear_sampler, screen_uv);
+                float eff_glass = glass_strength * saturate(blur_sample.a);
+                if (eff_glass > 0.001)
+                {
+                    float grain_strength = saturate(input.glass_params.z);
+                    float n = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
+                    float3 frosted_rgb = saturate(blur_sample.rgb + n * (grain_strength * 0.018));
+                    float4 glass_pm = float4(frosted_rgb * eff_glass, eff_glass);
+                    // Premultiplied glass tint over blurred backdrop
+                    body_pm = fill_pm + glass_pm * (1.0 - fill_pm.a);
+                }
+            }
 
             float border_w = input.params.x;
-            float4 body_pm = fill_pm;
             if (border_w > 0.05 && input.border_color.a > 0.001)
             {
                 // Inner border edge at d = -border_w
                 float border_mix = saturate(0.5 + (d + border_w));
-                // Composite border over fill in Linear Premultiplied space
+                // Composite border over body in Linear Premultiplied space
                 float4 b = input.border_color;
-                float4 over_fill = b + fill_pm * (1.0 - b.a);
-                body_pm = lerp(fill_pm, over_fill, border_mix);
+                float4 over_body = b + body_pm * (1.0 - b.a);
+                body_pm = lerp(body_pm, over_body, border_mix);
+            }
+
+            // Directional 1px Specular Glass Rim (top catch-light + gentle bevel sheen, fading softly at bottom)
+            float specular_rim = saturate(input.glass_params.y);
+            if (specular_rim > 0.005)
+            {
+                float grad_x = saturate((p.x - input.rect_ltrb.x) / max(half_size.x * 2.0, 1.0));
+                float rim_band = saturate(0.5 + (d + 1.15));
+                float top_light = pow(1.0 - grad_y, 2.35) * (0.78 + 0.22 * (1.0 - abs(grad_x - 0.35)));
+                float bottom_bounce = 0.09 * pow(grad_y, 2.0);
+                float top_bevel = saturate(0.5 + (d + 2.8)) * pow(1.0 - grad_y, 5.0) * 0.20;
+                float spec_alpha = saturate((rim_band * (top_light + bottom_bounce) * 0.58 + top_bevel) * specular_rim);
+                if (spec_alpha > 0.001)
+                {
+                    float4 spec_pm = float4(float3(0.96, 0.98, 1.0) * spec_alpha, spec_alpha);
+                    body_pm = spec_pm + body_pm * (1.0 - spec_pm.a);
+                }
             }
 
             float4 shape_pm = body_pm * shape_cov;

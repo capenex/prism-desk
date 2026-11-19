@@ -4,6 +4,7 @@ use crate::atlas::GlyphTextureAtlas;
 use crate::batcher::{CompiledFrameBatches, ScenePrimitiveList};
 use crate::device::GpuDeviceContext;
 use crate::execute_passes_on_rtv;
+use crate::glass_backdrop::GlassBackdropCache;
 use crate::text_engine::DirectWriteTextEngine;
 use prism_math::ScaleFactor;
 use std::path::Path;
@@ -23,6 +24,7 @@ pub fn render_headless_rgba8(
 
     let mut gpu = GpuDeviceContext::create(force_warp)?;
     let mut atlas = GlyphTextureAtlas::create(&gpu.device)?;
+    let mut backdrop_cache = GlassBackdropCache::new(&gpu.device)?;
     let mut text_engine = DirectWriteTextEngine::new()?;
 
     let rt_desc = D3D11_TEXTURE2D_DESC {
@@ -71,7 +73,16 @@ pub fn render_headless_rgba8(
 
     let mut batches = CompiledFrameBatches::default();
     batches.compile(scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
-    let _draw_calls = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, scene, &batches, width, height)?;
+    let _draw_calls = execute_passes_on_rtv(
+        &mut gpu,
+        &rtv,
+        &atlas,
+        &mut backdrop_cache,
+        scene,
+        &batches,
+        width,
+        height,
+    )?;
 
     // GPU -> CPU Staging 回读并编码为标准 RGBA8 PNG
     let mut rgba = vec![0u8; (width * height * 4) as usize];
