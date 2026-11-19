@@ -11,10 +11,10 @@ use crate::primitives::{CanvasPainter, Div, Element, ImageSvg, ShaderCanvas, Tex
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::HitTestRegions;
 use prism_renderer_d3d11::{
-    DirectWriteTextEngine, FontRole, PaintLayer, PunchOutHole, ScenePrimitiveList,
-    SdfRectPrimitive, TextRunPrimitive,
+    DirectWriteTextEngine, FontRole, PaintLayer, PunchOutHole, RichTextRunPrimitive, RichTextSpan,
+    ScenePrimitiveList, SdfRectPrimitive, TextRunPrimitive,
 };
-use style::measure_leaf;
+use style::{measure_leaf, to_rich_spans};
 use taffy::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub struct InspectorBox {
 pub(super) enum LeafMeasureCtx {
     Text {
         text: String,
+        spans: Option<Vec<RichTextSpan>>,
         role: FontRole,
         size: LogicalPx,
         wrap: bool,
@@ -452,6 +453,23 @@ impl LayoutPipeline {
         } else {
             None
         };
+        if let Some(spans) = &txt.spans {
+            if spans.is_empty() {
+                return;
+            }
+            scene.rich_texts.push(RichTextRunPrimitive {
+                layer: self.current_layer,
+                origin: Point::new(phys_rect.x, phys_rect.y),
+                clip: clip_phys,
+                spans: to_rich_spans(spans),
+                base_font_role: txt.font_role,
+                logical_font_size: txt.size,
+                base_color: txt.color,
+                max_logical_width: max_w,
+                ellipsis: txt.ellipsis,
+            });
+            return;
+        }
         scene.texts.push(TextRunPrimitive {
             layer: self.current_layer,
             origin: Point::new(phys_rect.x, phys_rect.y),

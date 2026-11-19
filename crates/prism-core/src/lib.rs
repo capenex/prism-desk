@@ -12,6 +12,8 @@ pub mod virtual_list_index;
 
 #[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod v04_tests;
 
 pub use builder::{col, divider, label, overlay_at, row, spacer, BoxStyle};
 pub use context::{TextInputState, UiContext, VirtualListState, WidgetId};
@@ -25,10 +27,11 @@ pub use primitives::{
 pub use virtual_list_index::VariableHeightIndex;
 pub use prism_platform_win32::{
     decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,
-    load_placement_file, sanitize_and_clamp_placement, save_placement_file, ClipboardError,
-    ClipboardPayload, CursorIcon, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent, HotkeyModifiers,
-    KeyCode, Modifiers, MonitorWorkArea, MouseButton, PlacementError, TrayEvent, TrayIconSpec,
-    TrayMenuItem, WakeHandle, WindowCommand, WindowConfig, WindowPlacementState,
+    load_placement_file, query_system_theme, sanitize_and_clamp_placement, save_placement_file,
+    ClipboardError, ClipboardPayload, CursorIcon, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent,
+    HotkeyModifiers, KeyCode, Modifiers, MonitorWorkArea, MouseButton, PlacementError,
+    SystemThemeInfo, TrayEvent, TrayIconSpec, TrayMenuItem, WakeHandle, WindowCommand,
+    WindowConfig, WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{save_headless_png, FontRole, RendererBackend, RendererTelemetry};
 pub use system_action::{
@@ -262,6 +265,12 @@ pub fn render_element_with_overlays_headless_png(
                 .iter()
                 .map(|t| t.text.chars().count())
                 .sum::<usize>()
+                + scene
+                    .rich_texts
+                    .iter()
+                    .flat_map(|rt| rt.spans.iter())
+                    .map(|s| s.text.chars().count())
+                    .sum::<usize>()
                 + scene.bitmaps.len(),
             atlas_occupancy_ratio: 0.016,
             atlas_entries: 180 + scene.bitmaps.len(),

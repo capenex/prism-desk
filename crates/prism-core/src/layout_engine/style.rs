@@ -1,11 +1,26 @@
 //! Taffy 样式映射、叶子节点文本/尺寸测量与子树构建
 
 use super::{LayoutPipeline, LeafMeasureCtx};
-use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle};
+use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle, TextSpan};
 use prism_math::{LogicalPx, ScaleFactor, Size};
-use prism_renderer_d3d11::DirectWriteTextEngine;
+use prism_renderer_d3d11::{DirectWriteTextEngine, RichTextSpan, TextSpanStyle};
 use taffy::prelude::*;
 use taffy::{LayoutInput, LayoutOutput};
+
+pub(super) fn to_rich_spans(spans: &[TextSpan]) -> Vec<RichTextSpan> {
+    spans
+        .iter()
+        .map(|s| RichTextSpan {
+            text: s.text.clone(),
+            style: TextSpanStyle {
+                bold: s.style.bold,
+                italic: s.style.italic,
+                mono: s.style.mono,
+                color: s.style.color,
+            },
+        })
+        .collect()
+}
 
 impl LayoutPipeline {
     pub(super) fn build_taffy_subtree(
@@ -39,6 +54,7 @@ impl LayoutPipeline {
                     style,
                     LeafMeasureCtx::Text {
                         text: txt.content.clone(),
+                        spans: txt.spans.as_deref().map(to_rich_spans),
                         role: txt.font_role,
                         size: txt.size,
                         wrap: txt.wrap,
@@ -126,6 +142,7 @@ pub(super) fn measure_leaf(
             },
             Some(LeafMeasureCtx::Text {
                 text,
+                spans,
                 role,
                 size,
                 wrap,
@@ -138,8 +155,17 @@ pub(super) fn measure_leaf(
                 } else {
                     None
                 };
-                let measured =
-                    text_engine.measure_text(text, *role, *size, scale, max_w.map(LogicalPx));
+                let measured = if let Some(rich_spans) = spans {
+                    text_engine.measure_rich_text(
+                        rich_spans,
+                        *role,
+                        *size,
+                        scale,
+                        max_w.map(LogicalPx),
+                    )
+                } else {
+                    text_engine.measure_text(text, *role, *size, scale, max_w.map(LogicalPx))
+                };
                 taffy::geometry::Size {
                     width: known_dims.width.unwrap_or(measured.width.0),
                     height: known_dims.height.unwrap_or(measured.height.0),

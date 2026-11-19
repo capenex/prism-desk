@@ -8,8 +8,8 @@ use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
     apply_window_placement, capture_window_placement, load_placement_file, log_diagnostic_error,
     save_placement_file, DropFilesEvent, GlobalHotkeyRegistry, GlobalHotkeySpec, HotkeyEvent,
-    KeyCode, Modifiers, MouseButton, PlatformEvent, TrayEvent, TrayIconHost, TrayIconSpec,
-    WindowDropTarget, WindowPlacementState,
+    KeyCode, Modifiers, MouseButton, PlatformEvent, SystemThemeInfo, TrayEvent, TrayIconHost,
+    TrayIconSpec, WindowDropTarget, WindowPlacementState,
 };
 use std::path::PathBuf;
 
@@ -69,6 +69,7 @@ pub enum AppEvent {
     ClipboardText(Option<String>),
     PlacementSaved(WindowPlacementState),
     PlacementRestored(WindowPlacementState),
+    SystemThemeChanged(SystemThemeInfo),
     SystemIoError(String),
     CloseRequested,
 }
@@ -221,6 +222,7 @@ impl HostIoRuntime {
             }),
             PlatformEvent::Hotkey(hk) => Some(AppEvent::Hotkey(*hk)),
             PlatformEvent::DropFiles(df) => Some(AppEvent::DropFiles(df.clone())),
+            PlatformEvent::SystemThemeChanged(info) => Some(AppEvent::SystemThemeChanged(*info)),
             PlatformEvent::CloseRequested => Some(AppEvent::CloseRequested),
             PlatformEvent::Minimized
             | PlatformEvent::BlinkTick
@@ -357,6 +359,18 @@ mod tests {
         assert_eq!(
             HostIoRuntime::translate_platform_event(&PlatformEvent::Hotkey(hk), false),
             Some(AppEvent::Hotkey(hk))
+        );
+
+        let theme = SystemThemeInfo {
+            dark_mode: true,
+            high_contrast: false,
+        };
+        assert_eq!(
+            HostIoRuntime::translate_platform_event(
+                &PlatformEvent::SystemThemeChanged(theme),
+                false,
+            ),
+            Some(AppEvent::SystemThemeChanged(theme))
         );
     }
 }

@@ -60,6 +60,7 @@ pub const ID_CFG_BASE_URL: &str = "cfg_base_url";
 pub const ID_CFG_MODEL: &str = "cfg_model";
 pub const ID_CFG_API_KEY: &str = "cfg_api_key";
 pub const ID_FILE_VLIST: &str = "agent_file_vlist";
+pub const ID_CHAT_VLIST: &str = "agent_chat_vlist";
 pub const ID_SETTINGS_BACKDROP: &str = "settings_backdrop";
 pub const ID_TOAST_BASE: &str = "agent_toast_base";
 
@@ -387,7 +388,7 @@ fn build_seed_turn(ws_name: &str, files: &[WorkspaceFile], config: &AgentConfig)
         prompt: format!("初始化工作区 `{ws_name}` 沙箱锁与源码索引。"),
         attached_file: files.first().map(|f| f.rel_path.clone()),
         tools: vec![ToolCallLog { tool: "list_files".into(), detail: format!("{} files (Canonical Jail)", files.len()), duration_ms: 2, ok: true, output_preview: String::new() }],
-        reply: format!("工作区 `{ws_name}` 已锁定在硬性路径沙箱内，共索引 {} 个源码文件。所有读写与命令工具均经 Canonical Path Jail 校验，严禁任何 `..` 或沙箱外路径越界。", files.len()),
+        reply: format!("工作区 `{ws_name}` 已锁定在 **Canonical Path Jail** 路径沙箱内，共索引 **{} 个源码文件** 🚀。当前已启用 *DirectWrite 段内富文本混排* 与不定高虚拟消息流，所有读写与命令工具均经 `sandbox_tools` 校验，严禁任何 `..` 或越界路径访问 ✨。", files.len()),
         code: if preview.is_empty() { None } else { Some(CodeSnippet { lang: "text".into(), title: format!("{ws_name} · Indexed Files"), content: preview }) },
         duration_ms: 14, est_tokens: 184, mode_label: config.effective_mode_label(),
     }

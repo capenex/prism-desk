@@ -9,8 +9,8 @@ use crate::state::{
     ACT_RIGHT_TAB_STEPS, ACT_SELECT_TURN_BASE, ACT_SEND_PROMPT, ACT_SETTINGS_BACKDROP,
     ACT_SETTINGS_CLEAR_KEY, ACT_SETTINGS_CLOSE, ACT_SETTINGS_PROVIDER_CYCLE, ACT_SETTINGS_SAVE,
     ACT_TOGGLE_RIGHT_PANEL, ACT_TOGGLE_THEME, ACT_WIN_CLOSE, ACT_WIN_MAX, ACT_WIN_MIN,
-    ID_CFG_API_KEY, ID_CFG_BASE_URL, ID_CFG_MODEL, ID_COMPOSER_INPUT, ID_FILE_VLIST,
-    ID_FILTER_INPUT, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
+    ID_CFG_API_KEY, ID_CFG_BASE_URL, ID_CFG_MODEL, ID_CHAT_VLIST, ID_COMPOSER_INPUT,
+    ID_FILE_VLIST, ID_FILTER_INPUT, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
 };
 use prism_core::{
     col, divider, row, Align, BoxStyle, Div, Element, EngineFrameMetrics, ImageSvg, Justify, Text,
@@ -19,7 +19,8 @@ use prism_core::{
 use prism_kit::modal::modal_view;
 use prism_kit::toast::toast_stack_view;
 use prism_kit::{
-    button, status_badge, theme_capsule_toggle, window_control_button, ButtonVariant, ToastAnchor,
+    button, inline_markdown_text, status_badge, theme_capsule_toggle, window_control_button,
+    ButtonVariant, ToastAnchor,
 };
 
 pub fn build_main_view(state: &AgentAppState, ctx: &mut UiContext, metrics: &EngineFrameMetrics) -> Element {
@@ -146,16 +147,35 @@ fn build_center_stream(state: &AgentAppState, ctx: &mut UiContext, pal: &ThemePa
                 .child(mini_pill(ctx, pal, "btn_clear_chat", ACT_CLEAR_CHAT, "清空")),
         );
 
-    let mut stream_col = col().flex_grow(1.0).min_width(0.0).gap(8.0).clip();
+    let mut stream_col = col().flex_grow(1.0).min_width(0.0).min_height(0.0).gap(8.0).clip();
     if state.turns.len() > 1 {
         stream_col = stream_col.child(build_rounds_overview(&state.turns, cur_idx, pal));
     }
-    let turn_area = if let Some(idx) = cur_idx {
-        build_turn_cards(&state.turns[idx], idx, pal)
-    } else {
+    let turn_area: Element = if state.turns.is_empty() {
         col().apply(&BoxStyle::card(pal).padding_all(18.0).gap(8.0).radius(10.0))
             .child(Text::new("会话已清空").size(14.5).semibold().color(pal.text_primary))
             .child(Text::new("输入编程问题、文件路径，或点击左侧快捷指令立即开始。").size(13.5).color(pal.text_secondary).wrap())
+            .into()
+    } else {
+        let turns_snapshot = state.turns.clone();
+        let pal_v = *pal;
+        VirtualList::new_variable(WidgetId::from_label(ID_CHAT_VLIST), turns_snapshot.len(), 240.0, move |idx| {
+            let Some(turn) = turns_snapshot.get(idx) else {
+                return Div::new().height(20.0).into();
+            };
+            col().min_width(0.0).padding_xy(2.0, 5.0)
+                .child(build_turn_cards(turn, idx, &pal_v))
+                .into()
+        })
+        .flex_grow(1.0)
+        .chrome(
+            prism_math::Color::TRANSPARENT,
+            prism_math::Color::TRANSPARENT,
+            0.0,
+            pal.border_subtle.with_alpha(0.35),
+            pal.border_strong,
+        )
+        .into()
     };
 
     col().flex_grow(1.0).min_width(0.0).gap(10.0)
@@ -232,7 +252,7 @@ fn build_turn_cards(turn: &ChatTurn, turn_idx: usize, pal: &ThemePalette) -> Div
                 .child(Text::new("PRISM CODER").size(12.0).semibold().color(pal.accent_primary))
                 .child(status_badge(&meta, pal.text_muted, pal.bg_subtle, pal.border_subtle)),
         )
-        .child(Text::new(turn.reply.as_str()).size(13.2).color(pal.text_primary).wrap());
+        .child(inline_markdown_text(turn.reply.as_str(), 13.2, pal).wrap());
 
     if let Some(code) = &turn.code {
         reply_card = reply_card.child(
