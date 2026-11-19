@@ -1,9 +1,10 @@
 // Prism-Desk Pure-GPU Frosted Glass Backdrop & Separable Gaussian Blur Shader (glass_backdrop.hlsl)
-// 离线预编译 4 个 DXBC 入口（0 d3dcompiler_47.dll 运行期依赖）：
-// 1. vs_fullscreen    : SV_VertexID 零顶点缓冲全屏三角形
-// 2. ps_backdrop_gen  : 线性空间氛围底图生成器（多色极光网格渐变 + 柔和散景光斑 + 明暗层次）
-// 3. ps_gaussian_blur : 13-tap 可分离高斯模糊（支持水平/垂直两轮大半径平滑迭代）
-// 4. ps_backdrop_blit : 全分辨率清晰底图合成到主 RTV（含外窗口圆角裁剪、穿透孔洞与整体透明度）
+// 离线预编译 5 个 DXBC 入口（0 d3dcompiler_47.dll 运行期依赖）：
+// 1. vs_fullscreen         : SV_VertexID 零顶点缓冲全屏三角形
+// 2. ps_backdrop_gen       : 线性空间氛围底图生成器（多色极光网格渐变 + 柔和散景光斑 + 明暗层次）
+// 3. ps_backdrop_wallpaper : 自定义 WIC 本地壁纸 aspect-fill cover 采样（半透明像素底垫 base_top 防黑边）
+// 4. ps_gaussian_blur      : 13-tap 可分离高斯模糊（支持水平/垂直两轮大半径平滑迭代）
+// 5. ps_backdrop_blit      : 全分辨率清晰底图合成到主 RTV（含外窗口圆角裁剪、穿透孔洞与整体透明度）
 
 cbuffer SceneGlobals : register(b0)
 {
@@ -13,6 +14,8 @@ cbuffer SceneGlobals : register(b0)
     float4 punch_hole_ltrb;
     float4 punch_hole_params;
     float4 cursor_params;
+    float4 click_pulse_params;
+    float4 click_pulse_color;
 };
 
 cbuffer BackdropParams : register(b1)
@@ -23,7 +26,7 @@ cbuffer BackdropParams : register(b1)
     float4 orb_b;         // Linear RGB, a = intensity (0..1)
     float4 orb_c;         // Linear RGB, a = intensity (0..1)
     float4 blur_dir_step; // xy = blur direction * step_uv, z = blur_radius_px, w = window_opacity
-    float4 extra_params;  // x = grain_strength, y = aspect_ratio (w / h), z/w = reserved
+    float4 extra_params;  // x = grain_strength, y = aspect_ratio (w / h), z = img_aspect (w / h), w = reserved
 };
 
 Texture2D<float4> g_src_tex        : register(t0);
@@ -198,6 +201,23 @@ float4 ps_backdrop_gen(VSOut input) : SV_TARGET
     float3 ring_light = lerp(col, orb_a.rgb, ring_alpha);
     col = lerp(ring_dark, ring_light, is_light);
 
+    return float4(saturate(col), 1.0);
+}
+
+float4 ps_backdrop_wallpaper(VSOut input) : SV_TARGET
+{
+    float2 uv = saturate(input.uv);
+    float vp_aspect = max(extra_params.y, 0.01);
+    float img_aspect = max(extra_params.z, 0.01);
+
+    // CSS object-fit: cover (aspect-fill) centered UV mapping
+    float2 uv_scale = (img_aspect > vp_aspect)
+        ? float2(vp_aspect / img_aspect, 1.0)
+        : float2(1.0, img_aspect / vp_aspect);
+    float2 cover_uv = saturate((uv - 0.5) * uv_scale + 0.5);
+
+    float4 tex = g_src_tex.Sample(g_linear_sampler, cover_uv);
+    float3 col = lerp(base_top.rgb, tex.rgb, saturate(tex.a));
     return float4(saturate(col), 1.0);
 }
 

@@ -233,6 +233,13 @@ fn run() -> Result<(), String> {
         ShaderJob {
             rel_hlsl: "shaders/glass_backdrop.hlsl",
             source_name: "glass_backdrop.hlsl",
+            entry: "ps_backdrop_wallpaper",
+            target: "ps_4_0",
+            out_cso: "backdrop_wallpaper_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/glass_backdrop.hlsl",
+            source_name: "glass_backdrop.hlsl",
             entry: "ps_gaussian_blur",
             target: "ps_4_0",
             out_cso: "backdrop_blur_ps.cso",

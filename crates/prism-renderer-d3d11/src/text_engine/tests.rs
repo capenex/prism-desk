@@ -264,9 +264,7 @@ fn embedded_dxbc_shaders_magic_alignment_and_premul_no_dark_halo() {
         viewport_size: [rt_w as f32, rt_h as f32],
         window_corner_radius: 0.0,
         enable_srgb_manual_encode: 1.0,
-        punch_hole_ltrb: [0.0; 4],
-        punch_hole_params: [0.0; 4],
-        cursor_params: [0.0; 4],
+        ..Default::default()
     };
     gpu.upload_globals(&globals).unwrap();
 

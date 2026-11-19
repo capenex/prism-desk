@@ -50,7 +50,13 @@ pub struct SceneGlobalsCpu {
     pub punch_hole_params: [f32; 4],
     /// xy = physical cursor px, z = active (1.0 / 0.0), w = reserved
     pub cursor_params: [f32; 4],
+    /// xy = pulse origin px, z = progress (0..1), w = strength
+    pub click_pulse_params: [f32; 4],
+    /// rgb = linear pulse color, a = active (1.0 / 0.0)
+    pub click_pulse_color: [f32; 4],
 }
+
+const _: () = assert!(core::mem::size_of::<SceneGlobalsCpu>() == 96);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

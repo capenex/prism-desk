@@ -134,6 +134,7 @@ fn v07_cursor_hover_sheen_radial_luminance_and_zero_extra_drawcalls() {
         blur_radius_px: 20.0,
         grain_strength: 0.0,
         window_opacity: 1.0,
+        ..Default::default()
     };
 
     let mut base_scene = ScenePrimitiveList {
@@ -416,4 +417,151 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
         dc_after, 3,
         "After theme transition ends, steady-state frosted glass must drop back to 3 DrawCalls"
     );
+}
+
+#[test]
+fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
+    assert_eq!(core::mem::size_of::<crate::device::SceneGlobalsCpu>(), 96);
+
+    let (w, h) = (480u32, 320u32);
+    let scale = ScaleFactor::new(1.0);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+    let card_rect = Rect::<PhysicalPx>::from_xywh(100.0, 70.0, 240.0, 160.0);
+
+    let mut base_scene = ScenePrimitiveList {
+        clear_color: Color::from_rgba8(14, 22, 36, 255),
+        backdrop: Some(SceneBackdrop {
+            grain_strength: 0.0,
+            window_opacity: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    base_scene.sdf_rects.push(SdfRectPrimitive {
+        layer: PaintLayer::Base,
+        rect: card_rect,
+        clip,
+        radii: Corners::all(LogicalPx(14.0)).to_physical_clamped(scale, card_rect),
+        fill_top: Color::from_rgba8(28, 42, 62, 210),
+        fill_bottom: Color::from_rgba8(22, 34, 52, 218),
+        border_color: Color::from_rgba8(210, 234, 255, 36),
+        border_width: PhysicalPx(1.0),
+        glass_strength: 0.85,
+        specular_rim: 0.30,
+        hover_sheen: 0.90,
+        ..Default::default()
+    });
+
+    let no_pulse_px = render_headless_rgba8(&base_scene, w, h, scale, true).expect("no pulse");
+
+    // 1. 点击脉冲落在卡片偏左内侧 (120, 150)，progress=0.25：
+    //    ring_r = lerp(6, 120*1.45=174, 1-0.75^3=0.578) ≈ 103px；验证卡片内有显著增亮，卡片外严格 0 溢出！
+    let mut pulse_scene = base_scene.clone();
+    pulse_scene.click_pulse = Some(ClickPulseSpec {
+        origin: Point::new(PhysicalPx(120.0), PhysicalPx(150.0)),
+        progress: 0.25,
+        color: Color::from_rgba8(120, 224, 255, 255),
+        strength: 0.55,
+    });
+    let pulse_px = render_headless_rgba8(&pulse_scene, w, h, scale, true).expect("with pulse");
+
+    // 卡片内部光环波前附近 (222, 150) 必须显著增亮且呈青蓝高光
+    let inner_delta = sample_luma(&pulse_px, w, 222, 150) - sample_luma(&no_pulse_px, w, 222, 150);
+    assert!(
+        inner_delta > 12.0,
+        "Click pulse must visibly illuminate inside clicked widget (inner_delta={inner_delta:.2})"
+    );
+    // 卡片左缘外仅 8px 处 (92, 150) 距点击点仅 28px，但必须在 shape_cov 外严格 0 像素溢出
+    let outside_idx = ((150 * w + 92) * 4) as usize;
+    assert_eq!(
+        &pulse_px[outside_idx..outside_idx + 4],
+        &no_pulse_px[outside_idx..outside_idx + 4],
+        "Click pulse must NEVER bleed outside widget shape_cov"
+    );
+
+    // progress=1.0 时完整消退回原色
+    let mut done_pulse_scene = base_scene.clone();
+    done_pulse_scene.click_pulse = Some(ClickPulseSpec {
+        origin: Point::new(PhysicalPx(120.0), PhysicalPx(150.0)),
+        progress: 1.0,
+        color: Color::from_rgba8(120, 224, 255, 255),
+        strength: 0.55,
+    });
+    let done_px = render_headless_rgba8(&done_pulse_scene, w, h, scale, true).expect("done pulse");
+    assert_eq!(done_px, no_pulse_px, "Completed click pulse (progress=1.0) must cleanly vanish");
+
+    // 2. Fluent Reveal 流动光边：鼠标贴近卡片左缘 (102, 150) 时，2px 边带增亮强于同距内部且沿边衰减
+    let mut edge_hover_scene = base_scene.clone();
+    edge_hover_scene.cursor_pos = Some(Point::new(PhysicalPx(102.0), PhysicalPx(150.0)));
+    let edge_hover_px =
+        render_headless_rgba8(&edge_hover_scene, w, h, scale, true).expect("fluent edge hover");
+    let near_edge_delta =
+        sample_luma(&edge_hover_px, w, 100, 150) - sample_luma(&no_pulse_px, w, 100, 150);
+    let inner_same_x_delta =
+        sample_luma(&edge_hover_px, w, 118, 150) - sample_luma(&no_pulse_px, w, 118, 150);
+    let far_edge_delta =
+        sample_luma(&edge_hover_px, w, 339, 150) - sample_luma(&no_pulse_px, w, 339, 150);
+    assert!(
+        near_edge_delta > inner_same_x_delta + 10.0,
+        "Fluent Reveal edge ribbon must shine brighter on 2px border than interior (edge={near_edge_delta:.2}, inner={inner_same_x_delta:.2})"
+    );
+    assert!(
+        near_edge_delta > far_edge_delta + 20.0,
+        "Fluent Reveal edge ribbon must focus near cursor and fade away (near={near_edge_delta:.2}, far={far_edge_delta:.2})"
+    );
+
+    // 3. 稳态 DrawCalls == 3 门禁（同时开启 click_pulse + cursor_pos + glass + text）
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
+    let mut transition_cache = ThemeTransitionCache::new(&gpu.device).expect("transition cache");
+    let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
+    let mut batches = CompiledFrameBatches::default();
+
+    pulse_scene.cursor_pos = Some(Point::new(PhysicalPx(120.0), PhysicalPx(150.0)));
+    pulse_scene.texts.push(TextRunPrimitive {
+        layer: PaintLayer::Base,
+        origin: Point::new(PhysicalPx(120.0), PhysicalPx(100.0)),
+        clip,
+        text: "v0.9 Liquid Pulse 3DC".to_string(),
+        font_role: FontRole::UiSemibold,
+        logical_font_size: LogicalPx(14.0),
+        color: Color::WHITE,
+        max_logical_width: None,
+        ellipsis: false,
+    });
+    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let rtv = unsafe {
+        let mut rt = None;
+        gpu.device.CreateTexture2D(&rt_desc, None, Some(&mut rt)).expect("rt");
+        let mut rtv = None;
+        gpu.device
+            .CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv))
+            .expect("rtv");
+        rtv.expect("rtv")
+    };
+    batches.compile(&pulse_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
+    let _cold = execute_scene_with_transition(
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &pulse_scene, &batches, w, h,
+    )
+    .expect("cold");
+    let dc_steady = execute_scene_with_transition(
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &pulse_scene, &batches, w, h,
+    )
+    .expect("steady");
+    assert_eq!(dc_steady, 3, "v0.9 Liquid Optics + Reveal + ClickPulse must stay strictly 3 DrawCalls");
 }

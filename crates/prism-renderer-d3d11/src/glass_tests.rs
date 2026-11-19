@@ -43,6 +43,7 @@ fn glass_backdrop_blur_and_specular_rim_warp_pixel_verification() {
         blur_radius_px: 26.0,
         grain_strength: 0.0, // 零颗粒以精确度量高斯平滑度
         window_opacity: 1.0,
+        ..Default::default()
     };
 
     // 1. 仅渲染清晰氛围底图（含 12px 窗口圆角裁剪）
@@ -131,6 +132,32 @@ fn glass_backdrop_blur_and_specular_rim_warp_pixel_verification() {
     );
 }
 
+fn make_test_rtv(
+    device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    w: u32,
+    h: u32,
+) -> windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView {
+    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    unsafe {
+        let mut rt = None;
+        device.CreateTexture2D(&rt_desc, None, Some(&mut rt)).expect("rt");
+        let mut rtv = None;
+        device.CreateRenderTargetView(&rt.expect("rt"), None, Some(&mut rtv)).expect("rtv");
+        rtv.expect("rtv")
+    }
+}
+
 #[test]
 fn glass_backdrop_cache_hit_zero_reblur_and_steady_draw_calls_sla() {
     let mut gpu = GpuDeviceContext::create(true).expect("Create WARP GPU");
@@ -143,38 +170,12 @@ fn glass_backdrop_cache_hit_zero_reblur_and_steady_draw_calls_sla() {
     let h = 320u32;
     let scale = ScaleFactor::new(1.0);
     let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
-
-    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
-        Width: w,
-        Height: h,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
-        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
-    };
-    let rtv = unsafe {
-        let mut rt = None;
-        gpu.device
-            .CreateTexture2D(&rt_desc, None, Some(&mut rt))
-            .unwrap();
-        let mut rtv = None;
-        gpu.device
-            .CreateRenderTargetView(&rt.unwrap(), None, Some(&mut rtv))
-            .unwrap();
-        rtv.unwrap()
-    };
+    let rtv = make_test_rtv(&gpu.device, w, h);
 
     let mut backdrop = SceneBackdrop::default();
     let mut scene = ScenePrimitiveList {
         clear_color: Color::TRANSPARENT,
-        backdrop: Some(backdrop),
+        backdrop: Some(backdrop.clone()),
         window_corner_clip_px: 10.0,
         ..Default::default()
     };
@@ -247,7 +248,7 @@ fn glass_backdrop_cache_hit_zero_reblur_and_steady_draw_calls_sla() {
 
     // 仅调整整体窗口透明度（不改底图色彩与模糊半径）：依然命中缓存，0 重复模糊
     backdrop.window_opacity = 0.85;
-    scene.backdrop = Some(backdrop);
+    scene.backdrop = Some(backdrop.clone());
     let dc_opacity = execute_passes_on_rtv(
         &mut gpu,
         &rtv,
@@ -299,7 +300,7 @@ fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
     let scale = ScaleFactor::new(1.5);
     let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
 
-    // 1. 验证深色「微光夜璃」下 specular_rim=0.30 仅亮顶缘，左/右/底边零白框发白
+    // 1. 验证深色「微光夜璃」下 specular_rim=0.30 顶缘亮唇 + 底缘 ~25% 柔和环境反光，左右侧边零白框发白
     let dark_backdrop = SceneBackdrop {
         base_top: Color::from_rgba8(42, 63, 89, 255),
         base_bottom: Color::from_rgba8(36, 53, 74, 255),
@@ -309,6 +310,7 @@ fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
         blur_radius_px: 22.0,
         grain_strength: 0.25,
         window_opacity: 1.0,
+        ..Default::default()
     };
     let card_rect = Rect::<PhysicalPx>::from_xywh(140.0, 120.0, 320.0, 200.0);
     let base_card = SdfRectPrimitive {
@@ -352,8 +354,12 @@ fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
         "Dark glass specular_rim=0.30 must yield restrained crisp top glint (delta={top_delta:.1})"
     );
     assert!(
-        left_delta <= 1.0 && right_delta <= 1.0 && bottom_delta <= 1.0,
-        "Side and bottom edges must NOT glow white (left={left_delta:.2}, right={right_delta:.2}, bottom={bottom_delta:.2})"
+        left_delta <= 1.0 && right_delta <= 1.0,
+        "Side edges must NOT glow white (left={left_delta:.2}, right={right_delta:.2})"
+    );
+    assert!(
+        bottom_delta > 2.0 && bottom_delta < top_delta * 0.6,
+        "Bottom edge must yield subtle dual-surface ambient bounce softer than top lip (bottom={bottom_delta:.2}, top={top_delta:.2})"
     );
 
     // 2. 验证浅色「晴空冰璃」山脊层次分明 + 高亮透白毛玻璃卡片纯净不发灰
@@ -366,11 +372,12 @@ fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
         blur_radius_px: 22.0,
         grain_strength: 0.22,
         window_opacity: 1.0,
+        ..Default::default()
     };
     let light_sharp = render_headless_rgba8(
         &ScenePrimitiveList {
             clear_color: Color::TRANSPARENT,
-            backdrop: Some(light_backdrop),
+            backdrop: Some(light_backdrop.clone()),
             window_corner_clip_px: 14.0,
             ..Default::default()
         },
@@ -475,4 +482,167 @@ fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
             g.dst_ltrb
         );
     }
+}
+
+fn encode_test_png(w: u32, h: u32, pixel_fn: impl Fn(u32, u32) -> [u8; 4]) -> std::sync::Arc<[u8]> {
+    let mut raw = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            raw.extend_from_slice(&pixel_fn(x, y));
+        }
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("png header");
+        writer.write_image_data(&raw).expect("png write");
+    }
+    std::sync::Arc::from(out)
+}
+
+#[test]
+fn v09_liquid_glass_edge_refraction_and_wallpaper_cache_warp() {
+    assert!(crate::backdrop_wallpaper::BACKDROP_WALLPAPER_PS_DXBC.len() >= 32);
+    assert_eq!(&crate::backdrop_wallpaper::BACKDROP_WALLPAPER_PS_DXBC[..4], b"DXBC");
+    assert!(crate::backdrop_wallpaper::BACKDROP_WALLPAPER_PS_DXBC.len().is_multiple_of(4));
+
+    // 1. 边缘凸透镜折射验证：480x320 双色壁纸在 x=244 处由纯红突变为纯蓝，
+    //    毛玻璃卡片左缘贴在 x=240（blur_radius=0 保留清晰色界），x=241 处法线向内折射 ~3.6px 采样到蓝色区！
+    let (w, h) = (480u32, 320u32);
+    let scale = ScaleFactor::new(1.0);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+    let split_png = encode_test_png(w, h, |x, _y| {
+        if x < 244 {
+            [240, 24, 24, 255]
+        } else {
+            [24, 72, 244, 255]
+        }
+    });
+
+    let wp_backdrop = SceneBackdrop {
+        blur_radius_px: 0.0,
+        grain_strength: 0.0,
+        window_opacity: 1.0,
+        ..Default::default()
+    }
+    .with_wallpaper(101, Some(split_png.clone()));
+    assert_eq!(
+        wp_backdrop,
+        SceneBackdrop {
+            blur_radius_px: 0.0,
+            grain_strength: 0.0,
+            window_opacity: 1.0,
+            ..Default::default()
+        }
+        .with_wallpaper(101, Some(std::sync::Arc::from(&b"diff-bytes-same-key"[..])))
+    );
+    assert_ne!(wp_backdrop, SceneBackdrop::default());
+
+    let base_wp_scene = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(wp_backdrop.clone()),
+        ..Default::default()
+    };
+    let raw_wp_px =
+        render_headless_rgba8(&base_wp_scene, w, h, scale, true).expect("render wallpaper");
+    let raw_edge_idx = ((160 * w + 241) * 4) as usize;
+    assert!(
+        raw_wp_px[raw_edge_idx] > 200 && raw_wp_px[raw_edge_idx + 2] < 60,
+        "Raw split wallpaper at x=241 must be vivid red, got {:?}",
+        &raw_wp_px[raw_edge_idx..raw_edge_idx + 4]
+    );
+
+    let mut glass_scene = base_wp_scene;
+    let card_rect = Rect::<PhysicalPx>::from_xywh(240.0, 60.0, 180.0, 200.0);
+    glass_scene.sdf_rects.push(SdfRectPrimitive {
+        layer: PaintLayer::Base,
+        rect: card_rect,
+        clip,
+        radii: Corners::all(LogicalPx(14.0)).to_physical_clamped(scale, card_rect),
+        fill_top: Color::TRANSPARENT,
+        fill_bottom: Color::TRANSPARENT,
+        glass_strength: 1.0,
+        specular_rim: 0.0,
+        ..Default::default()
+    });
+    let refracted_px =
+        render_headless_rgba8(&glass_scene, w, h, scale, true).expect("render refracted glass");
+    let refr_r = refracted_px[raw_edge_idx];
+    let refr_b = refracted_px[raw_edge_idx + 2];
+    assert!(
+        refr_b > refr_r.saturating_add(80),
+        "Liquid glass bevel at x=241 must refract inward (~3.6px) into blue region (got R={refr_r}, B={refr_b})"
+    );
+    // 卡片内部远离倒角带 (x=330) 仍为纯净蓝色
+    let inner_idx = ((160 * w + 330) * 4) as usize;
+    assert!(refracted_px[inner_idx + 2] > 200 && refracted_px[inner_idx] < 60);
+
+    // 2. 自定义 WIC 壁纸 GPU 缓存命中（改 blur 不重解码）、损坏字节静默回落三层山脊 + 稳态 3 DrawCalls
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
+    let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
+    let mut batches = CompiledFrameBatches::default();
+
+    let rtv = make_test_rtv(&gpu.device, w, h);
+
+    glass_scene.texts.push(TextRunPrimitive {
+        layer: PaintLayer::Base,
+        origin: Point::new(PhysicalPx(260.0), PhysicalPx(90.0)),
+        clip,
+        text: "Wallpaper Cache SLA".to_string(),
+        font_role: FontRole::UiSemibold,
+        logical_font_size: LogicalPx(14.0),
+        color: Color::WHITE,
+        max_logical_width: None,
+        ellipsis: false,
+    });
+    batches.compile(&glass_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
+    assert!(batches.last_text_shape_ms.is_finite() && batches.last_text_shape_ms >= 0.0);
+
+    let _cold = execute_passes_on_rtv(
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &glass_scene, &batches, w, h,
+    )
+    .expect("wp cold");
+    assert_eq!(backdrop_cache.wallpaper_decode_count(), 1);
+    assert_eq!(backdrop_cache.recompute_count(), 1);
+
+    let dc_steady = execute_passes_on_rtv(
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &glass_scene, &batches, w, h,
+    )
+    .expect("wp steady");
+    assert_eq!(dc_steady, 3, "Custom wallpaper steady frame must be strictly 3 DrawCalls");
+    assert_eq!(backdrop_cache.wallpaper_decode_count(), 1);
+
+    // 变更模糊半径但 wallpaper_key 不变：重模糊 1 次，WIC 解码次数保持 1（零重复解码）
+    if let Some(ref mut b) = glass_scene.backdrop {
+        b.blur_radius_px = 18.0;
+    }
+    let _reblur = execute_passes_on_rtv(
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &glass_scene, &batches, w, h,
+    )
+    .expect("wp reblur");
+    assert_eq!(backdrop_cache.recompute_count(), 2);
+    assert_eq!(backdrop_cache.wallpaper_decode_count(), 1);
+
+    // 损坏壁纸字节静默回落三层山脊着色器（不报错，渲染像素与无壁纸默认场景一致）
+    let default_scene = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(SceneBackdrop::default()),
+        ..Default::default()
+    };
+    let corrupt_scene = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(
+            SceneBackdrop::default()
+                .with_wallpaper(999, Some(std::sync::Arc::from(&b"corrupt-img"[..]))),
+        ),
+        ..Default::default()
+    };
+    let default_px = render_headless_rgba8(&default_scene, 240, 160, scale, true).expect("default");
+    let fallback_px =
+        render_headless_rgba8(&corrupt_scene, 240, 160, scale, true).expect("corrupt fallback");
+    assert_eq!(fallback_px, default_px, "Corrupt wallpaper must silently fall back to scenic ridge shader");
 }
