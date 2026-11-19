@@ -82,10 +82,10 @@ impl AgentAppState {
             LogicalPx((self.last_viewport.width.0 - 210.0).max(40.0)),
             LogicalPx(26.0),
         );
+        self.last_scale_factor = ctx.scale_factor;
         let origin_phys = ctx
-            .pointer_pos
-            .unwrap_or(fallback)
-            .to_physical(self.last_scale_factor);
+            .pointer_pos_physical()
+            .unwrap_or_else(|| fallback.to_physical(ctx.scale_factor));
 
         if tag >= ACT_SELECT_TURN_BASE {
             let idx = (tag - ACT_SELECT_TURN_BASE) as usize;

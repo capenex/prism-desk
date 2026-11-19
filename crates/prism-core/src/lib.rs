@@ -284,6 +284,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
 
         let build_start = Instant::now();
         let mut sink = AppCommandSink::default();
+        ui_ctx.scale_factor = scale_factor;
 
         let interaction_res = interaction.process_events(
             events,

@@ -2,7 +2,7 @@
 
 use crate::theme::{ThemeId, ThemePalette};
 use crate::virtual_list_index::VariableHeightIndex;
-use prism_math::{LogicalPx, Point, Spring, SpringConfig};
+use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Spring, SpringConfig};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -233,6 +233,7 @@ pub struct UiContext {
     pub hovered_widget: Option<WidgetId>,
     pub captured_widget: Option<WidgetId>,
     pub pointer_pos: Option<Point<LogicalPx>>,
+    pub scale_factor: ScaleFactor,
     pub inspector_open: bool,
     pub win10_corner_simulation: bool,
 }
@@ -262,9 +263,15 @@ impl UiContext {
             hovered_widget: None,
             captured_widget: None,
             pointer_pos: None,
+            scale_factor: ScaleFactor::new(1.0),
             inspector_open: false,
             win10_corner_simulation: false,
         }
+    }
+
+    /// 返回当前指针的实时物理像素坐标（始终跟随当前窗口真实 DPI，避免首帧未触发 Resized 时坐标按 1.0 缩放偏移）
+    pub fn pointer_pos_physical(&self) -> Option<Point<PhysicalPx>> {
+        self.pointer_pos.map(|pt| pt.to_physical(self.scale_factor))
     }
 
     pub fn is_focused(&self, id: WidgetId) -> bool {

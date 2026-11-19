@@ -227,6 +227,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
     out_path: &std::path::Path,
 ) -> Result<(), String> {
     let vp = Size::new(PhysicalPx(width as f32), PhysicalPx(height as f32));
+    ctx.scale_factor = scale;
     let backdrop = app.backdrop(ctx);
     let click_pulse = app.click_pulse(ctx);
     let metrics = EngineFrameMetrics {
