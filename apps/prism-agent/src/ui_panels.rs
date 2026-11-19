@@ -1,5 +1,6 @@
 //! 无缝左右侧栏（全面复用 `prism_kit::recipes` 控件与 `prism_kit::syntax` 语法高亮）
 
+use crate::animator::INSPECTOR_EXPANDED_WIDTH;
 use crate::state::{
     AgentAppState, RightTab, ACT_ATTACH_SELECTED, ACT_COPY_PREVIEW, ACT_FILE_ROW_BASE,
     ACT_PRESET_CHECK, ACT_PRESET_PE, ACT_PRESET_SCAN, ACT_REFRESH_FILES, ACT_RIGHT_TAB_PREVIEW,
@@ -10,7 +11,6 @@ use prism_kit::recipes::{
     ghost_button, search_input, secondary_button, segmented_tabs, sidebar_file_row_with_hover,
     TabItem,
 };
-use prism_kit::syntax::highlight_numbered_preview;
 use prism_kit::theme::DesignTheme;
 use prism_math::Color;
 
@@ -153,17 +153,24 @@ pub fn build_right_inspector(
         RightTab::Steps => build_steps_tab(state, theme),
     };
 
-    col()
-        .width(panel_width)
+    // 零重排滑动裁剪抽屉：内层锁定 INSPECTOR_EXPANDED_WIDTH 不收缩，外层随动画宽度流畅 clip 滑入滑出
+    let inner = col()
+        .width(INSPECTOR_EXPANDED_WIDTH)
         .flex_shrink(0.0)
         .min_height(0.0)
         .padding_all(12.0)
         .gap(10.0)
+        .child(seg_tabs)
+        .child(content);
+
+    row()
+        .width(panel_width)
+        .flex_shrink(0.0)
+        .min_height(0.0)
         .bg(theme.semantic.inspector_bg)
         .backdrop_glass(theme.surface.glass_strength)
         .clip()
-        .child(seg_tabs)
-        .child(content)
+        .child(inner)
 }
 
 fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> Div {
@@ -190,12 +197,6 @@ fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme
                 .child(Text::new("UTF-8").size(11.0).mono().color(s.text_muted)),
         );
 
-    let spans = highlight_numbered_preview(
-        state.selected_preview.as_str(),
-        state.selected_file.as_deref(),
-        &theme.syntax,
-        s.text_muted,
-    );
     let code_box = col()
         .flex_grow(1.0)
         .min_width(0.0)
@@ -207,7 +208,7 @@ fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme
         .border(1.0, s.code_border)
         .shadow(18.0, 6.0, s.bubble_shadow)
         .clip()
-        .child(Text::spans(spans).size(11.0).mono().color(s.code_fg).wrap());
+        .child(Text::spans(state.preview_spans().to_vec()).size(11.0).mono().color(s.code_fg).wrap());
 
     let actions = row()
         .flex_shrink(0.0)

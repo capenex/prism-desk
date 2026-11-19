@@ -25,9 +25,23 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wndproc::{
     apply_cursor_icon, drain_events, has_queued_events, invoke_frame_runner, prism_wnd_proc,
-    refresh_passthrough, with_state, with_state_mut, WindowSharedState, LIVE_FRAME_RUNNER,
-    TIMER_ID_ANIMATION_PUMP, TIMER_ID_CARET_BLINK, WIN_STATE,
+    refresh_passthrough, with_state_mut, WindowSharedState, LIVE_FRAME_RUNNER,
+    TIMER_ID_CARET_BLINK, WIN_STATE,
 };
+
+/// 仅当事件队列为空且上层调度处于 `SleepUntilEvent` 时才阻塞在 `WaitMessage()`（0.000% 空闲 CPU）；
+/// 动效进行中（`ContinueAnimation`）严禁阻塞在 `WaitMessage()` 或依赖 15.6ms `WM_TIMER`，
+/// 直接排空输入后由 DXGI `Present(1, 0)` 锁步显示器原生 VSync（60/120/144Hz 满帧）。
+#[inline]
+pub(crate) fn should_wait_for_message(has_queued: bool, schedule: FrameSchedule) -> bool {
+    !has_queued && schedule == FrameSchedule::SleepUntilEvent
+}
+
+/// 当存在待处理输入事件或处于 `ContinueAnimation` 时立刻驱动下一帧渲染（VSync 硬件节拍）。
+#[inline]
+pub(crate) fn should_drive_frame(has_queued: bool, schedule: FrameSchedule) -> bool {
+    has_queued || schedule == FrameSchedule::ContinueAnimation
+}
 
 static CRASH_HOOK_INIT: Once = Once::new();
 
@@ -253,7 +267,6 @@ where
                 tracking_mouse_leave: false,
                 passthrough_active: false,
                 caret_timer_active: false,
-                anim_timer_active: false,
                 ime_caret_rect: None,
                 in_sizemove: false,
                 pending_high_surrogate: None,
@@ -293,11 +306,8 @@ where
         }
 
         let has_queued = has_queued_events();
-        let anim_timer_on = with_state(|s| s.anim_timer_active).unwrap_or(false);
-        // 静止时零定时器休眠（0.000% CPU）；动效泵激活时由 ~8ms (120Hz) WM_TIMER 精准唤醒，同样无忙等空转！
-        let can_wait = !has_queued
-            && (last_schedule == FrameSchedule::SleepUntilEvent || anim_timer_on);
-        if can_wait {
+        // 静止时零定时器休眠（0.000% CPU）；动效进行中不走 WM_TIMER，直走 DXGI Present(1,0) 原生 VSync 锁步！
+        if should_wait_for_message(has_queued, last_schedule) {
             unsafe {
                 let mut probe = MSG::default();
                 if !PeekMessageW(&mut probe, None, 0, 0, PM_NOREMOVE).as_bool() {
@@ -322,9 +332,7 @@ where
             break;
         }
 
-        let need_fallback_tick = last_schedule == FrameSchedule::ContinueAnimation
-            && !with_state(|s| s.anim_timer_active).unwrap_or(false);
-        if has_queued_events() || need_fallback_tick {
+        if should_drive_frame(has_queued_events(), last_schedule) {
             if let Some(sched) = invoke_frame_runner(hwnd) {
                 last_schedule = sched;
                 if last_schedule == FrameSchedule::Exit {
@@ -387,8 +395,6 @@ pub(crate) fn apply_frame_output(hwnd: HWND, output: &FrameOutput) {
     let mut cursor_to_apply: Option<CursorIcon> = None;
     let mut caret_sync: Option<(Rect<LogicalPx>, ScaleFactor, bool)> = None;
     let mut kill_caret_timer = false;
-    let mut start_anim_timer = false;
-    let mut kill_anim_timer = false;
     let mut passthrough_snapshot: Option<(ScaleFactor, HitTestRegions, bool)> = None;
 
     let _ = with_state_mut(|state| {
@@ -406,14 +412,6 @@ pub(crate) fn apply_frame_output(hwnd: HWND, output: &FrameOutput) {
         } else if state.caret_timer_active {
             state.caret_timer_active = false;
             kill_caret_timer = true;
-        }
-
-        let want_anim = output.schedule == FrameSchedule::ContinueAnimation;
-        if want_anim && !state.anim_timer_active {
-            start_anim_timer = true;
-        } else if !want_anim && state.anim_timer_active {
-            state.anim_timer_active = false;
-            kill_anim_timer = true;
         }
 
         passthrough_snapshot = Some((
@@ -437,17 +435,6 @@ pub(crate) fn apply_frame_output(hwnd: HWND, output: &FrameOutput) {
     } else if kill_caret_timer {
         unsafe {
             let _ = KillTimer(Some(hwnd), TIMER_ID_CARET_BLINK);
-        }
-    }
-
-    if start_anim_timer {
-        let timer_ok = unsafe { SetTimer(Some(hwnd), TIMER_ID_ANIMATION_PUMP, 8, None) } != 0;
-        if timer_ok {
-            let _ = with_state_mut(|state| state.anim_timer_active = true);
-        }
-    } else if kill_anim_timer {
-        unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_ID_ANIMATION_PUMP);
         }
     }
 

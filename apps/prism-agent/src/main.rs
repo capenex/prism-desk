@@ -470,4 +470,26 @@ mod tests {
         assert!(html.contains("&lt;file&gt;"));
         assert!(html.contains("1 &lt; 2"));
     }
+
+    #[test]
+    fn inspector_drawer_pins_inner_width_and_caches_preview_spans() {
+        let mut state = AgentAppState::new();
+        let initial_spans = state.preview_spans().to_vec();
+        assert!(!initial_spans.is_empty());
+        let ctx = UiContext::new(state.preferred_theme_id());
+        let drawer = crate::ui_panels::build_right_inspector(&state, &ctx, state.active_theme(), 84.0);
+        assert!(drawer.clip_children);
+        assert_eq!(drawer.layout.width, Some(prism_math::LogicalPx(84.0)));
+        let Some(Element::Div(inner)) = drawer.children.first() else {
+            panic!("inspector drawer must wrap a fixed-width inner column");
+        };
+        assert_eq!(
+            inner.layout.width,
+            Some(prism_math::LogicalPx(crate::animator::INSPECTOR_EXPANDED_WIDTH))
+        );
+        assert_eq!(inner.layout.flex_shrink, 0.0);
+
+        state.apply_theme_cli(Some(StylePreset::KyotoPaper), None, None, false, false);
+        assert_ne!(state.preview_spans(), initial_spans.as_slice());
+    }
 }

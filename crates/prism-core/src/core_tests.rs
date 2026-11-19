@@ -600,3 +600,16 @@ fn variable_height_virtual_list_measures_backfills_scrolls_and_invalidates_on_wi
         "visible row 0 must be re-measured at the new width"
     );
 }
+
+#[test]
+fn wakeup_first_frame_dt_is_clamped_to_prevent_spring_jump() {
+    // 从静止休眠 5 秒后唤醒的首帧（was_animating = false），dt 必须夹紧到 <= 0.012s（精确 0.008s）
+    let first_dt = compute_frame_dt_secs(5.0, false);
+    assert!(first_dt <= 0.012 && (first_dt - 0.008).abs() < 1e-6);
+    assert!((compute_frame_dt_secs(0.004, false) - 0.004).abs() < 1e-6);
+    assert!((compute_frame_dt_secs(0.0, false) - 0.0005).abs() < 1e-6);
+
+    // 连续动画帧（was_animating = true）正常透传 60Hz/120Hz 帧间隔并在 0.05s 封顶
+    assert!((compute_frame_dt_secs(0.0166, true) - 0.0166).abs() < 1e-6);
+    assert!((compute_frame_dt_secs(0.25, true) - 0.05).abs() < 1e-6);
+}

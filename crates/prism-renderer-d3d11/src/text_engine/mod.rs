@@ -8,6 +8,8 @@ mod raster;
 mod types;
 
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod tests;
 
 pub use types::{FontRole, RichTextSpan, TextSpanStyle};
@@ -17,10 +19,11 @@ use self::font_fallback::resolve_system_fonts;
 use self::glyph_cache::{collect_runs_from_layout, GrayscaleGlyphCache};
 use self::layout::LayoutCache;
 use self::raster::OffscreenRasterizer;
-use self::types::compute_text_cache_key;
+use self::types::{compute_rich_text_cache_key, compute_text_cache_key};
 use crate::atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 use crate::stage1_contract::PositionedGlyph;
 use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
+use std::collections::HashMap;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext;
 use windows::Win32::Graphics::DirectWrite::{
@@ -28,12 +31,18 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED,
 };
 
+const MAX_SHAPED_RUN_CACHE_ENTRIES: usize = 2048;
+
 pub struct DirectWriteTextEngine {
     dwrite_factory2: Option<IDWriteFactory2>,
     dwrite_factory4: Option<IDWriteFactory4>,
     layout: LayoutCache,
     raster: OffscreenRasterizer,
     glyph_cache: GrayscaleGlyphCache,
+    shaped_run_cache: HashMap<u64, Vec<PositionedGlyph>>,
+    shaped_cache_generation: u64,
+    shaped_cache_hits: u64,
+    shaped_cache_misses: u64,
 
     pub ui_latin_family: String,
     pub ui_cjk_family: String,
@@ -61,11 +70,55 @@ impl DirectWriteTextEngine {
             layout,
             raster,
             glyph_cache,
+            shaped_run_cache: HashMap::with_capacity(512),
+            shaped_cache_generation: 0,
+            shaped_cache_hits: 0,
+            shaped_cache_misses: 0,
             ui_latin_family: fonts.ui_latin_family,
             ui_cjk_family: fonts.ui_cjk_family,
             mono_family: fonts.mono_family,
             emoji_family: fonts.emoji_family,
         })
+    }
+
+    /// 显式清空热路径排版缓存（供设备丢失/后端切换重建新 Atlas 时调用）
+    pub fn invalidate_shaped_cache(&mut self) {
+        self.shaped_run_cache.clear();
+        self.shaped_cache_generation = 0;
+    }
+
+    /// 查询热路径排版缓存命中统计 `(hits, misses, entries)`
+    pub fn shaped_cache_stats(&self) -> (u64, u64, usize) {
+        (
+            self.shaped_cache_hits,
+            self.shaped_cache_misses,
+            self.shaped_run_cache.len(),
+        )
+    }
+
+    fn sync_shaped_cache_generation(&mut self, atlas_gen: u64) {
+        if self.shaped_cache_generation != atlas_gen {
+            self.shaped_run_cache.clear();
+            self.shaped_cache_generation = atlas_gen;
+        }
+    }
+
+    fn push_shifted_glyphs(
+        rel_glyphs: &[PositionedGlyph],
+        origin: Point<PhysicalPx>,
+        out_glyphs: &mut Vec<PositionedGlyph>,
+    ) {
+        let dx = origin.x.0.round();
+        let dy = origin.y.0.round();
+        out_glyphs.reserve(rel_glyphs.len());
+        for g in rel_glyphs {
+            let mut shifted = *g;
+            shifted.dst_ltrb[0] += dx;
+            shifted.dst_ltrb[1] += dy;
+            shifted.dst_ltrb[2] += dx;
+            shifted.dst_ltrb[3] += dy;
+            out_glyphs.push(shifted);
+        }
     }
 
     pub fn resolved_font_summary(&self) -> String {
@@ -231,13 +284,38 @@ impl DirectWriteTextEngine {
         let phys_font_tenths =
             ((logical_font_size.0 * scale.0 * 10.0).round() as u32).clamp(60, u16::MAX as u32);
         let max_phys_w = max_logical_width
-            .map(|w| (w.0 * scale.0).round().max(4.0))
+            .map(|w| (w.0 * scale.0).round().clamp(4.0, 65_536.0))
             .unwrap_or(65_536.0);
 
+        self.sync_shaped_cache_generation(atlas.generation());
+        let key = compute_text_cache_key(text, role, phys_font_tenths, max_phys_w as u32, ellipsis);
+        if let Some(cached) = self.shaped_run_cache.get(&key) {
+            self.shaped_cache_hits = self.shaped_cache_hits.saturating_add(1);
+            Self::push_shifted_glyphs(cached, origin, out_glyphs);
+            return Ok(());
+        }
+
+        self.shaped_cache_misses = self.shaped_cache_misses.saturating_add(1);
         let layout = self
             .layout
             .build_layout(text, role, phys_font_tenths, max_phys_w, ellipsis)?;
-        self.emit_layout_glyphs(d3d_context, atlas, frame_id, &layout, origin, out_glyphs)
+        let mut rel_glyphs = Vec::with_capacity(text.len().min(256));
+        self.emit_layout_glyphs(
+            d3d_context,
+            atlas,
+            frame_id,
+            &layout,
+            Point::new(PhysicalPx(0.0), PhysicalPx(0.0)),
+            &mut rel_glyphs,
+        )?;
+        Self::push_shifted_glyphs(&rel_glyphs, origin, out_glyphs);
+        if !atlas.is_overflowed() {
+            if self.shaped_run_cache.len() >= MAX_SHAPED_RUN_CACHE_ENTRIES {
+                self.shaped_run_cache.clear();
+            }
+            self.shaped_run_cache.insert(key, rel_glyphs);
+        }
+        Ok(())
     }
 
     /// 段内富文本逐字形排版、颜色透传与彩色 Emoji 拆解缓存入口（0 额外 DrawCall）
@@ -264,13 +342,45 @@ impl DirectWriteTextEngine {
         let phys_font_tenths =
             ((logical_font_size.0 * scale.0 * 10.0).round() as u32).clamp(60, u16::MAX as u32);
         let max_phys_w = max_logical_width
-            .map(|w| (w.0 * scale.0).round().max(4.0))
+            .map(|w| (w.0 * scale.0).round().clamp(4.0, 65_536.0))
             .unwrap_or(65_536.0);
 
+        self.sync_shaped_cache_generation(atlas.generation());
+        let key = compute_rich_text_cache_key(
+            spans,
+            base_role,
+            phys_font_tenths,
+            max_phys_w as u32,
+            ellipsis,
+        );
+        if let Some(cached) = self.shaped_run_cache.get(&key) {
+            self.shaped_cache_hits = self.shaped_cache_hits.saturating_add(1);
+            Self::push_shifted_glyphs(cached, origin, out_glyphs);
+            return Ok(());
+        }
+
+        self.shaped_cache_misses = self.shaped_cache_misses.saturating_add(1);
         let layout = self
             .layout
             .build_rich_layout(spans, base_role, phys_font_tenths, max_phys_w, ellipsis)?;
-        self.emit_layout_glyphs(d3d_context, atlas, frame_id, &layout, origin, out_glyphs)
+        let cap: usize = spans.iter().map(|s| s.text.len()).sum::<usize>().min(512);
+        let mut rel_glyphs = Vec::with_capacity(cap);
+        self.emit_layout_glyphs(
+            d3d_context,
+            atlas,
+            frame_id,
+            &layout,
+            Point::new(PhysicalPx(0.0), PhysicalPx(0.0)),
+            &mut rel_glyphs,
+        )?;
+        Self::push_shifted_glyphs(&rel_glyphs, origin, out_glyphs);
+        if !atlas.is_overflowed() {
+            if self.shaped_run_cache.len() >= MAX_SHAPED_RUN_CACHE_ENTRIES {
+                self.shaped_run_cache.clear();
+            }
+            self.shaped_run_cache.insert(key, rel_glyphs);
+        }
+        Ok(())
     }
 
     fn emit_layout_glyphs(

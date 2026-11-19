@@ -411,6 +411,14 @@ pub(crate) fn compute_rich_text_cache_key(
     (base_role, phys_font_tenths, max_w, ellipsis, spans.len()).hash(&mut hasher);
     for span in spans {
         (&span.text, span.style.bold, span.style.italic, span.style.mono).hash(&mut hasher);
+        match span.style.color {
+            Some(c) => {
+                1u8.hash(&mut hasher);
+                let norm = |v: f32| if v == 0.0 { 0u32 } else { v.to_bits() };
+                (norm(c.r), norm(c.g), norm(c.b), norm(c.a)).hash(&mut hasher);
+            }
+            None => 0u8.hash(&mut hasher),
+        }
     }
     sanitize_bitmap_atlas_key(hasher.finish())
 }

@@ -32,6 +32,7 @@ pub struct GlyphTextureAtlas {
     allocated_pixels: u64,
     entries: HashMap<u64, AtlasEntry>,
     overflowed: bool,
+    generation: u64,
 }
 
 impl GlyphTextureAtlas {
@@ -91,7 +92,18 @@ impl GlyphTextureAtlas {
             allocated_pixels: 0,
             entries: HashMap::with_capacity(2048),
             overflowed: false,
+            generation: 1,
         })
+    }
+
+    #[inline]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    #[inline]
+    pub fn is_overflowed(&self) -> bool {
+        self.overflowed
     }
 
     pub fn get(&mut self, key: u64, frame_id: u64) -> Option<AtlasEntry> {
@@ -111,9 +123,10 @@ impl GlyphTextureAtlas {
         self.overflowed = false;
     }
 
-    /// 帧边界安全清空图集分配器并将底层 GPU 纹理清零，消除旧代残余纹素与跨代 UV 污染
+    /// 帧边界安全清空图集分配器并将底层 GPU 纹理清零，同时递增代际号使上游排版 UV 缓存自动失效
     pub fn clear_all_gpu(&mut self, context: &ID3D11DeviceContext) {
         self.clear_all();
+        self.generation = self.generation.wrapping_add(1);
         if let Some(rtv) = &self.rtv {
             unsafe {
                 context.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 0.0]);

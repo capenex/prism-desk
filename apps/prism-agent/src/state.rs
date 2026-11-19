@@ -8,20 +8,39 @@ use crate::animator::AgentAnimator;
 pub use crate::state_seed::*;
 use prism_core::{
     AppCommandSink, AppEvent, DispatchedAction, KeyCode, SceneBackdrop, SystemAction,
-    TextInputState, ThemeId, ThemeTransitionSpec, UiContext, WakeHandle, WidgetId, WindowCommand,
+    TextInputState, TextSpan, ThemeId, ThemeTransitionSpec, UiContext, WakeHandle, WidgetId,
+    WindowCommand,
 };
 use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput, ModalMotion, ModalSpec, MODAL_SPRING};
 use prism_kit::motion::ThemeEngine;
 use prism_kit::recipes::AppearanceEvent;
+use prism_kit::syntax::highlight_numbered_preview;
 use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset};
 use prism_kit::toast::toast_widget_id;
 use prism_kit::{ToastKind, ToastQueue};
 use prism_math::{LogicalPx, Point, ScaleFactor, Size, Spring};
 use prism_webview_bridge::EphemeralWindowReaper;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 const PREVIEW_MAX_LINES: usize = 34;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreviewSpansCacheKey {
+    file: Option<String>,
+    content_len: usize,
+    content_hash: u64,
+    preset: StylePreset,
+}
+
+impl PreviewSpansCacheKey {
+    fn compute(file: Option<&str>, content: &str, preset: StylePreset) -> Self {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        content.hash(&mut h);
+        Self { file: file.map(str::to_string), content_len: content.len(), content_hash: h.finish(), preset }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RightTab {
@@ -35,6 +54,8 @@ pub struct AgentAppState {
     pub all_files: Vec<WorkspaceFile>,
     pub selected_file: Option<String>,
     pub selected_preview: String,
+    cached_preview_spans: Vec<TextSpan>,
+    preview_spans_key: Option<PreviewSpansCacheKey>,
     pub attached_file: Option<String>,
     pub turns: Vec<ChatTurn>,
     pub page_from_end: usize,
@@ -82,8 +103,9 @@ impl AgentAppState {
         let last_duration_ms = turns.last().map(|t| t.duration_ms).unwrap_or(34);
         let default_preset = StylePreset::Liuli { palette: LiuliPalette::TwilightInk, tier: GlassTier::Balanced };
 
-        Self {
+        let mut state = Self {
             workspace_root, workspace_name, all_files, selected_file, selected_preview,
+            cached_preview_spans: Vec::new(), preview_spans_key: None,
             attached_file: None, turns, page_from_end: 0, next_turn_id,
             is_running: false, active_turn_id: None, total_tokens, last_duration_ms,
             right_panel_open: true, right_tab: RightTab::Preview,
@@ -95,8 +117,23 @@ impl AgentAppState {
             last_scale_factor: ScaleFactor::new(1.0),
             worker_tx, worker_rx, wake_handle: None,
             reaper: EphemeralWindowReaper::default(), toasts: ToastQueue::new(3),
-        }
+        };
+        state.refresh_preview_spans_cache();
+        state
     }
+
+    /// 仅当 `selected_file` / `selected_preview` 内容或当前主题 `preset` 变化时重新词法高亮，动画期间零解析零重分配
+    pub fn refresh_preview_spans_cache(&mut self) {
+        let key = PreviewSpansCacheKey::compute(self.selected_file.as_deref(), &self.selected_preview, self.theme_engine.preset());
+        if self.preview_spans_key.as_ref() == Some(&key) { return; }
+        let theme = self.theme_engine.theme();
+        self.cached_preview_spans = highlight_numbered_preview(
+            self.selected_preview.as_str(), self.selected_file.as_deref(), &theme.syntax, theme.semantic.text_muted,
+        );
+        self.preview_spans_key = Some(key);
+    }
+
+    pub fn preview_spans(&self) -> &[TextSpan] { &self.cached_preview_spans }
 
     pub fn apply_cli_overrides(&mut self, model: Option<String>, base_url: Option<String>) {
         if let Some(m) = model.filter(|s| !s.trim().is_empty()) { self.config.model = m.trim().to_string(); }
@@ -126,6 +163,7 @@ impl AgentAppState {
             self.popover_open = true;
             self.animator.snap_popover_open(true);
         }
+        self.refresh_preview_spans_cache();
     }
 
     pub fn preferred_theme_id(&self) -> ThemeId {
@@ -207,10 +245,12 @@ impl AgentAppState {
         while let Ok(msg) = self.worker_rx.try_recv() {
             match msg {
                 WorkerUpdate::ToolDone { turn_id, log } => {
+                    let mut preview_updated = false;
                     if let Some(turn) = self.turns.iter_mut().find(|t| t.id == turn_id) {
-                        if !log.output_preview.is_empty() { self.selected_preview = log.output_preview.clone(); }
+                        if !log.output_preview.is_empty() { self.selected_preview = log.output_preview.clone(); preview_updated = true; }
                         turn.tools.push(log);
                     }
+                    if preview_updated { self.refresh_preview_spans_cache(); }
                 }
                 WorkerUpdate::Finished { turn_id, reply, code, duration_ms, est_tokens, mode_label } => {
                     if let Some(turn) = self.turns.iter_mut().find(|t| t.id == turn_id) {
@@ -276,6 +316,7 @@ impl AgentAppState {
             if let Some(file) = self.filtered_files(ctx).get(idx).cloned() {
                 self.selected_preview = read_file_preview(&self.workspace_root, &file.rel_path, PREVIEW_MAX_LINES);
                 self.selected_file = Some(file.rel_path);
+                self.refresh_preview_spans_cache();
                 self.right_panel_open = true;
                 self.animator.set_inspector_open(true);
                 self.right_tab = RightTab::Preview;
@@ -294,6 +335,7 @@ impl AgentAppState {
                 | AppearanceEvent::TierChanged(_)
                 | AppearanceEvent::BlurChanged(_) => {
                     self.theme_engine.sync_ui_context(ctx);
+                    self.refresh_preview_spans_cache();
                     sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(!self.theme_engine.theme().is_light));
                 }
                 AppearanceEvent::ConsumedNoop => {}

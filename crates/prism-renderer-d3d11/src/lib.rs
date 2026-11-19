@@ -285,6 +285,7 @@ impl D3d11Renderer {
         self.gpu = new_gpu;
         self.swapchain = new_swapchain;
         self.atlas = new_atlas;
+        self.text_engine.invalidate_shaped_cache();
         self.backdrop_cache = new_backdrop_cache;
         self.transition_cache = new_transition_cache;
         Ok(())

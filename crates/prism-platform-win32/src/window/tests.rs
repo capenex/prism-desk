@@ -4,10 +4,11 @@ use super::dpi::{
 };
 use super::ime::decode_wm_char;
 use super::theme::{query_system_theme, SystemThemeInfo};
-use super::wndproc::{
-    drain_events, prism_wnd_proc, WindowSharedState, TIMER_ID_ANIMATION_PUMP, WIN_STATE,
+use super::wndproc::{drain_events, prism_wnd_proc, WindowSharedState, WIN_STATE};
+use super::{
+    apply_frame_output, install_crash_hook, should_drive_frame, should_wait_for_message,
+    FrameOutput,
 };
-use super::{apply_frame_output, install_crash_hook, FrameOutput};
 use crate::event::{CursorIcon, FrameSchedule, HitTestRegions, PlatformEvent, WindowEvent};
 use crate::hit_test::TIMER_ID_PASSTHROUGH_WATCH;
 use prism_math::{LogicalPx, PhysicalPx, Rect, ScaleFactor, Size};
@@ -165,7 +166,6 @@ fn wnd_proc_reentrancy_passthrough_resize_burst_and_surrogate_safety() {
                 tracking_mouse_leave: false,
                 passthrough_active: false,
                 caret_timer_active: false,
-                anim_timer_active: false,
                 ime_caret_rect: Some(Rect::<LogicalPx>::from_xywh(40.0, 120.0, 2.0, 20.0)),
                 in_sizemove: false,
                 pending_high_surrogate: None,
@@ -300,7 +300,6 @@ fn system_theme_query_change_detection_and_deduplication() {
                 tracking_mouse_leave: false,
                 passthrough_active: false,
                 caret_timer_active: false,
-                anim_timer_active: false,
                 ime_caret_rect: None,
                 in_sizemove: false,
                 pending_high_surrogate: None,
@@ -353,10 +352,24 @@ fn wm_char_surrogate_pair_and_control_filtering() {
 }
 
 #[test]
-fn on_demand_animation_pump_starts_on_continue_and_kills_timer_when_idle() {
+fn vsync_paced_animation_loop_skips_wait_message_and_sleeps_when_idle() {
+    // 1. 仅当事件队列为空且处于 SleepUntilEvent 时才调用 WaitMessage() 阻塞休眠（0.000% 空闲 CPU）
+    assert!(should_wait_for_message(false, FrameSchedule::SleepUntilEvent));
+    assert!(!should_wait_for_message(true, FrameSchedule::SleepUntilEvent));
+    assert!(!should_wait_for_message(false, FrameSchedule::ContinueAnimation));
+    assert!(!should_wait_for_message(true, FrameSchedule::ContinueAnimation));
+    assert!(!should_wait_for_message(false, FrameSchedule::Exit));
+
+    // 2. ContinueAnimation 期间无需 WM_TIMER 假唤醒，排空输入后立刻驱动下一帧交由 DXGI Present(1,0) VSync 锁步
+    assert!(should_drive_frame(false, FrameSchedule::ContinueAnimation));
+    assert!(should_drive_frame(true, FrameSchedule::ContinueAnimation));
+    assert!(should_drive_frame(true, FrameSchedule::SleepUntilEvent));
+    assert!(!should_drive_frame(false, FrameSchedule::SleepUntilEvent));
+
+    // 3. 验证 apply_frame_output 在 ContinueAnimation -> SleepUntilEvent 切换时不依赖任何动画 WM_TIMER 且无残留定时器消息
     unsafe {
         let hinstance = GetModuleHandleW(None).expect("GetModuleHandleW");
-        let cls: Vec<u16> = "PrismWin32AnimPumpTestClass\0".encode_utf16().collect();
+        let cls: Vec<u16> = "PrismWin32VsyncAnimTestClass\0".encode_utf16().collect();
         let wc = WNDCLASSEXW {
             cbSize: core::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(prism_wnd_proc),
@@ -379,7 +392,7 @@ fn on_demand_animation_pump_starts_on_continue_and_kills_timer_when_idle() {
             Some(hinstance.into()),
             None,
         )
-        .expect("CreateWindowExW anim pump window");
+        .expect("CreateWindowExW vsync anim window");
 
         WIN_STATE.with(|cell| {
             *cell.borrow_mut() = Some(WindowSharedState {
@@ -392,7 +405,6 @@ fn on_demand_animation_pump_starts_on_continue_and_kills_timer_when_idle() {
                 tracking_mouse_leave: false,
                 passthrough_active: false,
                 caret_timer_active: false,
-                anim_timer_active: false,
                 ime_caret_rect: None,
                 in_sizemove: false,
                 pending_high_surrogate: None,
@@ -400,39 +412,26 @@ fn on_demand_animation_pump_starts_on_continue_and_kills_timer_when_idle() {
             });
         });
 
-        // 1. ContinueAnimation -> 启动 ~8ms 动效泵定时器
         let anim_out = FrameOutput {
             schedule: FrameSchedule::ContinueAnimation,
             ..Default::default()
         };
         apply_frame_output(hwnd, &anim_out);
-        let active_after_start =
-            WIN_STATE.with(|c| c.borrow().as_ref().map(|s| s.anim_timer_active).unwrap_or(false));
-        assert!(active_after_start, "ContinueAnimation must activate TIMER_ID_ANIMATION_PUMP");
-
-        // 2. WM_TIMER(TIMER_ID_ANIMATION_PUMP) -> 精准投递 RedrawRequested
-        let _ = SendMessageW(
-            hwnd,
-            WM_TIMER,
-            Some(WPARAM(TIMER_ID_ANIMATION_PUMP)),
-            Some(LPARAM(0)),
-        );
-        let mut drained = Vec::new();
-        drain_events(&mut drained);
+        let mut msg = MSG::default();
         assert!(
-            matches!(drained.first(), Some(PlatformEvent::RedrawRequested)),
-            "Animation pump timer must enqueue RedrawRequested"
+            !PeekMessageW(&mut msg, Some(hwnd), WM_TIMER, WM_TIMER, PM_NOREMOVE).as_bool(),
+            "ContinueAnimation must NOT arm a low-precision WM_TIMER"
         );
 
-        // 3. SleepUntilEvent -> 立刻 KillTimer 彻底停泵，回归 0.000% 空闲 CPU
         let idle_out = FrameOutput {
             schedule: FrameSchedule::SleepUntilEvent,
             ..Default::default()
         };
         apply_frame_output(hwnd, &idle_out);
-        let active_after_stop =
-            WIN_STATE.with(|c| c.borrow().as_ref().map(|s| s.anim_timer_active).unwrap_or(true));
-        assert!(!active_after_stop, "SleepUntilEvent must immediately KillTimer and deactivate pump");
+        assert!(
+            !PeekMessageW(&mut msg, Some(hwnd), WM_TIMER, WM_TIMER, PM_NOREMOVE).as_bool(),
+            "SleepUntilEvent must leave zero pending WM_TIMER messages"
+        );
 
         WIN_STATE.with(|cell| {
             *cell.borrow_mut() = None;

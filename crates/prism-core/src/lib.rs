@@ -115,46 +115,28 @@ pub struct AppCommandSink {
 
 pub trait PrismApplication: 'static {
     fn on_init(&mut self, _ctx: &mut UiContext, _wake: WakeHandle) {}
-
-    fn on_event(
-        &mut self,
-        _event: &AppEvent,
-        _ctx: &mut UiContext,
-        _sink: &mut AppCommandSink,
-    ) {
-    }
-
-    fn on_actions(
-        &mut self,
-        actions: &[DispatchedAction],
-        ctx: &mut UiContext,
-        sink: &mut AppCommandSink,
-    );
-
+    fn on_event(&mut self, _event: &AppEvent, _ctx: &mut UiContext, _sink: &mut AppCommandSink) {}
+    fn on_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, sink: &mut AppCommandSink);
     fn on_tick(&mut self, _dt_secs: f32, _ctx: &mut UiContext, _sink: &mut AppCommandSink) {}
-
     fn view(&mut self, ctx: &mut UiContext, metrics: &EngineFrameMetrics) -> Element;
 
     /// 可选顶层弹出层叠加树列表（如 `overlay_at`、`modal_view`、`context_menu_view`、`tooltip_view`、`toast_stack_view`）。
     /// 每个元素作为独立全视口根节点布局，按顺序发射至 `PaintLayer::Overlay`（置于 Base 文本与图标之上），且命中优先级高于主视图树。
-    fn overlays(&mut self, _ctx: &mut UiContext, _metrics: &EngineFrameMetrics) -> Vec<Element> {
-        Vec::new()
-    }
-
+    fn overlays(&mut self, _ctx: &mut UiContext, _metrics: &EngineFrameMetrics) -> Vec<Element> { Vec::new() }
     /// 可选纯 GPU 氛围毛玻璃底图参数（返回 `Some(SceneBackdrop)` 后自动启用 13-tap 双程高斯模糊缓存与玻璃卡片采样）。
-    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
-        None
-    }
-
+    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> { None }
     /// 可选纯 GPU 径向波纹切主题转场参数（默认 `None` 时稳态 0 开销、0 额外 DrawCall）。
-    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> {
-        None
-    }
+    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> { None }
+    /// 按需唤醒硬件 VSync 动效帧：返回 `true` 时直走 DXGI `Present(1, 0)` 锁步推进；返回 `false` 立即 `WaitMessage` 休眠（0.000% 空闲 CPU）。
+    fn needs_animation_frame(&self) -> bool { false }
+}
 
-    /// 按需唤醒动效泵：返回 `true` 时平台层启动 ~8ms（~120Hz）动画定时器；返回 `false` 立即 `KillTimer` 停泵（0.000% 空闲 CPU）。
-    fn needs_animation_frame(&self) -> bool {
-        false
-    }
+/// 计算单帧物理时间步长：从静止休眠唤醒首帧（`!was_animating`）夹紧上限至 `0.008s`（`<= 0.012s`），
+/// 防止静止数秒后点击按钮首帧吃到 `0.050s` 造成弹簧/波纹瞬跳；连续动画帧按 `[0.0005, 0.05]` 平滑推进。
+#[inline]
+pub(crate) fn compute_frame_dt_secs(raw_dt_secs: f32, was_animating: bool) -> f32 {
+    let max_dt = if was_animating { 0.05 } else { 0.008 };
+    raw_dt_secs.clamp(0.0005, max_dt)
 }
 
 /// 启动 Prism-Desk 自研轻量 GPU 桌面应用主循环
@@ -175,10 +157,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
 
     let mut viewport_phys = Size::new(PhysicalPx(1200.0), PhysicalPx(780.0));
     let mut scale_factor = ScaleFactor::default();
-    let mut is_maximized = false;
-    let mut is_minimized = false;
-    let mut initialized = false;
-    let mut telemetry_primed = false;
+    let (mut is_maximized, mut is_minimized, mut initialized, mut telemetry_primed) =
+        (false, false, false, false);
+    let mut was_animating = false;
     let mut last_tick = Instant::now();
     let mut metrics = EngineFrameMetrics::default();
 
@@ -278,6 +259,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
                 &mut min_sink.system_actions,
                 &mut io_feedback,
             );
+            was_animating = false;
             frame_out.commands = min_sink.window_commands;
             frame_out.schedule = FrameSchedule::SleepUntilEvent;
             return frame_out;
@@ -287,9 +269,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             return frame_out;
         };
 
-        // 2. 测量帧时间步进，驱动二阶弹簧物理与输入命中系统
+        // 2. 测量帧时间步进：从静止休眠唤醒首帧夹紧 dt <= 0.008s 防止弹簧瞬跳
         let now = Instant::now();
-        let dt_secs = now.duration_since(last_tick).as_secs_f32().clamp(0.0005, 0.05);
+        let dt_secs = compute_frame_dt_secs(now.duration_since(last_tick).as_secs_f32(), was_animating);
         last_tick = now;
 
         let build_start = Instant::now();
@@ -435,6 +417,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             || app.needs_animation_frame()
             || sink.force_continuous_tick
             || needs_initial_telemetry_paint;
+        was_animating = keep_animating;
         frame_out.schedule = if keep_animating {
             FrameSchedule::ContinueAnimation
         } else {
