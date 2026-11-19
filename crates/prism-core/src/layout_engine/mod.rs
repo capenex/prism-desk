@@ -420,7 +420,7 @@ impl LayoutPipeline {
             return;
         };
         let origin = Point::new(logical_rect.x, logical_rect.y);
-        for (child_el, child_node) in div.children.iter().zip(child_nodes.into_iter()) {
+        for (child_el, child_node) in div.children.iter().zip(child_nodes) {
             self.emit_element_recursive(
                 child_el,
                 child_node,
