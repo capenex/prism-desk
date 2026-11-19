@@ -4,14 +4,27 @@
 pub mod context_menu;
 pub mod inline_md;
 pub mod modal;
+pub mod motion;
+pub mod recipes;
+pub mod syntax;
 pub mod text_edit;
+pub mod theme;
 pub mod toast;
 pub mod tooltip;
 
 pub use context_menu::{MenuEntry, MenuNav};
 pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
 pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
+pub use motion::{SpringValue, ThemeEngine, ThemeRippleState, RIPPLE_DURATION_SECS};
+pub use syntax::{
+    highlight_code_block, highlight_code_block_by_hint, highlight_code_line,
+    highlight_numbered_preview, CodeLang,
+};
 pub use text_edit::{hit_test_char_index, EditKind, TextEditState, UndoStack};
+pub use theme::{
+    DesignTheme, GlassTier, LiuliPalette, MetricsTokens, SemanticTokens, StylePreset,
+    SurfaceTokens, SyntaxTokens, BLUR_PRESETS_PX, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+};
 pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
 pub use tooltip::{Placement, TooltipStyle};
 

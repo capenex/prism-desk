@@ -1,0 +1,374 @@
+//! 纯 GPU 按需动效与主题托管引擎（二阶临界阻尼弹簧 + 460ms HLSL 径向波纹 + `ThemeEngine`）
+
+use crate::theme::{
+    DesignTheme, GlassTier, LiuliPalette, StylePreset, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+};
+use prism_core::{SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
+use prism_math::{Color, PhysicalPx, Point};
+
+/// HLSL 径向波纹切主题总时长（秒）
+pub const RIPPLE_DURATION_SECS: f32 = 0.46;
+
+/// 二阶临界阻尼弹簧（支持中途变目标平滑继承速度，收敛后精确停泵零开销）
+#[derive(Debug, Clone, Copy)]
+pub struct SpringValue {
+    position: f32,
+    velocity: f32,
+    target: f32,
+    stiffness: f32,
+    damping: f32,
+    rest_eps: f32,
+    rest_vel: f32,
+    settled: bool,
+}
+
+impl SpringValue {
+    pub const fn new(
+        initial: f32,
+        stiffness: f32,
+        damping: f32,
+        rest_eps: f32,
+        rest_vel: f32,
+    ) -> Self {
+        Self {
+            position: initial,
+            velocity: 0.0,
+            target: initial,
+            stiffness,
+            damping,
+            rest_eps,
+            rest_vel,
+            settled: true,
+        }
+    }
+
+    /// 侧栏展开/收起常用阻尼参数
+    pub const fn panel(initial: f32) -> Self {
+        Self::new(initial, 320.0, 35.8, 0.35, 1.5)
+    }
+
+    /// 浮窗出现/隐退常用快响应阻尼参数
+    pub const fn popover(initial: f32) -> Self {
+        Self::new(initial, 420.0, 41.0, 0.003, 0.015)
+    }
+
+    /// 新消息气泡上浮入场常用阻尼参数
+    pub const fn entrance(initial: f32) -> Self {
+        Self::new(initial, 300.0, 34.6, 0.2, 1.0)
+    }
+
+    #[inline]
+    pub const fn value(&self) -> f32 {
+        self.position
+    }
+
+    #[inline]
+    pub const fn target(&self) -> f32 {
+        self.target
+    }
+
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        !self.settled
+    }
+
+    pub fn set_target(&mut self, next: f32) {
+        if (self.target - next).abs() > 1e-5 || (self.position - next).abs() > self.rest_eps {
+            self.target = next;
+            self.settled = false;
+        }
+    }
+
+    pub fn snap_to(&mut self, value: f32) {
+        self.position = value;
+        self.target = value;
+        self.velocity = 0.0;
+        self.settled = true;
+    }
+
+    /// 瞬移至 `start` 并以临界阻尼滑向 `target`
+    pub fn pulse_from(&mut self, start: f32, target: f32) {
+        self.position = start;
+        self.target = target;
+        self.velocity = 0.0;
+        self.settled = (start - target).abs() <= self.rest_eps;
+    }
+
+    /// 固定最大 2ms 子步半隐式欧拉积分，返回是否仍在运动
+    pub fn advance(&mut self, dt_secs: f32) -> bool {
+        if self.settled {
+            return false;
+        }
+        let mut rem = dt_secs.clamp(0.0, 0.05);
+        while rem > 1e-6 {
+            let step = rem.min(0.002);
+            let accel =
+                -self.stiffness * (self.position - self.target) - self.damping * self.velocity;
+            self.velocity += accel * step;
+            self.position += self.velocity * step;
+            rem -= step;
+        }
+        if (self.position - self.target).abs() <= self.rest_eps
+            && self.velocity.abs() <= self.rest_vel
+        {
+            self.position = self.target;
+            self.velocity = 0.0;
+            self.settled = true;
+            return false;
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RipplePhase {
+    Idle,
+    JustTriggered,
+    CaptureFrame,
+    Running,
+}
+
+/// 纯 GPU HLSL 径向波纹切主题状态机（460ms 丝滑扩散，结束自动返回 `None` 零开销）
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeRippleState {
+    phase: RipplePhase,
+    origin: Point<PhysicalPx>,
+    ring_color: Color,
+    elapsed: f32,
+}
+
+impl Default for ThemeRippleState {
+    fn default() -> Self {
+        Self {
+            phase: RipplePhase::Idle,
+            origin: Point::new(PhysicalPx(1060.0), PhysicalPx(28.0)),
+            ring_color: Color::WHITE,
+            elapsed: 0.0,
+        }
+    }
+}
+
+impl ThemeRippleState {
+    pub fn trigger(&mut self, origin: Point<PhysicalPx>, ring_color: Color) {
+        self.phase = RipplePhase::JustTriggered;
+        self.origin = origin;
+        self.ring_color = ring_color;
+        self.elapsed = 0.0;
+    }
+
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        !matches!(self.phase, RipplePhase::Idle)
+    }
+
+    pub fn advance(&mut self, dt_secs: f32) -> bool {
+        let dt = dt_secs.clamp(0.0, 0.05);
+        match self.phase {
+            RipplePhase::Idle => false,
+            RipplePhase::JustTriggered => {
+                self.phase = RipplePhase::CaptureFrame;
+                true
+            }
+            RipplePhase::CaptureFrame => {
+                self.phase = RipplePhase::Running;
+                self.elapsed = dt;
+                if self.elapsed >= RIPPLE_DURATION_SECS {
+                    self.phase = RipplePhase::Idle;
+                    false
+                } else {
+                    true
+                }
+            }
+            RipplePhase::Running => {
+                self.elapsed += dt;
+                if self.elapsed >= RIPPLE_DURATION_SECS {
+                    self.phase = RipplePhase::Idle;
+                    self.elapsed = RIPPLE_DURATION_SECS;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    pub fn current_spec(&self) -> Option<ThemeTransitionSpec> {
+        match self.phase {
+            RipplePhase::Idle => None,
+            RipplePhase::JustTriggered | RipplePhase::CaptureFrame => Some(ThemeTransitionSpec {
+                origin: self.origin,
+                progress: 0.0,
+                ring_color: self.ring_color,
+                capture_prev: true,
+            }),
+            RipplePhase::Running => {
+                let progress = (self.elapsed / RIPPLE_DURATION_SECS).clamp(0.0, 1.0);
+                (progress < 1.0).then_some(ThemeTransitionSpec {
+                    origin: self.origin,
+                    progress,
+                    ring_color: self.ring_color,
+                    capture_prev: false,
+                })
+            }
+        }
+    }
+}
+
+/// 开箱主题托管引擎（整合当前 `StylePreset`、可选模糊覆盖、解析缓存与径向切主题波纹）
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeEngine {
+    preset: StylePreset,
+    blur_override: Option<f32>,
+    last_liuli_palette: LiuliPalette,
+    last_liuli_tier: GlassTier,
+    cached_theme: DesignTheme,
+    ripple: ThemeRippleState,
+}
+
+impl Default for ThemeEngine {
+    fn default() -> Self {
+        Self::new(StylePreset::default())
+    }
+}
+
+impl ThemeEngine {
+    pub fn new(preset: StylePreset) -> Self {
+        let (last_liuli_palette, last_liuli_tier) = match preset {
+            StylePreset::Liuli { palette, tier } => (palette, tier),
+            _ => (LiuliPalette::TwilightInk, GlassTier::Balanced),
+        };
+        let cached_theme = preset.resolve(None);
+        Self {
+            preset,
+            blur_override: None,
+            last_liuli_palette,
+            last_liuli_tier,
+            cached_theme,
+            ripple: ThemeRippleState::default(),
+        }
+    }
+
+    #[inline]
+    pub const fn preset(&self) -> StylePreset {
+        self.preset
+    }
+
+    #[inline]
+    pub const fn blur_override(&self) -> Option<f32> {
+        self.blur_override
+    }
+
+    /// 返回当前生效的模糊半径（纯色预设下返回上次琉璃档位半径或 `0.0`，供外观面板显示）
+    pub fn effective_blur_px(&self) -> f32 {
+        match self.preset {
+            StylePreset::Liuli { tier, .. } => self
+                .blur_override
+                .unwrap_or_else(|| tier.blur_radius_px())
+                .clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
+            _ => 0.0,
+        }
+    }
+
+    /// 返回当前已缓存的完整 `DesignTheme`
+    #[inline]
+    pub const fn theme(&self) -> &DesignTheme {
+        &self.cached_theme
+    }
+
+    /// 直接透传给 `PrismApplication::backdrop`
+    #[inline]
+    pub const fn backdrop(&self) -> Option<SceneBackdrop> {
+        self.cached_theme.surface.backdrop
+    }
+
+    /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 纯 GPU 径向波纹转场
+    pub fn switch_preset(&mut self, next: StylePreset, origin: Option<Point<PhysicalPx>>) {
+        let changed = self.preset != next;
+        if let StylePreset::Liuli { palette, tier } = next {
+            self.last_liuli_palette = palette;
+            self.last_liuli_tier = tier;
+        }
+        self.preset = next;
+        self.cached_theme = self.preset.resolve(self.blur_override);
+        if changed {
+            if let Some(pt) = origin {
+                self.ripple.trigger(pt, self.cached_theme.semantic.accent);
+            }
+        }
+    }
+
+    /// 保留当前（或上次）琉璃通透档位，快速切换琉璃色阶
+    pub fn set_liuli_palette(&mut self, palette: LiuliPalette, origin: Option<Point<PhysicalPx>>) {
+        let tier = match self.preset {
+            StylePreset::Liuli { tier, .. } => tier,
+            _ => self.last_liuli_tier,
+        };
+        self.switch_preset(StylePreset::Liuli { palette, tier }, origin);
+    }
+
+    /// 切换琉璃通透档位并同步重置独立模糊覆盖（若当前为纯色预设，则自动切回上次琉璃色阶）
+    pub fn set_tier(&mut self, tier: GlassTier) {
+        let palette = match self.preset {
+            StylePreset::Liuli { palette, .. } => palette,
+            _ => self.last_liuli_palette,
+        };
+        self.last_liuli_palette = palette;
+        self.last_liuli_tier = tier;
+        self.blur_override = None;
+        self.preset = StylePreset::Liuli { palette, tier };
+        self.cached_theme = self.preset.resolve(None);
+    }
+
+    /// 独立微调琉璃高斯模糊半径（钳制在 `10..=36px`；若当前为纯色则自动切回琉璃模式）
+    pub fn set_blur(&mut self, px: f32) {
+        let clamped = px.clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX);
+        self.blur_override = Some(clamped);
+        if !self.preset.is_glass() {
+            self.preset = StylePreset::Liuli {
+                palette: self.last_liuli_palette,
+                tier: self.last_liuli_tier,
+            };
+        }
+        self.cached_theme = self.preset.resolve(self.blur_override);
+    }
+
+    /// 按增量步进调节模糊半径（适合外观面板 `−` / `+` 按钮）
+    pub fn step_blur(&mut self, delta_px: f32) {
+        let base = if self.preset.is_glass() {
+            self.effective_blur_px()
+        } else {
+            self.last_liuli_tier.blur_radius_px()
+        };
+        self.set_blur(base + delta_px);
+    }
+
+    /// 直接透传给 `PrismApplication::theme_transition`
+    #[inline]
+    pub fn theme_transition(&self) -> Option<ThemeTransitionSpec> {
+        self.ripple.current_spec()
+    }
+
+    /// 直接透传给 `PrismApplication::needs_animation_frame`
+    #[inline]
+    pub const fn needs_animation_frame(&self) -> bool {
+        self.ripple.is_active()
+    }
+
+    /// 在 `PrismApplication::on_tick` 中调用推进波纹状态机
+    #[inline]
+    pub fn tick(&mut self, dt_secs: f32) -> bool {
+        self.ripple.advance(dt_secs)
+    }
+
+    /// 可选同步 `UiContext` 的传统亮暗 `ThemeId`（兼容既有 `modal`/`toast`/`tooltip`）
+    pub fn sync_ui_context(&self, ctx: &mut UiContext) {
+        let target = if self.cached_theme.is_light {
+            ThemeId::NordicFrost
+        } else {
+            ThemeId::InkNight
+        };
+        if ctx.active_theme_id != target {
+            ctx.set_theme(target);
+        }
+    }
+}
