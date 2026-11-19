@@ -1,8 +1,9 @@
-//! 原语 3：TextInput（单行纯文本输入框、选区、剪贴板、Undo 栈、底层真实中文 IME 坐标实时上报）
+//! 原语 3：TextInput（单行与多行纯文本输入框、选区、剪贴板、Undo 栈、底层真实中文 IME 坐标实时上报）
 
 use crate::context::{UiContext, WidgetId};
 use crate::primitives::Element;
 use prism_math::{Color, LogicalPx};
+use prism_renderer_d3d11::FontRole;
 
 #[derive(Debug, Clone)]
 pub struct TextInput {
@@ -10,6 +11,8 @@ pub struct TextInput {
     pub placeholder: String,
     pub default_value: String,
     pub font_size: LogicalPx,
+    pub font_role: FontRole,
+    pub multiline: bool,
     pub height: LogicalPx,
     pub width: Option<LogicalPx>,
     pub flex_grow: f32,
@@ -32,6 +35,8 @@ impl TextInput {
             placeholder: String::new(),
             default_value: String::new(),
             font_size: LogicalPx(14.5),
+            font_role: FontRole::UiRegular,
+            multiline: false,
             height: LogicalPx(38.0),
             width: None,
             flex_grow: 0.0,
@@ -45,6 +50,24 @@ impl TextInput {
             caret_color: Color::from_rgba8(2, 132, 199, 255),
             borderless: false,
         }
+    }
+
+    /// 开启/关闭多行文本框（`TextArea`）模式：支持 `\n` 硬换行、自动软折行、垂直滚动与跨行选区
+    pub fn multiline(mut self, enabled: bool) -> Self {
+        self.multiline = enabled;
+        self
+    }
+
+    /// 指定输入框字体角色（如 `FontRole::Mono` 用于代码/日志多行编辑器）
+    pub fn font_role(mut self, role: FontRole) -> Self {
+        self.font_role = role;
+        self
+    }
+
+    /// 快捷切换等宽字体（`FontRole::Mono`）
+    pub fn mono(mut self) -> Self {
+        self.font_role = FontRole::Mono;
+        self
     }
 
     pub fn placeholder(mut self, p: impl Into<String>) -> Self {

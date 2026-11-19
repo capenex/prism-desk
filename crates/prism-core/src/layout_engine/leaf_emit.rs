@@ -3,21 +3,31 @@
 use super::compositor::CompositorState;
 use super::style::to_rich_spans;
 use super::LayoutPipeline;
+use crate::context::UiContext;
+use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
 use crate::primitives::image_svg::emit_image_svg_on_layer_with_opacity;
 use crate::primitives::{CanvasPainter, ImageSvg, ShaderCanvas, Text};
-use prism_math::{Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
+use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
+use prism_platform_win32::CursorIcon;
 use prism_renderer_d3d11::{
-    PaintLayer, RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive, TextRunPrimitive,
+    DirectWriteTextEngine, PaintLayer, RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive,
+    TextRunPrimitive,
 };
 
 impl LayoutPipeline {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_text(
         &self,
         txt: &Text,
         logical_rect: Rect<LogicalPx>,
+        visual_rect: Rect<LogicalPx>,
         phys_rect: Rect<PhysicalPx>,
         clip_phys: Rect<PhysicalPx>,
+        scale: ScaleFactor,
         comp: CompositorState,
+        ctx: &mut UiContext,
+        interaction: &mut InteractionSystem,
+        text_engine: &mut DirectWriteTextEngine,
         scene: &mut ScenePrimitiveList,
     ) {
         let eff_color = comp.modulate_color(txt.color);
@@ -30,7 +40,85 @@ impl LayoutPipeline {
         } else {
             None
         };
-        if let Some(spans) = &txt.spans {
+        let rich_spans = txt.spans.as_deref().map(to_rich_spans);
+
+        // 只读划词选中：注册命中目标、同步纯文本与富文本快照，并在文本之前合批发射跨行选区底色（0 额外 DrawCall）
+        if let Some(sel_id) = txt.selectable_id {
+            interaction.hit_targets.push(HitTarget {
+                id: sel_id,
+                rect: visual_rect,
+                cursor: CursorIcon::Text,
+                kind: InteractiveKind::SelectableText {
+                    font_role: txt.font_role,
+                    font_size_tenths: (txt.size.0 * 10.0).round() as u32,
+                    wrap: txt.wrap,
+                },
+            });
+
+            let sel_range = {
+                let sel = ctx.text_selection(sel_id);
+                if sel.text_snapshot != txt.content {
+                    sel.text_snapshot = txt.content.clone();
+                }
+                sel.spans_snapshot = rich_spans.clone();
+                sel.clamp_invariants();
+                sel.selected_range()
+            };
+
+            if let Some((sel_s, sel_e)) = sel_range {
+                let sel_rects = if let Some(ref spans) = rich_spans {
+                    text_engine.selection_rects_rich_wrapped(
+                        spans,
+                        &txt.content,
+                        sel_s,
+                        sel_e,
+                        txt.font_role,
+                        txt.size,
+                        max_w,
+                        scale,
+                    )
+                } else {
+                    text_engine.selection_rects_wrapped(
+                        &txt.content,
+                        sel_s,
+                        sel_e,
+                        txt.font_role,
+                        txt.size,
+                        max_w,
+                        scale,
+                    )
+                };
+                let base_sel_bg = txt
+                    .selection_bg
+                    .unwrap_or_else(|| ctx.palette().accent_primary.with_alpha(0.28));
+                let sel_color = comp.modulate_color(base_sel_bg);
+                let is_overlay = self.current_layer == PaintLayer::Overlay;
+                for r in sel_rects {
+                    let sel_phys = Rect::<LogicalPx>::from_xywh(
+                        visual_rect.x.0 + r.x.0 * comp.scale,
+                        visual_rect.y.0 + r.y.0 * comp.scale,
+                        (r.width.0 * comp.scale).max(2.0),
+                        r.height.0 * comp.scale,
+                    )
+                    .snap_to_pixel(scale);
+                    scene.sdf_rects.push(SdfRectPrimitive {
+                        layer: self.current_layer,
+                        rect: sel_phys,
+                        clip: clip_phys,
+                        radii: Corners::all(LogicalPx(3.0 * comp.scale))
+                            .to_physical_clamped(scale, sel_phys),
+                        fill_top: sel_color,
+                        fill_bottom: sel_color,
+                        border_color: Color::TRANSPARENT,
+                        border_width: PhysicalPx::ZERO,
+                        immune_to_punch_hole: is_overlay,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+
+        if let Some(spans) = rich_spans {
             if spans.is_empty() {
                 return;
             }
@@ -39,7 +127,7 @@ impl LayoutPipeline {
                 layer: self.current_layer,
                 origin: Point::new(phys_rect.x, phys_rect.y),
                 clip: clip_phys,
-                spans: to_rich_spans(spans),
+                spans,
                 base_font_role: txt.font_role,
                 logical_font_size: txt.size,
                 base_color: eff_color,

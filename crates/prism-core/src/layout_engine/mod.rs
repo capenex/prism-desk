@@ -268,7 +268,19 @@ impl LayoutPipeline {
         match el {
             Element::Div(_) => {}
             Element::Text(txt) => {
-                self.emit_text(txt, logical_rect, phys_rect, clip_phys, comp, scene);
+                self.emit_text(
+                    txt,
+                    logical_rect,
+                    visual_rect,
+                    phys_rect,
+                    clip_phys,
+                    scale,
+                    comp,
+                    ctx,
+                    interaction,
+                    text_engine,
+                    scene,
+                );
             }
             Element::TextInput(ti) => {
                 self.emit_text_input(

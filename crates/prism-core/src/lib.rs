@@ -5,6 +5,7 @@ pub mod executor;
 mod headless_render;
 pub mod host_io;
 pub mod interaction;
+mod interaction_text;
 pub mod layout_engine;
 pub mod primitives;
 pub mod system_action;
@@ -14,10 +15,12 @@ pub mod virtual_list_index;
 #[cfg(test)]
 mod core_tests;
 #[cfg(test)]
+mod m3_text_tests;
+#[cfg(test)]
 mod v04_tests;
 
 pub use builder::{col, divider, label, overlay_at, row, spacer, BoxStyle};
-pub use context::{TextInputState, UiContext, VirtualListState, WidgetId};
+pub use context::{TextInputState, TextSelectionState, UiContext, VirtualListState, WidgetId};
 pub use executor::BackgroundExecutor;
 pub use headless_render::{
     render_app_headless_png, render_element_headless_png,

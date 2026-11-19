@@ -3,6 +3,7 @@
 use crate::theme::{ThemeId, ThemePalette};
 use crate::virtual_list_index::VariableHeightIndex;
 use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Spring, SpringConfig};
+use prism_renderer_d3d11::RichTextSpan;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -29,6 +30,10 @@ pub struct TextInputState {
     pub preedit_text: String,
     pub preedit_cursor_utf16: usize,
     pub scroll_x: f32,
+    pub scroll_y: f32,
+    pub multiline: bool,
+    pub preferred_caret_x: Option<f32>,
+    pub(crate) caret_scroll_dirty: bool,
     pub blink_visible: bool,
     pub undo_stack: Vec<String>,
 }
@@ -43,6 +48,10 @@ impl TextInputState {
             preedit_text: String::new(),
             preedit_cursor_utf16: 0,
             scroll_x: 0.0,
+            scroll_y: 0.0,
+            multiline: false,
+            preferred_caret_x: None,
+            caret_scroll_dirty: true,
             blink_visible: true,
             undo_stack: Vec::with_capacity(16),
         }
@@ -99,6 +108,8 @@ impl TextInputState {
             self.text.replace_range(b0..b1, "");
             self.cursor_chars = start;
             self.selection_anchor = None;
+            self.preferred_caret_x = None;
+            self.caret_scroll_dirty = true;
             true
         } else {
             false
@@ -107,7 +118,11 @@ impl TextInputState {
 
     pub fn insert_str(&mut self, s: &str) {
         self.clamp_invariants();
-        let clean: String = s.chars().filter(|&c| c != '\r' && c != '\n').collect();
+        let clean: String = if self.multiline {
+            normalize_multiline_newlines(s)
+        } else {
+            s.chars().filter(|&c| c != '\r' && c != '\n').collect()
+        };
         if clean.is_empty() {
             return;
         }
@@ -118,6 +133,8 @@ impl TextInputState {
         self.text.insert_str(byte_idx, &clean);
         self.cursor_chars += clean.chars().count();
         self.selection_anchor = None;
+        self.preferred_caret_x = None;
+        self.caret_scroll_dirty = true;
         self.blink_visible = true;
     }
 
@@ -133,6 +150,8 @@ impl TextInputState {
             let b0 = char_to_byte_idx(&self.text, self.cursor_chars - 1).min(b1);
             self.text.replace_range(b0..b1, "");
             self.cursor_chars -= 1;
+            self.preferred_caret_x = None;
+            self.caret_scroll_dirty = true;
             self.blink_visible = true;
         }
     }
@@ -149,6 +168,8 @@ impl TextInputState {
             let b0 = char_to_byte_idx(&self.text, self.cursor_chars);
             let b1 = char_to_byte_idx(&self.text, self.cursor_chars + 1).max(b0);
             self.text.replace_range(b0..b1, "");
+            self.preferred_caret_x = None;
+            self.caret_scroll_dirty = true;
             self.blink_visible = true;
         }
     }
@@ -158,8 +179,73 @@ impl TextInputState {
             self.text = prev;
             self.cursor_chars = self.char_len();
             self.selection_anchor = None;
+            self.preferred_caret_x = None;
+            self.caret_scroll_dirty = true;
             self.blink_visible = true;
         }
+    }
+}
+
+fn normalize_multiline_newlines(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 只读正文 / 代码块划词选中状态（与 `Text::selectable(WidgetId)` 绑定）
+#[derive(Debug, Clone, Default)]
+pub struct TextSelectionState {
+    pub anchor_chars: usize,
+    pub focus_chars: usize,
+    pub text_snapshot: String,
+    pub(crate) spans_snapshot: Option<Vec<RichTextSpan>>,
+}
+
+impl TextSelectionState {
+    pub fn clamp_invariants(&mut self) {
+        let len = self.text_snapshot.chars().count();
+        if self.anchor_chars > len {
+            self.anchor_chars = len;
+        }
+        if self.focus_chars > len {
+            self.focus_chars = len;
+        }
+    }
+
+    pub fn selected_range(&self) -> Option<(usize, usize)> {
+        let len = self.text_snapshot.chars().count();
+        let a = self.anchor_chars.min(len);
+        let f = self.focus_chars.min(len);
+        if a == f {
+            None
+        } else {
+            Some((a.min(f), a.max(f)))
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selected_range()?;
+        Some(
+            self.text_snapshot
+                .chars()
+                .skip(start)
+                .take(end - start)
+                .collect(),
+        )
+    }
+
+    pub fn clear(&mut self) {
+        self.focus_chars = self.anchor_chars;
     }
 }
 
@@ -227,6 +313,7 @@ pub struct UiContext {
 
     pub springs: HashMap<WidgetId, Spring>,
     pub text_inputs: HashMap<WidgetId, TextInputState>,
+    pub text_selections: HashMap<WidgetId, TextSelectionState>,
     pub virtual_lists: HashMap<WidgetId, VirtualListState>,
 
     pub focused_widget: Option<WidgetId>,
@@ -258,6 +345,7 @@ impl UiContext {
             theme_mix_spring: Spring::with_config(init_mix, SpringConfig::PANEL_TRANSITION),
             springs: HashMap::with_capacity(64),
             text_inputs: HashMap::with_capacity(8),
+            text_selections: HashMap::with_capacity(8),
             virtual_lists: HashMap::with_capacity(4),
             focused_widget: None,
             hovered_widget: None,
@@ -325,6 +413,10 @@ impl UiContext {
         self.text_inputs
             .entry(id)
             .or_insert_with(|| TextInputState::new(default_text))
+    }
+
+    pub fn text_selection(&mut self, id: WidgetId) -> &mut TextSelectionState {
+        self.text_selections.entry(id).or_default()
     }
 
     pub fn virtual_list(&mut self, id: WidgetId) -> &mut VirtualListState {

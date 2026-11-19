@@ -3,6 +3,7 @@
 mod color_glyph;
 mod font_fallback;
 mod glyph_cache;
+mod hit_test;
 mod layout;
 mod raster;
 mod types;
@@ -22,7 +23,7 @@ use self::raster::OffscreenRasterizer;
 use self::types::{compute_rich_text_cache_key, compute_text_cache_key};
 use crate::atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 use crate::stage1_contract::PositionedGlyph;
-use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
+use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use std::collections::HashMap;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext;
@@ -183,6 +184,141 @@ impl DirectWriteTextEngine {
     ) -> usize {
         self.layout
             .char_index_at_x(text, local_x, role, logical_font_size, scale)
+    }
+
+    /// 多行/折行文本二维坐标命中测试（严格处理 `is_trailing_hit`、硬换行 `\n` 与 Emoji UTF-16 代理对）
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit_test_point_wrapped(
+        &mut self,
+        text: &str,
+        local_x: LogicalPx,
+        local_y: LogicalPx,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> usize {
+        self.layout.hit_test_point_wrapped(
+            text,
+            local_x,
+            local_y,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 富文本 Spans 二维坐标命中测试（与 `shape_and_cache_rich_glyphs_into` 100% 像素对齐）
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit_test_point_rich_wrapped(
+        &mut self,
+        spans: &[RichTextSpan],
+        plain_text: &str,
+        local_x: LogicalPx,
+        local_y: LogicalPx,
+        base_role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> usize {
+        self.layout.hit_test_point_rich_wrapped(
+            spans,
+            plain_text,
+            local_x,
+            local_y,
+            base_role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 多行/折行文本指定 `char` 索引处的逻辑光标坐标与行高 `(x, y, line_height)`
+    #[allow(clippy::too_many_arguments)]
+    pub fn caret_rect_wrapped(
+        &mut self,
+        text: &str,
+        char_idx: usize,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> (f32, f32, f32) {
+        self.layout.caret_rect_wrapped(
+            text,
+            char_idx,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 多行/折行文本指定 `char` 区间的逐行精确逻辑选区矩形列表（跨软折行与硬换行 `\n`）
+    #[allow(clippy::too_many_arguments)]
+    pub fn selection_rects_wrapped(
+        &mut self,
+        text: &str,
+        start_char: usize,
+        end_char: usize,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> Vec<Rect<LogicalPx>> {
+        self.layout.selection_rects_wrapped(
+            text,
+            start_char,
+            end_char,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 富文本 Spans 跨行精确逻辑选区矩形列表
+    #[allow(clippy::too_many_arguments)]
+    pub fn selection_rects_rich_wrapped(
+        &mut self,
+        spans: &[RichTextSpan],
+        plain_text: &str,
+        start_char: usize,
+        end_char: usize,
+        base_role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> Vec<Rect<LogicalPx>> {
+        self.layout.selection_rects_rich_wrapped(
+            spans,
+            plain_text,
+            start_char,
+            end_char,
+            base_role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
+    }
+
+    /// 计算多行/折行文本在指定最大逻辑宽度下的总内容高度（用于垂直滚动钳制）
+    pub fn measure_text_height_wrapped(
+        &mut self,
+        text: &str,
+        role: FontRole,
+        logical_font_size: LogicalPx,
+        max_width: Option<LogicalPx>,
+        scale: ScaleFactor,
+    ) -> LogicalPx {
+        self.layout.measure_text_height_wrapped(
+            text,
+            role,
+            logical_font_size,
+            max_width,
+            scale,
+        )
     }
 
     /// 光栅化或命中缓存，返回该文本块在动态图集中的 AtlasEntry

@@ -1,5 +1,6 @@
-//! 原语 2：Text（纯文本与段内富文本 Spans 单/多行排版与省略号截断，严守铁律 2 六原语冻结）
+//! 原语 2：Text（纯文本与段内富文本 Spans 单/多行排版、只读划词选中复制与省略号截断，严守铁律 2 六原语冻结）
 
+use crate::context::WidgetId;
 use crate::primitives::Element;
 use prism_math::{Color, LogicalPx};
 use prism_renderer_d3d11::FontRole;
@@ -77,6 +78,10 @@ pub struct Text {
     pub wrap: bool,
     pub ellipsis: bool,
     pub flex_shrink: f32,
+    /// 可选只读划词选中 ID（`Some(id)` 时自动启用鼠标拖选高亮、`Ctrl+A` 与 `Ctrl+C` 复制）
+    pub selectable_id: Option<WidgetId>,
+    /// 可选自定义划词选区底色（为 `None` 时自动使用当前主题柔和强调色）
+    pub selection_bg: Option<Color>,
 }
 
 impl Text {
@@ -90,6 +95,8 @@ impl Text {
             wrap: false,
             ellipsis: false,
             flex_shrink: 0.0,
+            selectable_id: None,
+            selection_bg: None,
         }
     }
 
@@ -109,7 +116,26 @@ impl Text {
             wrap: false,
             ellipsis: false,
             flex_shrink: 0.0,
+            selectable_id: None,
+            selection_bg: None,
         }
+    }
+
+    /// 启用只读划词选中复制（支持正文 `Text::new` 与语法高亮代码块 `Text::spans`）
+    pub fn selectable(mut self, id: WidgetId) -> Self {
+        self.selectable_id = Some(id);
+        self
+    }
+
+    /// 自定义只读划词选区高亮底色
+    pub fn selection_bg(mut self, c: Color) -> Self {
+        self.selection_bg = Some(c);
+        self
+    }
+
+    /// 抽取该文本原语的纯文本快照（兼容 `Text::new` 与 `Text::spans`）
+    pub fn plain_text(&self) -> &str {
+        &self.content
     }
 
     pub fn size(mut self, px: f32) -> Self {

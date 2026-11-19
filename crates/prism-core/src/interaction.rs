@@ -1,10 +1,15 @@
 //! Hit-Test 命中树、Pointer Capture 拖拽锁定、焦点环与输入分发
 
 use crate::context::{UiContext, WidgetId};
-use crate::system_action::{ClipboardProvider, SystemClipboard};
+use crate::interaction_text::{
+    finalize_text_input_pointer_up, handle_selectable_text_keydown,
+    handle_selectable_text_pointer_down, handle_selectable_text_pointer_drag,
+    handle_text_input_keydown, handle_text_input_pointer_down, handle_text_input_pointer_drag,
+    handle_text_input_wheel,
+};
 use prism_math::{LogicalPx, Point, Rect, ScaleFactor};
 use prism_platform_win32::{
-    CursorIcon, KeyCode, Modifiers, MouseButton, PlatformEvent, WindowCommand,
+    CursorIcon, KeyCode, MouseButton, PlatformEvent, WindowCommand,
 };
 use prism_renderer_d3d11::{DirectWriteTextEngine, FontRole};
 
@@ -13,7 +18,17 @@ pub enum InteractiveKind {
     HoverOnly,
     Clickable { action_tag: u32 },
     Draggable { drag_tag: u32, click_tag: Option<u32> },
-    TextInput { font_size_tenths: u32 },
+    TextInput {
+        font_size_tenths: u32,
+        multiline: bool,
+        font_role: FontRole,
+        inner_width_tenths: u32,
+    },
+    SelectableText {
+        font_role: FontRole,
+        font_size_tenths: u32,
+        wrap: bool,
+    },
     VirtualListViewport { total_rows: usize, row_height_tenths: u32 },
     VirtualListThumb { total_rows: usize, row_height_tenths: u32, viewport_rect_idx: usize },
 }
@@ -156,8 +171,40 @@ impl InteractionSystem {
                         });
                     }
 
-                    // 处理虚拟列表滚动条拖拽
+                    // 处理输入框 / 只读划词文本实时拖选与虚拟列表滚动条拖拽
                     if let Some(cap_id) = ctx.captured_widget {
+                        if self.pointer_down {
+                            if let Some(cap_hit) = self
+                                .hit_targets
+                                .iter()
+                                .rev()
+                                .find(|h| h.id == cap_id)
+                                .cloned()
+                            {
+                                match cap_hit.kind {
+                                    InteractiveKind::TextInput { .. } => {
+                                        handle_text_input_pointer_drag(
+                                            &cap_hit,
+                                            *position,
+                                            ctx,
+                                            text_engine,
+                                            scale,
+                                        );
+                                    }
+                                    InteractiveKind::SelectableText { .. } => {
+                                        handle_selectable_text_pointer_drag(
+                                            &cap_hit,
+                                            *position,
+                                            ctx,
+                                            text_engine,
+                                            scale,
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+
                         if let Some(thumb_hit) = self
                             .hit_targets
                             .iter()
@@ -239,29 +286,25 @@ impl InteractionSystem {
                                     target_rect: hit.rect,
                                 });
                             }
-                            InteractiveKind::TextInput { font_size_tenths } => {
-                                ctx.captured_widget = Some(hit.id);
-                                ctx.focused_widget = Some(hit.id);
-                                let font_sz = LogicalPx((font_size_tenths as f32) / 10.0);
-                                let state = ctx.text_input(hit.id, "");
-                                let local_x =
-                                    LogicalPx((position.x.0 - hit.rect.x.0 - 12.0 + state.scroll_x).max(0.0));
-                                let idx = text_engine.char_index_at_x(
-                                    &state.text,
-                                    local_x,
-                                    FontRole::UiRegular,
-                                    font_sz,
+                            InteractiveKind::TextInput { .. } => {
+                                handle_text_input_pointer_down(
+                                    &hit,
+                                    *position,
+                                    *modifiers,
+                                    ctx,
+                                    text_engine,
                                     scale,
                                 );
-                                if modifiers.contains(Modifiers::SHIFT) {
-                                    if state.selection_anchor.is_none() {
-                                        state.selection_anchor = Some(state.cursor_chars);
-                                    }
-                                } else {
-                                    state.selection_anchor = None;
-                                }
-                                state.cursor_chars = idx;
-                                state.blink_visible = true;
+                            }
+                            InteractiveKind::SelectableText { .. } => {
+                                handle_selectable_text_pointer_down(
+                                    &hit,
+                                    *position,
+                                    *modifiers,
+                                    ctx,
+                                    text_engine,
+                                    scale,
+                                );
                             }
                             InteractiveKind::VirtualListThumb {
                                 viewport_rect_idx, ..
@@ -281,6 +324,9 @@ impl InteractionSystem {
                         }
                     } else {
                         ctx.focused_widget = None;
+                        for sel in ctx.text_selections.values_mut() {
+                            sel.clear();
+                        }
                     }
                 }
 
@@ -324,6 +370,7 @@ impl InteractionSystem {
                             }
                         }
                     } else if let Some(cap_id) = ctx.captured_widget.take() {
+                        finalize_text_input_pointer_up(cap_id, ctx);
                         if let Some(hit) = self.top_hit(*position) {
                             if hit.id == cap_id {
                                 if let InteractiveKind::Clickable { action_tag } = hit.kind {
@@ -340,6 +387,28 @@ impl InteractionSystem {
                 PlatformEvent::MouseWheel {
                     position, delta_y, ..
                 } => {
+                    // 优先处理悬停在多行 TextArea 上的滚轮滚动
+                    if let Some(ta_hit) = self
+                        .hit_targets
+                        .iter()
+                        .rev()
+                        .find(|h| {
+                            h.rect.contains(*position)
+                                && matches!(
+                                    h.kind,
+                                    InteractiveKind::TextInput {
+                                        multiline: true,
+                                        ..
+                                    }
+                                )
+                        })
+                        .cloned()
+                    {
+                        if handle_text_input_wheel(&ta_hit, *delta_y, ctx, text_engine, scale) {
+                            continue;
+                        }
+                    }
+
                     // 查找光标所在虚拟列表容器并施加物理弹簧滚动冲量
                     if let Some(vp_hit) = self.hit_targets.iter().rev().find(|h| {
                         h.rect.contains(*position)
@@ -383,11 +452,26 @@ impl InteractionSystem {
                     }
 
                     if let Some(focus_id) = ctx.focused_widget {
+                        let focus_hit = self
+                            .hit_targets
+                            .iter()
+                            .rev()
+                            .find(|h| h.id == focus_id)
+                            .cloned();
                         if let Some(input) = ctx.text_inputs.get_mut(&focus_id) {
                             if !input.preedit_text.is_empty() {
                                 continue;
                             }
-                            handle_text_input_keydown(input, *key, *modifiers);
+                            handle_text_input_keydown(
+                                input,
+                                focus_hit.as_ref(),
+                                *key,
+                                *modifiers,
+                                text_engine,
+                                scale,
+                            );
+                        } else if let Some(sel) = ctx.text_selections.get_mut(&focus_id) {
+                            handle_selectable_text_keydown(sel, *key, *modifiers);
                         } else if let Some(vp_hit) = self.hit_targets.iter().find(|h| {
                             h.id == focus_id
                                 && matches!(h.kind, InteractiveKind::VirtualListViewport { .. })
@@ -494,116 +578,6 @@ impl InteractionSystem {
         out.pointer_pos = self.pointer_pos;
         out.pointer_down = self.pointer_down;
         out
-    }
-}
-
-fn handle_text_input_keydown(
-    input: &mut crate::context::TextInputState,
-    key: KeyCode,
-    mods: Modifiers,
-) {
-    let ctrl = mods.contains(Modifiers::CTRL);
-    let shift = mods.contains(Modifiers::SHIFT);
-
-    if ctrl {
-        match key {
-            KeyCode::CharA => {
-                input.selection_anchor = Some(0);
-                input.cursor_chars = input.char_len();
-                input.blink_visible = true;
-                return;
-            }
-            KeyCode::CharC => {
-                let mut clip = SystemClipboard;
-                if let Some(sel) = input.selected_text() {
-                    let _ = clip.set_text(&sel);
-                } else if !input.text.is_empty() {
-                    let _ = clip.set_text(&input.text);
-                }
-                return;
-            }
-            KeyCode::CharX => {
-                let mut clip = SystemClipboard;
-                if let Some(sel) = input.selected_text() {
-                    let _ = clip.set_text(&sel);
-                    input.delete_selection();
-                    input.blink_visible = true;
-                }
-                return;
-            }
-            KeyCode::CharV => {
-                let mut clip = SystemClipboard;
-                if let Some(text) = clip.get_text() {
-                    input.insert_str(&text);
-                }
-                return;
-            }
-            KeyCode::CharZ => {
-                input.undo();
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    match key {
-        KeyCode::Backspace => input.backspace(),
-        KeyCode::Delete => input.delete_forward(),
-        KeyCode::Left => {
-            if shift {
-                if input.selection_anchor.is_none() {
-                    input.selection_anchor = Some(input.cursor_chars);
-                }
-                input.cursor_chars = input.cursor_chars.saturating_sub(1);
-            } else if let Some((start, _)) = input.selected_range() {
-                input.cursor_chars = start;
-                input.selection_anchor = None;
-            } else {
-                input.cursor_chars = input.cursor_chars.saturating_sub(1);
-            }
-            input.blink_visible = true;
-        }
-        KeyCode::Right => {
-            let len = input.char_len();
-            if shift {
-                if input.selection_anchor.is_none() {
-                    input.selection_anchor = Some(input.cursor_chars);
-                }
-                input.cursor_chars = (input.cursor_chars + 1).min(len);
-            } else if let Some((_, end)) = input.selected_range() {
-                input.cursor_chars = end;
-                input.selection_anchor = None;
-            } else {
-                input.cursor_chars = (input.cursor_chars + 1).min(len);
-            }
-            input.blink_visible = true;
-        }
-        KeyCode::Home => {
-            if shift {
-                if input.selection_anchor.is_none() {
-                    input.selection_anchor = Some(input.cursor_chars);
-                }
-            } else {
-                input.selection_anchor = None;
-            }
-            input.cursor_chars = 0;
-            input.blink_visible = true;
-        }
-        KeyCode::End => {
-            if shift {
-                if input.selection_anchor.is_none() {
-                    input.selection_anchor = Some(input.cursor_chars);
-                }
-            } else {
-                input.selection_anchor = None;
-            }
-            input.cursor_chars = input.char_len();
-            input.blink_visible = true;
-        }
-        KeyCode::Escape => {
-            input.selection_anchor = None;
-        }
-        _ => {}
     }
 }
 
