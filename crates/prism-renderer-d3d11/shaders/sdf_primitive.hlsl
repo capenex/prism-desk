@@ -223,11 +223,20 @@ float4 ps_main(PSInput input) : SV_TARGET
                 float eff_glass = glass_strength * saturate(blur_sample.a);
                 if (eff_glass > 0.001)
                 {
+                    float3 backdrop_rgb = blur_sample.rgb;
+                    // Gentle optical vibrancy boost (CSS backdrop-filter saturate(125%)) when tinted
+                    if (fill_pm.a > 0.01)
+                    {
+                        float b_lum = dot(backdrop_rgb, float3(0.2126, 0.7152, 0.0722));
+                        backdrop_rgb = saturate(lerp(b_lum.xxx, backdrop_rgb, 1.18));
+                    }
                     float grain_strength = saturate(input.glass_params.z);
                     float n = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
-                    float3 frosted_rgb = saturate(blur_sample.rgb + n * (grain_strength * 0.018));
+                    // Subtle micro-frosting scaled down on dense bright fills so light glass stays crisp and pure
+                    float grain_amp = grain_strength * lerp(0.011, 0.006, saturate(fill_pm.a));
+                    float3 frosted_rgb = saturate(backdrop_rgb + n * grain_amp);
                     float4 glass_pm = float4(frosted_rgb * eff_glass, eff_glass);
-                    // Premultiplied glass tint over blurred backdrop
+                    // Linear Premultiplied Source-Over: pure tint over frosted backdrop
                     body_pm = fill_pm + glass_pm * (1.0 - fill_pm.a);
                 }
             }
@@ -235,27 +244,32 @@ float4 ps_main(PSInput input) : SV_TARGET
             float border_w = input.params.x;
             if (border_w > 0.05 && input.border_color.a > 0.001)
             {
-                // Inner border edge at d = -border_w
+                // Crisp 1px hairline inner border without forced outer glare
                 float border_mix = saturate(0.5 + (d + border_w));
-                // Composite border over body in Linear Premultiplied space
                 float4 b = input.border_color;
                 float4 over_body = b + body_pm * (1.0 - b.a);
                 body_pm = lerp(body_pm, over_body, border_mix);
             }
 
-            // Directional 1px Specular Glass Rim (top catch-light + gentle bevel sheen, fading softly at bottom)
+            // Top-edge-only specular glass catchlight (strict CSS `inset 0 1px 0 rgba(255,255,255,alpha)`):
+            // Shines solely along the ~1.25px top inner lip and fades smoothly to zero on left, right, and bottom edges.
             float specular_rim = saturate(input.glass_params.y);
             if (specular_rim > 0.005)
             {
-                float grad_x = saturate((p.x - input.rect_ltrb.x) / max(half_size.x * 2.0, 1.0));
-                float rim_band = saturate(0.5 + (d + 1.15));
-                float top_light = pow(1.0 - grad_y, 2.35) * (0.78 + 0.22 * (1.0 - abs(grad_x - 0.35)));
-                float bottom_bounce = 0.09 * pow(grad_y, 2.0);
-                float top_bevel = saturate(0.5 + (d + 2.8)) * pow(1.0 - grad_y, 5.0) * 0.20;
-                float spec_alpha = saturate((rim_band * (top_light + bottom_bounce) * 0.58 + top_bevel) * specular_rim);
+                float rim_h = 1.25;
+                float d_shift = sd_rounded_box(
+                    p - float2(center.x, center.y + rim_h),
+                    half_size,
+                    input.radii
+                );
+                float up_facing = saturate((d_shift - d) / rim_h);
+                float top_band = saturate(0.5 + d_shift) * up_facing * up_facing;
+                float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
+                float rim_gain = lerp(0.36, 0.82, smoothstep(0.14, 0.58, body_lum));
+                float spec_alpha = saturate(top_band * specular_rim * rim_gain);
                 if (spec_alpha > 0.001)
                 {
-                    float4 spec_pm = float4(float3(0.96, 0.98, 1.0) * spec_alpha, spec_alpha);
+                    float4 spec_pm = float4(float3(1.0, 1.0, 1.0) * spec_alpha, spec_alpha);
                     body_pm = spec_pm + body_pm * (1.0 - spec_pm.a);
                 }
             }

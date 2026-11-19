@@ -74,31 +74,46 @@ float4 finalize_output(float4 pm_linear)
     return pm_linear;
 }
 
-float3 blend_orb_layer(float3 col, float3 orb_rgb, float weight)
+float3 blend_halo_layer(float3 col, float3 orb_rgb, float weight, float is_light)
 {
     float w = saturate(weight);
-    float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-    // 自适应明暗混合：暗底保留通透发光感，亮底呈现清新水彩/冰雾色彩层次不惨白过曝
-    float3 tinted = lerp(col, orb_rgb, w * 0.72);
-    float3 glow = orb_rgb * (w * 0.18 * (1.0 - saturate(lum * 1.15)));
-    return saturate(tinted + glow);
+    float3 light_mix = lerp(col, lerp(orb_rgb, float3(1.0, 1.0, 1.0), 0.14), w * 0.64);
+    float3 dark_mix = saturate(lerp(col, orb_rgb, w * 0.56) + orb_rgb * (w * 0.22));
+    return lerp(dark_mix, light_mix, is_light);
 }
 
-float gaussian_orb(float2 uv, float2 center, float2 radius, float aspect)
+float3 screen_blend(float3 base_col, float3 add_col, float strength)
 {
-    float2 d = (uv - center) / max(radius, float2(0.001, 0.001));
-    d.x *= lerp(1.0, aspect, 0.45);
-    return exp(-dot(d, d) * 2.35);
+    float3 s = saturate(add_col * saturate(strength));
+    return saturate(base_col + s * (1.0 - base_col));
 }
 
-float bokeh_disc(float2 uv, float2 center, float radius, float aspect)
+float radial_halo(float2 uv, float2 center, float radius_h, float aspect)
 {
-    float2 d = uv - center;
-    d.x *= aspect;
-    float dist = length(d);
-    float core = 1.0 - smoothstep(radius * 0.35, radius, dist);
-    float ring = exp(-pow((dist - radius * 0.72) / max(radius * 0.16, 0.004), 2.0)) * 0.35;
-    return saturate(core * 0.85 + ring);
+    float2 d = (uv - center) * float2(aspect, 1.0);
+    float r = length(d) / max(radius_h, 0.002);
+    float core = exp(-r * r * 3.4) * 0.76;
+    float outer = (1.0 - smoothstep(0.0, 1.0, r)) * 0.24;
+    return saturate(core + outer);
+}
+
+float ridge_mask(float2 uv, float base_y, float amp, float freq, float phase, float px_y)
+{
+    float ridge_y = base_y
+        - sin(uv.x * freq + phase) * amp
+        - cos(uv.x * freq * 2.1 + phase * 0.7) * (amp * 0.42);
+    float dist_y = uv.y - ridge_y;
+    float aa = max(fwidth(dist_y) * 0.85, px_y * 1.15);
+    return smoothstep(-aa, aa, dist_y);
+}
+
+float soft_bokeh(float2 uv, float2 center, float radius_h, float aspect)
+{
+    float2 d = (uv - center) * float2(aspect, 1.0);
+    float r = length(d) / max(radius_h, 0.002);
+    float core = exp(-r * r * 3.2) * 0.72;
+    float tail = (1.0 - smoothstep(0.0, 1.0, r)) * 0.28;
+    return saturate(core + tail);
 }
 
 VSOut vs_fullscreen(uint vid : SV_VertexID)
@@ -114,49 +129,75 @@ float4 ps_backdrop_gen(VSOut input) : SV_TARGET
 {
     float2 uv = saturate(input.uv);
     float aspect = clamp(extra_params.y, 0.5, 3.0);
+    float px_y = max(abs(ddy(uv.y)), 1.0 / 2160.0);
 
-    // 1. 有机对角极光基底渐变（引入柔和正弦网格起伏，避免呆板直线渐变）
-    float wave = 0.055 * sin(uv.x * 3.14159265 + 0.35) * cos(uv.y * 2.8 - 0.25);
-    float base_t = saturate(uv.y * 0.78 + uv.x * 0.22 + wave);
-    float3 col = lerp(base_top.rgb, base_bottom.rgb, base_t);
+    // 自适应深浅主题判别（深色微光夜璃 lum < 0.14；浅色晴空/晴樱/和纸/浅霜 lum > 0.36）
+    float3 base_avg = 0.5 * (base_top.rgb + base_bottom.rgb);
+    float base_lum = dot(base_avg, float3(0.2126, 0.7152, 0.0722));
+    float is_light = smoothstep(0.14, 0.36, base_lum);
 
-    // 2. 三大主氛围软光晕 + 两组交叉极光过渡光云（覆盖五处黄金构图区）
-    float w_a = gaussian_orb(uv, float2(0.18, 0.20), float2(0.50, 0.46), aspect) * orb_a.a;
-    float w_b = gaussian_orb(uv, float2(0.84, 0.30), float2(0.48, 0.50), aspect) * orb_b.a;
-    float w_c = gaussian_orb(uv, float2(0.56, 0.84), float2(0.54, 0.44), aspect) * orb_c.a;
+    // 1. 三段式天空渐变（base_top -> 居中通透天际融合色 -> base_bottom）
+    float sky_t = saturate(uv.y * 0.78 + uv.x * 0.22);
+    float3 sky_mid_light = lerp(base_avg, float3(0.985, 0.992, 1.0), 0.58);
+    float3 sky_mid_dark = saturate(base_top.rgb * 1.52 + lerp(orb_a.rgb, orb_b.rgb, 0.42) * 0.085);
+    float3 sky_mid = lerp(sky_mid_dark, sky_mid_light, is_light);
+    float3 col = (sky_t < 0.52)
+        ? lerp(base_top.rgb, sky_mid, smoothstep(0.0, 0.52, sky_t))
+        : lerp(sky_mid, base_bottom.rgb, smoothstep(0.52, 1.0, sky_t));
 
-    float3 bridge_ab = lerp(orb_a.rgb, orb_b.rgb, 0.50);
-    float3 bridge_ca = lerp(orb_c.rgb, orb_a.rgb, 0.45);
-    float w_ab = gaussian_orb(uv, float2(0.50, 0.12), float2(0.44, 0.32), aspect)
-               * (0.42 * max(orb_a.a, orb_b.a));
-    float w_ca = gaussian_orb(uv, float2(0.14, 0.78), float2(0.38, 0.40), aspect)
-               * (0.46 * max(orb_c.a, orb_a.a));
+    // 2. 两处主大气日月光晕：uv=(0.66, 0.28) 用 orb_a，uv=(0.24, 0.62) 用 orb_b
+    float w_halo1 = radial_halo(uv, float2(0.66, 0.28), 0.42 * aspect, aspect) * orb_a.a * 0.72;
+    float w_halo2 = radial_halo(uv, float2(0.24, 0.62), 0.36 * aspect, aspect) * orb_b.a * 0.52;
+    col = blend_halo_layer(col, orb_a.rgb, w_halo1, is_light);
+    col = blend_halo_layer(col, orb_b.rgb, w_halo2, is_light);
 
-    col = blend_orb_layer(col, orb_a.rgb, w_a * 0.85);
-    col = blend_orb_layer(col, orb_b.rgb, w_b * 0.82);
-    col = blend_orb_layer(col, orb_c.rgb, w_c * 0.80);
-    col = blend_orb_layer(col, bridge_ab, w_ab);
-    col = blend_orb_layer(col, bridge_ca, w_ca);
+    // 3. 三层解析抗锯齿山脊剪影（远/中/近层次由 base_top / base_bottom / orb_c 派生，深浅主题皆清晰立体）
+    float3 r1_light = saturate(lerp(base_bottom.rgb * 0.82, orb_c.rgb * 1.12, 0.28 * orb_c.a));
+    float3 r2_light = saturate(lerp(base_bottom.rgb * 0.64, orb_c.rgb * 0.98, 0.46 * orb_c.a));
+    float3 r3_light = saturate(lerp(base_bottom.rgb * 0.48, orb_c.rgb * 0.84, 0.60 * orb_c.a));
 
-    // 3. 3 枚克制精致的柔和散景光斑（清晰层呈现细腻景深，穿透毛玻璃后化为奶油光学光雾）
-    float bk1 = bokeh_disc(uv, float2(0.28, 0.34), 0.115, aspect) * orb_a.a * 0.34;
-    float bk2 = bokeh_disc(uv, float2(0.74, 0.48), 0.135, aspect) * orb_b.a * 0.32;
-    float bk3 = bokeh_disc(uv, float2(0.46, 0.72), 0.105, aspect) * orb_c.a * 0.30;
-    col = blend_orb_layer(col, lerp(orb_a.rgb, float3(1.0, 1.0, 1.0), 0.22), bk1);
-    col = blend_orb_layer(col, lerp(orb_b.rgb, float3(1.0, 1.0, 1.0), 0.18), bk2);
-    col = blend_orb_layer(col, lerp(orb_c.rgb, float3(1.0, 1.0, 1.0), 0.20), bk3);
+    float3 r1_dark = saturate(lerp(base_top.rgb * 1.15, orb_c.rgb * 0.28, 0.26 * orb_c.a) + float3(0.010, 0.016, 0.024));
+    float3 r2_dark = saturate(lerp(base_bottom.rgb * 0.92, orb_c.rgb * 0.18, 0.22 * orb_c.a) + base_top.rgb * 0.20);
+    float3 r3_dark = saturate(lerp(base_bottom.rgb * 0.48, orb_c.rgb * 0.10, 0.16 * orb_c.a));
 
-    // 4. 极细微极光丝带光泽与边缘收束层次
-    float ribbon = 0.5 + 0.5 * sin((uv.x * 2.2 - uv.y * 1.6) * 3.14159265);
-    float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-    float sheen_scale = lerp(0.04, 0.018, saturate(lum * 1.4));
-    col += (orb_a.rgb * 0.4 + orb_b.rgb * 0.4 + orb_c.rgb * 0.2) * (ribbon * sheen_scale * max(orb_a.a, max(orb_b.a, orb_c.a)));
+    float3 ridge1_col = lerp(r1_dark, r1_light, is_light);
+    float3 ridge2_col = lerp(r2_dark, r2_light, is_light);
+    float3 ridge3_col = lerp(r3_dark, r3_light, is_light);
 
-    float2 centered = (uv - 0.5) * 2.0;
-    float vignette = lerp(1.02, 0.94, saturate(dot(centered, centered) * 0.45));
-    col = saturate(col * vignette);
+    float m1 = ridge_mask(uv, 0.54, 0.088, 5.2, 0.8, px_y);
+    float m2 = ridge_mask(uv, 0.68, 0.074, 6.4, 2.3, px_y);
+    float m3 = ridge_mask(uv, 0.82, 0.054, 4.8, 4.1, px_y);
 
-    return float4(col, 1.0);
+    float d1 = saturate((uv.y - 0.45) * 1.35);
+    float d2 = saturate((uv.y - 0.60) * 1.65);
+    float d3 = saturate((uv.y - 0.76) * 2.20);
+    col = lerp(col, ridge1_col * lerp(1.04, 0.94, d1), m1 * 0.74);
+    col = lerp(col, ridge2_col * lerp(1.03, 0.93, d2), m2 * 0.86);
+    col = lerp(col, ridge3_col * lerp(1.02, 0.91, d3), m3 * 0.93);
+
+    // 4. 五枚克制柔和散景光斑（screen 叠加，穿玻璃后形成丝滑光雾层次）
+    float bokeh_gain = lerp(0.32, 0.26, is_light);
+    float b0 = soft_bokeh(uv, float2(0.14, 0.19), 0.048, aspect) * orb_a.a * bokeh_gain;
+    float b1 = soft_bokeh(uv, float2(0.30, 0.54), 0.082, aspect) * orb_b.a * bokeh_gain;
+    float b2 = soft_bokeh(uv, float2(0.46, 0.36), 0.112, aspect) * orb_a.a * bokeh_gain;
+    float b3 = soft_bokeh(uv, float2(0.62, 0.21), 0.052, aspect) * orb_b.a * bokeh_gain;
+    float b4 = soft_bokeh(uv, float2(0.80, 0.56), 0.086, aspect) * orb_a.a * bokeh_gain;
+    col = screen_blend(col, orb_a.rgb, b0 + b2 + b4);
+    col = screen_blend(col, orb_b.rgb, b1 + b3);
+
+    // 5. 两道极细同心几何光环弧线（圆心 (0.66, 0.28)，线宽 ~1.2px，极克制低透明度）
+    float2 ring_d = (uv - float2(0.66, 0.28)) * float2(aspect, 1.0);
+    float ring_r = length(ring_d);
+    float half_w = px_y * 0.58;
+    float ring_aa = px_y * 0.85;
+    float arc1 = 1.0 - smoothstep(half_w, half_w + ring_aa, abs(ring_r - 0.20));
+    float arc2 = 1.0 - smoothstep(half_w, half_w + ring_aa, abs(ring_r - 0.343));
+    float ring_alpha = saturate((arc1 + arc2 * 0.76) * lerp(0.11, 0.15, is_light) * max(orb_a.a, 0.35));
+    float3 ring_dark = screen_blend(col, lerp(orb_a.rgb, float3(1.0, 1.0, 1.0), 0.30), ring_alpha);
+    float3 ring_light = lerp(col, orb_a.rgb, ring_alpha);
+    col = lerp(ring_dark, ring_light, is_light);
+
+    return float4(saturate(col), 1.0);
 }
 
 float4 ps_gaussian_blur(VSOut input) : SV_TARGET

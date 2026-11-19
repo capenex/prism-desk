@@ -292,3 +292,187 @@ fn glass_backdrop_cache_hit_zero_reblur_and_steady_draw_calls_sla() {
     assert_eq!(backdrop_cache.recompute_count(), 2);
     assert_eq!(dc_steady_after, 3);
 }
+
+#[test]
+fn top_only_specular_rim_zero_side_bottom_glow_and_light_scenic_glass_purity() {
+    let (w, h) = (960u32, 600u32);
+    let scale = ScaleFactor::new(1.5);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+
+    // 1. 验证深色「微光夜璃」下 specular_rim=0.30 仅亮顶缘，左/右/底边零白框发白
+    let dark_backdrop = SceneBackdrop {
+        base_top: Color::from_rgba8(42, 63, 89, 255),
+        base_bottom: Color::from_rgba8(36, 53, 74, 255),
+        orb_a: Color::from_rgba8(125, 211, 252, 215),
+        orb_b: Color::from_rgba8(196, 181, 253, 195),
+        orb_c: Color::from_rgba8(53, 79, 110, 210),
+        blur_radius_px: 22.0,
+        grain_strength: 0.25,
+        window_opacity: 1.0,
+    };
+    let card_rect = Rect::<PhysicalPx>::from_xywh(140.0, 120.0, 320.0, 200.0);
+    let base_card = SdfRectPrimitive {
+        layer: PaintLayer::Base,
+        rect: card_rect,
+        clip,
+        radii: Corners::all(LogicalPx(14.0)).to_physical_clamped(scale, card_rect),
+        fill_top: Color::from_rgba8(28, 40, 56, 174),
+        fill_bottom: Color::from_rgba8(24, 35, 50, 182),
+        border_color: Color::from_rgba8(226, 242, 255, 28),
+        border_width: PhysicalPx(1.0),
+        glass_strength: 0.92,
+        specular_rim: 0.0,
+        ..Default::default()
+    };
+
+    let mut no_rim_scene = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(dark_backdrop),
+        window_corner_clip_px: 14.0,
+        ..Default::default()
+    };
+    no_rim_scene.sdf_rects.push(base_card);
+    let no_rim_px = render_headless_rgba8(&no_rim_scene, w, h, scale, true).expect("no-rim dark");
+
+    let mut with_rim_scene = no_rim_scene;
+    with_rim_scene.sdf_rects[0].specular_rim = 0.30;
+    let with_rim_px =
+        render_headless_rgba8(&with_rim_scene, w, h, scale, true).expect("with-rim dark");
+
+    let top_delta = sample_luma(&with_rim_px, w, 300, 120) - sample_luma(&no_rim_px, w, 300, 120);
+    let left_delta =
+        (sample_luma(&with_rim_px, w, 140, 220) - sample_luma(&no_rim_px, w, 140, 220)).abs();
+    let right_delta =
+        (sample_luma(&with_rim_px, w, 459, 220) - sample_luma(&no_rim_px, w, 459, 220)).abs();
+    let bottom_delta =
+        (sample_luma(&with_rim_px, w, 300, 319) - sample_luma(&no_rim_px, w, 300, 319)).abs();
+
+    assert!(
+        top_delta > 12.0 && top_delta < 95.0,
+        "Dark glass specular_rim=0.30 must yield restrained crisp top glint (delta={top_delta:.1})"
+    );
+    assert!(
+        left_delta <= 1.0 && right_delta <= 1.0 && bottom_delta <= 1.0,
+        "Side and bottom edges must NOT glow white (left={left_delta:.2}, right={right_delta:.2}, bottom={bottom_delta:.2})"
+    );
+
+    // 2. 验证浅色「晴空冰璃」山脊层次分明 + 高亮透白毛玻璃卡片纯净不发灰
+    let light_backdrop = SceneBackdrop {
+        base_top: Color::from_rgba8(183, 228, 248, 255),
+        base_bottom: Color::from_rgba8(199, 232, 247, 255),
+        orb_a: Color::from_rgba8(56, 189, 248, 210),
+        orb_b: Color::from_rgba8(125, 211, 252, 190),
+        orb_c: Color::from_rgba8(104, 174, 212, 220),
+        blur_radius_px: 22.0,
+        grain_strength: 0.22,
+        window_opacity: 1.0,
+    };
+    let light_sharp = render_headless_rgba8(
+        &ScenePrimitiveList {
+            clear_color: Color::TRANSPARENT,
+            backdrop: Some(light_backdrop),
+            window_corner_clip_px: 14.0,
+            ..Default::default()
+        },
+        w,
+        h,
+        scale,
+        true,
+    )
+    .expect("light sharp backdrop");
+
+    // 对比中空天际线 (y=36%) 与近景山脊区 (y=90%)，确认远近山峦层次分明而非糊成一团
+    let sky_luma = sample_luma(&light_sharp, w, w / 2, (h as f32 * 0.34) as u32);
+    let near_ridge_luma = sample_luma(&light_sharp, w, w / 2, (h as f32 * 0.90) as u32);
+    assert!(
+        sky_luma > near_ridge_luma + 22.0,
+        "Scenic light backdrop must show clear ridge depth contrast (sky={sky_luma:.1}, near_ridge={near_ridge_luma:.1})"
+    );
+
+    let mut light_glass_scene = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(light_backdrop),
+        window_corner_clip_px: 14.0,
+        ..Default::default()
+    };
+    light_glass_scene.sdf_rects.push(SdfRectPrimitive {
+        layer: PaintLayer::Base,
+        rect: card_rect,
+        clip,
+        radii: Corners::all(LogicalPx(16.0)).to_physical_clamped(scale, card_rect),
+        fill_top: Color::from_rgba8(251, 254, 255, 199),
+        fill_bottom: Color::from_rgba8(248, 253, 255, 204),
+        border_color: Color::from_rgba8(255, 255, 255, 140),
+        border_width: PhysicalPx(1.0),
+        shadow_color: Color::from_rgba8(14, 58, 92, 24),
+        shadow_blur: PhysicalPx(18.0),
+        shadow_offset_y: PhysicalPx(6.0),
+        glass_strength: 0.94,
+        specular_rim: 0.30,
+        ..Default::default()
+    });
+    light_glass_scene.texts.push(TextRunPrimitive {
+        layer: PaintLayer::Base,
+        origin: Point::new(PhysicalPx(168.0), PhysicalPx(148.0)),
+        clip,
+        text: "晴空冰璃 · 高质量中文字形与山脊毛玻璃验证".to_string(),
+        font_role: FontRole::UiSemibold,
+        logical_font_size: LogicalPx(14.0),
+        color: Color::from_rgba8(17, 37, 52, 255),
+        max_logical_width: Some(LogicalPx(260.0)),
+        ellipsis: false,
+    });
+    light_glass_scene.texts.push(TextRunPrimitive {
+        layer: PaintLayer::Base,
+        origin: Point::new(PhysicalPx(168.0), PhysicalPx(188.0)),
+        clip,
+        text: "while left <= right: mid = (left + right) // 2".to_string(),
+        font_role: FontRole::Mono,
+        logical_font_size: LogicalPx(12.5),
+        color: Color::from_rgba8(22, 48, 66, 255),
+        max_logical_width: Some(LogicalPx(260.0)),
+        ellipsis: false,
+    });
+
+    let light_glass_px =
+        render_headless_rgba8(&light_glass_scene, w, h, scale, true).expect("light glass card");
+    let card_clean_luma = sample_luma(&light_glass_px, w, 300, 260);
+    assert!(
+        card_clean_luma > 218.0,
+        "Light frosted white glass (alpha=0.78) must stay pure & luminous, got luma={card_clean_luma:.1}"
+    );
+
+    // 3. 验证中文与等宽字形严格整数像素对齐且含平滑灰度抗锯齿（无半像素发虚/裁顶）
+    let gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut engine = DirectWriteTextEngine::new().expect("DirectWrite");
+    let glyphs = engine
+        .shape_and_cache_glyphs(
+            &gpu.context,
+            &mut atlas,
+            1,
+            "晴空冰璃微光夜璃工作区高显示编译管线 while <= 2",
+            FontRole::UiRegular,
+            LogicalPx(13.5),
+            scale,
+            Point::new(PhysicalPx(16.3), PhysicalPx(24.7)),
+            None,
+            false,
+        )
+        .expect("shape CJK + mono glyphs");
+    assert!(glyphs.len() >= 20);
+    for g in &glyphs {
+        for coord in g.dst_ltrb {
+            assert!(
+                coord.fract().abs() < 1e-5,
+                "Glyph dst_ltrb must be exact integer pixels to prevent bilinear blur: {:?}",
+                g.dst_ltrb
+            );
+        }
+        assert!(
+            g.dst_ltrb[3] - g.dst_ltrb[1] >= 3.0,
+            "Padded glyph height must include 1px top/bottom guard band: {:?}",
+            g.dst_ltrb
+        );
+    }
+}

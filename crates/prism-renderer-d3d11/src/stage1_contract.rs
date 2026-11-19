@@ -141,7 +141,9 @@ impl DecodedPremulImage {
             return false;
         }
         self.premul_rgba8
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .all(|px| px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3])
     }
 }

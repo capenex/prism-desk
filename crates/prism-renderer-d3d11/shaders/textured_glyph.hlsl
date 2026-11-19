@@ -95,13 +95,13 @@ float4 ps_main(PSInput input) : SV_TARGET
     if (input.params.x < 0.5)
     {
         // Mode 0 (GrayscaleMask): DirectWrite single-channel glyph coverage stored in .a channel.
-        // Apply perceptual stem gamma compensation so dark text on light frost AND light text on ink night
-        // both retain crisp stroke weight without haloing.
+        // Unpremultiply ink color before measuring luminance so semi-transparent text keeps accurate stem gamma.
         float cov = tex.a;
         if (cov <= 0.002)
             discard;
-        float lum = dot(input.color_pm.rgb, float3(0.2126, 0.7152, 0.0722));
-        float gamma_adj = lerp(1.18, 0.86, saturate(lum * 1.6));
+        float3 ink_rgb = input.color_pm.rgb / max(input.color_pm.a, 0.001);
+        float lum = dot(ink_rgb, float3(0.2126, 0.7152, 0.0722));
+        float gamma_adj = lerp(1.08, 0.90, saturate(lum * 1.6));
         float adjusted_cov = pow(saturate(cov), gamma_adj);
         out_pm = input.color_pm * adjusted_cov;
     }

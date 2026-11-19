@@ -148,11 +148,10 @@ impl GrayscaleGlyphCache {
             0,
         );
 
-        let rendering_mode = if font_em_size >= 20.0 {
-            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC
-        } else {
-            DWRITE_RENDERING_MODE_NATURAL
-        };
+        // 统一使用 NATURAL_SYMMETRIC（6x5 双向对称抗锯齿 + 像素网格对齐）+ 原生 GRAYSCALE，
+        // 彻底避免 NATURAL 纵向无抗锯齿导致的中文细横划裁顶/断笔，以及 ClearType 3x1 二次水平滤镜发虚。
+        let rendering_mode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+        let has_factory2 = self.dwrite_factory2.is_some();
 
         let analysis = unsafe {
             if let Some(f2) = &self.dwrite_factory2 {
@@ -162,7 +161,7 @@ impl GrayscaleGlyphCache {
                     rendering_mode,
                     DWRITE_MEASURING_MODE_NATURAL,
                     DWRITE_GRID_FIT_MODE_ENABLED,
-                    DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
                     0.0,
                     0.0,
                 )
@@ -180,26 +179,37 @@ impl GrayscaleGlyphCache {
         }
         .ok()?;
 
-        // 优先提取 CLEARTYPE_3x1 并以对称零相位核 [1, 2, 1]/4 融合为高锐度单通道覆盖率纹素；
-        // 若字体仅支持单通道则无缝回退 ALIASED_1x1
-        let mut use_cleartype = true;
-        let mut bounds = unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1) }
-            .unwrap_or(RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            });
-
-        if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
-            if let Ok(aliased_rc) =
-                unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1) }
-            {
-                if aliased_rc.right > aliased_rc.left && aliased_rc.bottom > aliased_rc.top {
-                    bounds = aliased_rc;
-                    use_cleartype = false;
-                }
+        // Factory2 GRAYSCALE 模式下 DWRITE_TEXTURE_ALIASED_1x1 直接输出 8-bit 高锐度灰度抗锯齿掩码；
+        // Win7 回退路径或特殊字体则无缝回退至 CLEARTYPE_3x1 并以对称零相位核 [1, 2, 1]/4 融合。
+        let empty_rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let (mut use_cleartype, bounds) = if has_factory2 {
+            let gray_rc = unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1) }
+                .unwrap_or(empty_rect);
+            if gray_rc.right > gray_rc.left && gray_rc.bottom > gray_rc.top {
+                (false, gray_rc)
+            } else {
+                let ct_rc = unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1) }
+                    .unwrap_or(empty_rect);
+                (true, ct_rc)
             }
+        } else {
+            let ct_rc = unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1) }
+                .unwrap_or(empty_rect);
+            if ct_rc.right > ct_rc.left && ct_rc.bottom > ct_rc.top {
+                (true, ct_rc)
+            } else {
+                let gray_rc = unsafe { analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1) }
+                    .unwrap_or(empty_rect);
+                (false, gray_rc)
+            }
+        };
+        if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+            use_cleartype = false;
         }
 
         let w_i32 = bounds.right - bounds.left;
@@ -218,23 +228,28 @@ impl GrayscaleGlyphCache {
             return None;
         }
 
-        let w = (w_i32 as u32).min(ATLAS_SIZE - 16);
-        let h = (h_i32 as u32).min(ATLAS_SIZE - 16);
-        let clamped_bounds = RECT {
-            left: bounds.left,
-            top: bounds.top,
-            right: bounds.left + (w as i32),
-            bottom: bounds.top + (h as i32),
+        // 四周各外扩 1px 安全留白：既承接字形顶部/边沿亚像素抗锯齿外溢杜绝切边，又防止双线性采样串色
+        const GLYPH_PAD_PX: i32 = 1;
+        let padded_left = bounds.left.saturating_sub(GLYPH_PAD_PX);
+        let padded_top = bounds.top.saturating_sub(GLYPH_PAD_PX);
+        let w = ((w_i32 + GLYPH_PAD_PX * 2) as u32).min(ATLAS_SIZE - 16);
+        let h = ((h_i32 + GLYPH_PAD_PX * 2) as u32).min(ATLAS_SIZE - 16);
+        let padded_bounds = RECT {
+            left: padded_left,
+            top: padded_top,
+            right: padded_left + (w as i32),
+            bottom: padded_top + (h as i32),
         };
         let pixel_count = (w as usize) * (h as usize);
 
         if use_cleartype {
             let ct_len = pixel_count * 3;
             self.scratch_alpha.resize(ct_len, 0);
+            self.scratch_alpha[..ct_len].fill(0);
             if unsafe {
                 analysis.CreateAlphaTexture(
                     DWRITE_TEXTURE_CLEARTYPE_3x1,
-                    &clamped_bounds,
+                    &padded_bounds,
                     &mut self.scratch_alpha[..ct_len],
                 )
             }
@@ -255,10 +270,11 @@ impl GrayscaleGlyphCache {
             }
         } else {
             self.scratch_alpha.resize(pixel_count, 0);
+            self.scratch_alpha[..pixel_count].fill(0);
             if unsafe {
                 analysis.CreateAlphaTexture(
                     DWRITE_TEXTURE_ALIASED_1x1,
-                    &clamped_bounds,
+                    &padded_bounds,
                     &mut self.scratch_alpha[..pixel_count],
                 )
             }
@@ -277,8 +293,8 @@ impl GrayscaleGlyphCache {
         }
 
         let placement = CachedGlyphPlacement {
-            offset_left_px: clamped_bounds.left.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
-            offset_top_px: clamped_bounds.top.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            offset_left_px: padded_bounds.left.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            offset_top_px: padded_bounds.top.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
             width_px: w.min(u16::MAX as u32) as u16,
             height_px: h.min(u16::MAX as u32) as u16,
             sampling_mode: AtlasSamplingMode::GrayscaleMask,

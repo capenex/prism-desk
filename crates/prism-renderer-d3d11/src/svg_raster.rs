@@ -304,12 +304,9 @@ impl XmlElement {
 }
 
 fn find_svg_root(elements: &[XmlElement]) -> Option<&XmlElement> {
-    for el in elements {
-        if local_tag_name(&el.tag).eq_ignore_ascii_case("svg") {
-            return Some(el);
-        }
-    }
-    None
+    elements
+        .iter()
+        .find(|el| local_tag_name(&el.tag).eq_ignore_ascii_case("svg"))
 }
 
 fn local_tag_name(tag: &str) -> &str {
@@ -344,8 +341,8 @@ fn parse_svg_xml_tree(src: &str) -> Result<Vec<XmlElement>, SvgRasterError> {
         }
 
         let rest = &src[pos..];
-        if rest.starts_with("<!--") {
-            let Some(end_comment) = rest[4..].find("-->") else {
+        if let Some(after_comment) = rest.strip_prefix("<!--") {
+            let Some(end_comment) = after_comment.find("-->") else {
                 return Err(SvgRasterError::MalformedXml(
                     "unclosed XML comment".to_string(),
                 ));
@@ -353,8 +350,8 @@ fn parse_svg_xml_tree(src: &str) -> Result<Vec<XmlElement>, SvgRasterError> {
             pos += 4 + end_comment + 3;
             continue;
         }
-        if rest.starts_with("<![CDATA[") {
-            let Some(end_cdata) = rest[9..].find("]]>") else {
+        if let Some(after_cdata) = rest.strip_prefix("<![CDATA[") {
+            let Some(end_cdata) = after_cdata.find("]]>") else {
                 return Err(SvgRasterError::MalformedXml(
                     "unclosed CDATA section".to_string(),
                 ));
@@ -362,8 +359,8 @@ fn parse_svg_xml_tree(src: &str) -> Result<Vec<XmlElement>, SvgRasterError> {
             pos += 9 + end_cdata + 3;
             continue;
         }
-        if rest.starts_with("<?") {
-            let Some(end_pi) = rest[2..].find("?>") else {
+        if let Some(after_pi) = rest.strip_prefix("<?") {
+            let Some(end_pi) = after_pi.find("?>") else {
                 return Err(SvgRasterError::MalformedXml(
                     "unclosed XML processing instruction".to_string(),
                 ));
@@ -1201,6 +1198,7 @@ impl VectorPath {
             .push(PathSeg::Cubic(c1, c2, to));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arc_to(
         &mut self,
         cur: Pt,
@@ -1674,7 +1672,7 @@ fn build_poly_path(points_str: &str, close: bool) -> Option<VectorPath> {
     let first = Pt::new(nums[0], nums[1]);
     p.move_to(first);
     let mut cur = first;
-    for pair in nums[2..].chunks_exact(2) {
+    for pair in nums[2..].as_chunks::<2>().0 {
         let next = Pt::new(pair[0], pair[1]);
         p.line_to(cur, next);
         cur = next;

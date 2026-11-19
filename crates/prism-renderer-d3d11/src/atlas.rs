@@ -137,6 +137,7 @@ impl GlyphTextureAtlas {
     }
 
     /// 分配图集子矩形并上传 RGBA8 纹素（十万行滚动满载时自动清退旧页，零泄漏零崩溃）
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_rgba8(
         &mut self,
         context: &ID3D11DeviceContext,
@@ -154,12 +155,9 @@ impl GlyphTextureAtlas {
         {
             return None;
         }
-        let Some(required_bytes) = (width as usize)
+        let required_bytes = (width as usize)
             .checked_mul(height as usize)
-            .and_then(|px| px.checked_mul(4))
-        else {
-            return None;
-        };
+            .and_then(|px| px.checked_mul(4))?;
         if rgba_bytes.len() < required_bytes {
             return None;
         }

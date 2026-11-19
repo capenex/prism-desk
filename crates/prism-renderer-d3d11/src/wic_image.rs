@@ -363,7 +363,7 @@ fn decode_first_frame(
     // 数学上 100% 保证 `r <= a && g <= a && b <= a` 预乘不变量。
     match channel_order {
         PremulChannelOrder::Rgba => {
-            for px in buf.chunks_exact_mut(4) {
+            for px in buf.as_chunks_mut::<4>().0 {
                 let a = px[3];
                 px[0] = px[0].min(a);
                 px[1] = px[1].min(a);
@@ -371,7 +371,7 @@ fn decode_first_frame(
             }
         }
         PremulChannelOrder::Bgra => {
-            for px in buf.chunks_exact_mut(4) {
+            for px in buf.as_chunks_mut::<4>().0 {
                 let a = px[3];
                 let r = px[2].min(a);
                 let g = px[1].min(a);
