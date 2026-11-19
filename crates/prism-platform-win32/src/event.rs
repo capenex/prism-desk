@@ -22,6 +22,8 @@ pub enum CursorIcon {
     Pointer,
     Text,
     Grab,
+    ColResize,
+    RowResize,
 }
 
 bitflags! {

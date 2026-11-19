@@ -32,6 +32,7 @@ pub struct Div {
     pub clip_children: bool,
     pub cursor: CursorIcon,
     pub action_tag: Option<u32>,
+    pub drag_tag: Option<u32>,
     pub caption_interactive: bool,
     /// 开启后该容器成为局部鼠标穿透镂空孔洞（DirectComposition alpha=0 + Win32 HTTRANSPARENT）
     pub passthrough_hole: bool,
@@ -67,6 +68,7 @@ impl Div {
             clip_children: false,
             cursor: CursorIcon::Default,
             action_tag: None,
+            drag_tag: None,
             caption_interactive: false,
             passthrough_hole: false,
             immune_to_punch_hole: false,
@@ -232,10 +234,27 @@ impl Div {
         self
     }
 
+    pub fn cursor(mut self, icon: CursorIcon) -> Self {
+        self.cursor = icon;
+        self
+    }
+
     pub fn on_click(mut self, id: WidgetId, action_tag: u32) -> Self {
         self.id = Some(id);
         self.action_tag = Some(action_tag);
-        self.cursor = CursorIcon::Pointer;
+        if self.cursor == CursorIcon::Default {
+            self.cursor = CursorIcon::Pointer;
+        }
+        self
+    }
+
+    /// 绑定指针拖拽捕获：按下立即触发 `DragPhase::Start`，移动持续触发 `Move`，松手触发 `End`。
+    pub fn on_drag(mut self, id: WidgetId, drag_tag: u32) -> Self {
+        self.id = Some(id);
+        self.drag_tag = Some(drag_tag);
+        if self.cursor == CursorIcon::Default {
+            self.cursor = CursorIcon::Grab;
+        }
         self
     }
 

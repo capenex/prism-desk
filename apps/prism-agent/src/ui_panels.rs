@@ -1,6 +1,5 @@
 //! 无缝左右侧栏（全面复用 `prism_kit::recipes` 控件与 `prism_kit::syntax` 语法高亮）
 
-use crate::animator::INSPECTOR_EXPANDED_WIDTH;
 use crate::state::{
     AgentAppState, RightTab, ACT_ATTACH_SELECTED, ACT_COPY_PREVIEW, ACT_FILE_ROW_BASE,
     ACT_PRESET_CHECK, ACT_PRESET_PE, ACT_PRESET_SCAN, ACT_REFRESH_FILES, ACT_RIGHT_TAB_PREVIEW,
@@ -77,9 +76,16 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
         s.scrollbar_thumb,
     );
 
+    let list_wrap = col()
+        .flex_grow(1.0)
+        .min_height(0.0)
+        .padding_ltrb(0.0, 0.0, 0.0, 6.0)
+        .clip()
+        .child(vlist);
+
     let quick_cmds = col()
         .flex_shrink(0.0)
-        .padding_ltrb(0.0, 2.0, 0.0, 0.0)
+        .padding_ltrb(0.0, 6.0, 0.0, 0.0)
         .gap(2.0)
         .child(
             row()
@@ -124,7 +130,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
         );
 
     col()
-        .width(228.0)
+        .width(state.left_splitter.size)
         .flex_shrink(0.0)
         .min_height(0.0)
         .padding_xy(10.0, 12.0)
@@ -133,7 +139,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &UiContext, theme: &Design
         .backdrop_glass(theme.surface.glass_strength)
         .child(header)
         .child(search_box)
-        .child(vlist)
+        .child(list_wrap)
         .child(divider(s.hairline, false))
         .child(quick_cmds)
 }
@@ -145,6 +151,7 @@ pub fn build_right_inspector(
     progress: f32,
 ) -> Div {
     let p = progress.clamp(0.0, 1.0);
+    let drawer_w = state.right_splitter.size;
     let seg_tabs = segmented_tabs_sliding(
         ctx,
         theme,
@@ -163,7 +170,7 @@ pub fn build_right_inspector(
             },
         ],
         state.animator.right_tab_slide.value(),
-        Some(INSPECTOR_EXPANDED_WIDTH - 24.0),
+        Some((drawer_w - 24.0).max(120.0)),
     );
 
     let content = match state.right_tab {
@@ -171,9 +178,9 @@ pub fn build_right_inspector(
         RightTab::Steps => build_steps_tab(state, theme),
     };
 
-    // 引擎级零重排滑入滑出抽屉：布局宽度恒锁 INSPECTOR_EXPANDED_WIDTH，纯靠 visual_offset + opacity 丝滑进出
+    // 引擎级零重排滑入滑出抽屉：开关期间宽度读取 right_splitter.size，纯靠 visual_offset + opacity 丝滑进出
     col()
-        .width(INSPECTOR_EXPANDED_WIDTH)
+        .width(drawer_w)
         .flex_shrink(0.0)
         .min_height(0.0)
         .padding_all(12.0)
@@ -181,7 +188,7 @@ pub fn build_right_inspector(
         .bg(theme.semantic.inspector_bg)
         .backdrop_glass(theme.surface.glass_strength)
         .opacity(p)
-        .visual_offset((1.0 - p) * INSPECTOR_EXPANDED_WIDTH, 0.0)
+        .visual_offset((1.0 - p) * drawer_w, 0.0)
         .clip()
         .child(seg_tabs)
         .child(content)
@@ -220,9 +227,8 @@ fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme
         .bg(s.code_bg)
         .hover_sheen(theme.surface.hover_sheen)
         .border(1.0, s.code_border)
-        .shadow(18.0, 6.0, s.bubble_shadow)
         .clip()
-        .child(Text::spans(state.preview_spans().to_vec()).size(11.0).mono().color(s.code_fg).wrap());
+        .child(Text::spans(state.preview_spans().to_vec()).size(12.0).mono().color(s.code_fg).wrap());
 
     let actions = row()
         .flex_shrink(0.0)
@@ -235,7 +241,7 @@ fn build_preview_tab(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme
             "加入上下文",
             true,
         ))
-        .child(secondary_button(
+        .child(ghost_button(
             ctx,
             theme,
             WidgetId::from_label("btn_copy_prev"),
@@ -277,7 +283,6 @@ fn build_steps_tab(state: &AgentAppState, theme: &DesignTheme) -> Div {
                 .bg(s.code_bg)
                 .hover_sheen(theme.surface.hover_sheen * 0.75)
                 .border(1.0, s.code_border)
-                .shadow(14.0, 4.0, s.bubble_shadow)
                 .child(
                     row()
                         .align(Align::Center)
@@ -301,16 +306,26 @@ fn build_steps_tab(state: &AgentAppState, theme: &DesignTheme) -> Div {
         );
     }
 
+    let stats_group = col()
+        .flex_shrink(0.0)
+        .radius(theme.metrics.radius_md)
+        .bg(s.tab_track_bg)
+        .border(1.0, s.code_border)
+        .clip()
+        .child(stat_row(theme, "对话轮次", format!("{}", state.turns.len())))
+        .child(divider(s.hairline, false))
+        .child(stat_row(theme, "工具调用 / 拦截", format!("{} / {}", all_tools.len(), blocked_cnt)))
+        .child(divider(s.hairline, false))
+        .child(stat_row(theme, "最近耗时", format!("{} ms", state.last_duration_ms)))
+        .child(divider(s.hairline, false))
+        .child(stat_row(theme, "累计 Tokens", format!("~{}", state.total_tokens)));
+
     col()
         .flex_grow(1.0)
         .min_width(0.0)
         .min_height(0.0)
-        .gap(8.0)
-        .child(stat_row(theme, "对话轮次", format!("{}", state.turns.len())))
-        .child(stat_row(theme, "工具调用 / 拦截", format!("{} / {}", all_tools.len(), blocked_cnt)))
-        .child(stat_row(theme, "最近耗时", format!("{} ms", state.last_duration_ms)))
-        .child(stat_row(theme, "累计 Tokens", format!("~{}", state.total_tokens)))
-        .child(divider(s.hairline, false))
+        .gap(10.0)
+        .child(stats_group)
         .child(Text::new("工具调用轨迹").size(11.5).semibold().color(s.text_muted))
         .child(steps_col)
 }
@@ -319,9 +334,7 @@ fn stat_row(theme: &DesignTheme, lbl: &str, val: String) -> Div {
     let s = &theme.semantic;
     row()
         .flex_shrink(0.0)
-        .padding_xy(10.0, 8.0)
-        .radius(theme.metrics.radius_md)
-        .bg(s.tab_track_bg)
+        .padding_xy(12.0, 8.0)
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
         .child(Text::new(lbl).size(12.0).color(s.text_secondary))
@@ -335,7 +348,20 @@ fn compact_rel_label(rel: &str) -> String {
         .replace("/src/", "/");
     let parts: Vec<&str> = trimmed.split('/').collect();
     if parts.len() >= 2 {
-        format!("{}/{}", parts[0], parts[parts.len() - 1])
+        let dir = match parts[0] {
+            "lumina-md" => "lumina",
+            "prism-core" => "core",
+            "prism-kit" => "kit",
+            "prism-agent" => "agent",
+            "prism-renderer-d3d11" => "d3d11",
+            "prism-platform-win32" => "win32",
+            "prism-webview-bridge" => "wv2",
+            "prism-math" => "math",
+            "prism-mvp" => "mvp",
+            "prism-spotlight" => "spotlight",
+            other => other,
+        };
+        format!("{dir}/{}", parts[parts.len() - 1])
     } else {
         trimmed
     }

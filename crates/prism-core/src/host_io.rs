@@ -3,6 +3,7 @@
 //! 将 `prism-platform-win32` 的托盘、全局热键、OLE 拖放、窗口持久化与系统剪贴板
 //! 封装为纯数据命令 `SystemIoCommand` 与纯数据事件 `AppEvent`，供 `PrismApplication` 按需使用。
 
+use crate::interaction::DragEvent;
 use crate::system_action::{ClipboardProvider, SystemAction, SystemClipboard};
 use prism_math::{LogicalPx, PhysicalPx, Point, ScaleFactor, Size};
 use prism_platform_win32::{
@@ -40,6 +41,8 @@ pub enum AppEvent {
         button: MouseButton,
         modifiers: Modifiers,
     },
+    /// 通用指针拖拽生命周期事件（由 `Div::on_drag` 捕获触发，支持分栏 Splitter 与连续滑块）
+    Drag(DragEvent),
     MouseWheel {
         position: Point<LogicalPx>,
         delta_x: f32,

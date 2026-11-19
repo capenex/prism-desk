@@ -291,7 +291,7 @@ pub fn resolve_liuli_theme(
             text_secondary: s.text_secondary,
             text_muted: s.text_muted,
             tool_fg: s.tool_fg,
-            status_success: hex(52, 211, 153),
+            status_success: if s.is_light { hex(15, 138, 95) } else { hex(52, 211, 153) },
             status_danger: if s.is_light { hex(225, 29, 72) } else { hex(251, 113, 133) },
             hairline: s.hairline,
             bubble_shadow: s.bubble_shadow,

@@ -43,10 +43,10 @@ pub fn user_bubble(theme: &DesignTheme, content: &str, meta: Option<&str>) -> Di
         .specular_rim(surf.user_rim)
         .hover_sheen(surf.hover_sheen)
         .border(border_w, s.user_bubble_border)
-        .shadow(22.0, 8.0, s.bubble_shadow)
+        .shadow(10.0, 3.0, s.bubble_shadow)
         .child(
             Text::spans(parse_inline_markdown(content, &user_md))
-                .size(13.5)
+                .size(14.0)
                 .color(s.user_bubble_fg)
                 .wrap(),
         );
@@ -57,7 +57,7 @@ pub fn user_bubble(theme: &DesignTheme, content: &str, meta: Option<&str>) -> Di
             row()
                 .padding_xy(4.0, 2.0)
                 .align(Align::Center)
-                .child(Text::new(meta_text).size(11.0).mono().color(s.text_muted)),
+                .child(Text::new(meta_text).size(12.0).mono().color(s.text_muted)),
         );
     }
 
@@ -74,7 +74,7 @@ pub fn user_bubble(theme: &DesignTheme, content: &str, meta: Option<&str>) -> Di
 pub fn agent_markdown_body(theme: &DesignTheme, markdown: &str) -> Element {
     let md_style = theme.inline_md_style();
     Text::spans(parse_inline_markdown(markdown, &md_style))
-        .size(13.5)
+        .size(14.0)
         .color(theme.semantic.text_primary)
         .wrap()
         .into()
@@ -101,7 +101,7 @@ pub fn agent_bubble(
         .specular_rim(surf.specular_rim)
         .hover_sheen(surf.hover_sheen)
         .border(1.0, s.agent_bubble_border)
-        .shadow(24.0, 9.0, s.bubble_shadow);
+        .shadow(10.0, 3.0, s.bubble_shadow);
 
     for child in children {
         bubble = bubble.child(child);
@@ -111,13 +111,13 @@ pub fn agent_bubble(
     if meta_title.is_some() || meta_detail.is_some() {
         let mut meta_row = row().padding_xy(4.0, 2.0).align(Align::Center).gap(6.0);
         if let Some(title) = meta_title {
-            meta_row = meta_row.child(Text::new(title).size(11.0).semibold().color(s.accent));
+            meta_row = meta_row.child(Text::new(title).size(12.0).semibold().color(s.accent));
         }
         if meta_title.is_some() && meta_detail.is_some() {
-            meta_row = meta_row.child(Text::new("·").size(11.0).color(s.text_muted));
+            meta_row = meta_row.child(Text::new("·").size(12.0).color(s.text_muted));
         }
         if let Some(detail) = meta_detail {
-            meta_row = meta_row.child(Text::new(detail).size(11.0).mono().color(s.text_muted));
+            meta_row = meta_row.child(Text::new(detail).size(12.0).mono().color(s.text_muted));
         }
         block = block.child(meta_row);
     }
@@ -178,7 +178,7 @@ pub fn syntax_code_block_with_hover(
                 .bg(s.code_header_bg)
                 .align(Align::Center)
                 .justify(Justify::SpaceBetween)
-                .child(Text::new(header_title).size(11.0).mono().color(s.text_muted))
+                .child(Text::new(header_title).size(12.0).mono().color(s.text_muted))
                 .child(
                     row()
                         .height(24.0)
@@ -189,7 +189,7 @@ pub fn syntax_code_block_with_hover(
                         .on_click(props.copy_btn_id, props.copy_action_tag)
                         .child(
                             Text::new(props.copy_label)
-                                .size(11.0)
+                                .size(12.0)
                                 .color(if copy_hov { s.text_primary } else { s.text_secondary }),
                         ),
                 ),
@@ -198,6 +198,6 @@ pub fn syntax_code_block_with_hover(
             col()
                 .min_width(0.0)
                 .padding_xy(13.0, 11.0)
-                .child(Text::spans(spans).size(11.5).mono().color(s.code_fg).wrap()),
+                .child(Text::spans(spans).size(12.0).mono().color(s.code_fg).wrap()),
         )
 }

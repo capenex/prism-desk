@@ -105,6 +105,8 @@ pub(crate) fn apply_cursor_icon(icon: CursorIcon) {
         CursorIcon::Pointer => IDC_HAND,
         CursorIcon::Text => IDC_IBEAM,
         CursorIcon::Grab => IDC_SIZEALL,
+        CursorIcon::ColResize => IDC_SIZEWE,
+        CursorIcon::RowResize => IDC_SIZENS,
     };
     unsafe {
         if let Ok(hcur) = LoadCursorW(None, id) {

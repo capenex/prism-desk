@@ -65,10 +65,14 @@ fn all_fifteen_liuli_combinations_lock_mode_a_and_zero_chalk_border() {
                 assert!(theme.semantic.user_bubble_border.a <= 0.125);
                 assert!(theme.semantic.agent_bubble_border.a <= 0.045);
                 assert!(theme.semantic.hairline.a <= 0.03);
+                assert!(theme.semantic.bubble_shadow.a <= 0.09);
+                assert_eq!(theme.semantic.status_success, Color::from_rgba8(15, 138, 95, 255));
             } else {
                 assert!(theme.surface.user_rim <= 0.12);
                 assert!(theme.surface.specular_rim <= 0.20);
                 assert!(theme.semantic.hairline.a <= 0.05);
+                assert_eq!(theme.semantic.user_bubble_fg, Color::from_rgba8(238, 246, 255, 255));
+                assert_eq!(theme.semantic.status_success, Color::from_rgba8(52, 211, 153, 255));
             }
             assert!(theme.surface.hover_sheen >= 0.45 && theme.surface.hover_sheen <= 0.60);
         }
@@ -581,11 +585,14 @@ fn visual_tuning_clamp_apply_and_dual_tab_appearance_actions() {
     let ctx = UiContext::new(ThemeId::InkNight);
     let _tabbed_presets = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Presets, 0.0, 1.0, &actions);
     let _tabbed_tuning = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Tuning, 1.0, 1.0, &actions);
+    engine.switch_preset(StylePreset::NordicClean, None);
+    let _solid_presets = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Presets, 0.0, 1.0, &actions);
+    let _solid_tuning = appearance_popover_tabbed(&ctx, &engine, 1.0, AppearanceTab::Tuning, 1.0, 1.0, &actions);
 }
 
 #[test]
 fn contrast_profiles_match_specs_cli_parser_and_appearance_actions() {
-    assert_eq!(VisualTuning::default(), ContrastProfile::High.tuning());
+    assert_eq!(VisualTuning::default(), ContrastProfile::Medium.tuning());
     assert_eq!(VisualTuning::from_profile(ContrastProfile::Soft), VisualTuning {
         contrast: 0.96, saturation: 1.05, panel_opacity: 0.94, text_contrast: 1.00, edge_refraction: 0.95,
     });
@@ -606,13 +613,14 @@ fn contrast_profiles_match_specs_cli_parser_and_appearance_actions() {
     let mut engine = ThemeEngine::default();
     let actions = AppearanceActions::from_base(9000);
     assert!(actions.profile_high < 9096);
-    assert_eq!(engine.contrast_profile(), Some(ContrastProfile::High));
-    assert_eq!(
-        actions.handle_action(actions.profile_medium, &mut engine, None),
-        Some(AppearanceEvent::TuningChanged(ContrastProfile::Medium.tuning()))
-    );
     assert_eq!(engine.contrast_profile(), Some(ContrastProfile::Medium));
     assert!(engine.tuning_copy_text().contains("profile=medium"));
+    assert_eq!(
+        actions.handle_action(actions.profile_high, &mut engine, None),
+        Some(AppearanceEvent::TuningChanged(ContrastProfile::High.tuning()))
+    );
+    assert_eq!(engine.contrast_profile(), Some(ContrastProfile::High));
+    assert!(engine.tuning_copy_text().contains("profile=high"));
 
     assert_eq!(
         actions.handle_action(actions.profile_soft, &mut engine, None),

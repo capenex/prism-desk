@@ -5,6 +5,7 @@ mod appearance_tuning;
 pub mod chat;
 pub mod composer;
 pub mod controls;
+pub mod splitter;
 
 pub use appearance::{
     appearance_popover, appearance_popover_sliding, appearance_popover_tabbed, AppearanceActions,
@@ -19,3 +20,4 @@ pub use controls::{
     ghost_button, ghost_icon_button, primary_button, search_input, secondary_button,
     segmented_tabs, segmented_tabs_sliding, sidebar_file_row, sidebar_file_row_with_hover, TabItem,
 };
+pub use splitter::{splitter_handle, SplitterAxis, SplitterState};

@@ -5,11 +5,11 @@ use crate::state::{AgentAppState, RightTab, PREVIEW_MAX_LINES};
 use crate::state_seed::*;
 use crate::wallpaper_dialog::open_wallpaper_file_dialog;
 use prism_core::{
-    AppCommandSink, AppEvent, DispatchedAction, KeyCode, SystemAction, UiContext, WidgetId,
-    WindowCommand,
+    AppCommandSink, AppEvent, DispatchedAction, DragPhase, KeyCode, SystemAction, UiContext,
+    WidgetId, WindowCommand,
 };
 use prism_kit::modal::{modal_card_rect, should_dismiss, ModalInput};
-use prism_kit::recipes::AppearanceEvent;
+use prism_kit::recipes::{AppearanceEvent, SplitterAxis};
 use prism_kit::theme::StylePreset;
 use prism_kit::toast::toast_widget_id;
 use prism_kit::ToastKind;
@@ -50,6 +50,24 @@ impl AgentAppState {
                         .map(|s| s.text.clone())
                         .unwrap_or_default();
                     self.submit_prompt(&txt, ctx);
+                }
+            }
+            AppEvent::Drag(drag) => {
+                if drag.drag_tag == DRAG_LEFT_SPLITTER {
+                    let _ = self.left_splitter.apply_drag(drag, SplitterAxis::Horizontal, false);
+                } else if drag.drag_tag == DRAG_RIGHT_SPLITTER {
+                    let _ = self.right_splitter.apply_drag(drag, SplitterAxis::Horizontal, true);
+                } else if let Some(ev) = APPEARANCE_ACTIONS.handle_drag(drag, &mut self.theme_engine) {
+                    self.theme_engine.sync_ui_context(ctx);
+                    if matches!(ev, AppearanceEvent::BlurChanged(_)) {
+                        sink.window_commands.push(WindowCommand::SetDarkTitlebarHint(
+                            !self.theme_engine.theme().is_light,
+                        ));
+                    }
+                    self.refresh_preview_spans_cache();
+                    if drag.phase == DragPhase::End {
+                        self.save_persisted_visual_prefs();
+                    }
                 }
             }
             AppEvent::CloseRequested => {
@@ -343,5 +361,60 @@ impl AgentAppState {
             }
             AppearanceEvent::ConsumedNoop => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prism_core::DragEvent;
+    use prism_math::Rect;
+
+    fn drag_ev(tag: u32, phase: DragPhase, x: f32, total_dx: f32, rect: Rect<LogicalPx>) -> DragEvent {
+        DragEvent {
+            widget_id: WidgetId::from_label("agent_drag_test"),
+            drag_tag: tag,
+            phase,
+            position: Point::new(LogicalPx(x), LogicalPx(200.0)),
+            delta: (0.0, 0.0),
+            total_delta: (total_dx, 0.0),
+            target_rect: rect,
+        }
+    }
+
+    #[test]
+    fn drag_events_resize_splitters_and_update_tuning_sliders() {
+        let mut state = AgentAppState::new();
+        let mut ctx = UiContext::new(state.preferred_theme_id());
+        let mut sink = AppCommandSink::default();
+
+        // 1. 左分栏向右拖 +50px -> 290px
+        let sp_rect = Rect::<LogicalPx>::from_xywh(240.0, 44.0, 6.0, 700.0);
+        state.handle_event(&AppEvent::Drag(drag_ev(DRAG_LEFT_SPLITTER, DragPhase::Start, 243.0, 0.0, sp_rect)), &mut ctx, &mut sink);
+        state.handle_event(&AppEvent::Drag(drag_ev(DRAG_LEFT_SPLITTER, DragPhase::Move, 293.0, 50.0, sp_rect)), &mut ctx, &mut sink);
+        assert!((state.left_splitter.size - 290.0).abs() < 1e-4);
+
+        // 2. 右分栏 invert=true：向左拖 -80px -> 420px，并验证抽屉动画同步使用新宽度
+        state.handle_event(&AppEvent::Drag(drag_ev(DRAG_RIGHT_SPLITTER, DragPhase::Start, 937.0, 0.0, sp_rect)), &mut ctx, &mut sink);
+        state.handle_event(&AppEvent::Drag(drag_ev(DRAG_RIGHT_SPLITTER, DragPhase::End, 857.0, -80.0, sp_rect)), &mut ctx, &mut sink);
+        assert!((state.right_splitter.size - 420.0).abs() < 1e-4);
+        let drawer = crate::ui_panels::build_right_inspector(&state, &ctx, state.active_theme(), 0.5);
+        assert_eq!(drawer.layout.width, Some(LogicalPx(420.0)));
+        assert!((drawer.visual_offset.0 - 210.0).abs() < 1e-3);
+
+        // 3. 外观滑块拖拽实时更新对比度与模糊半径
+        let slider_rect = Rect::<LogicalPx>::from_xywh(100.0, 200.0, 200.0, 20.0);
+        state.handle_event(
+            &AppEvent::Drag(drag_ev(APPEARANCE_ACTIONS.contrast_drag, DragPhase::End, 300.0, 0.0, slider_rect)),
+            &mut ctx,
+            &mut sink,
+        );
+        assert!((state.theme_engine.tuning().contrast - prism_kit::CONTRAST_RANGE.1).abs() < 1e-4);
+        state.handle_event(
+            &AppEvent::Drag(drag_ev(APPEARANCE_ACTIONS.blur_drag, DragPhase::End, 200.0, 0.0, slider_rect)),
+            &mut ctx,
+            &mut sink,
+        );
+        assert!((state.theme_engine.effective_blur_px() - 21.0).abs() < 1e-4);
     }
 }

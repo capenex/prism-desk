@@ -4,12 +4,13 @@ use crate::motion::ThemeEngine;
 use crate::recipes::appearance_tuning::{
     build_blur_section, build_tuning_tab, build_wallpaper_section,
 };
-use crate::recipes::controls::{segmented_tabs, segmented_tabs_sliding, TabItem};
+use crate::recipes::controls::{segmented_tabs_sliding, TabItem};
 use crate::theme::{
     ContrastProfile, DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning,
-    BLUR_PRESETS_PX,
+    BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
+    PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
-use prism_core::{col, divider, row, Align, Div, Justify, Text, UiContext, WidgetId};
+use prism_core::{col, divider, row, Align, Div, DragEvent, Justify, Text, UiContext, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
 
 /// 外观浮窗卡片宽度（`308px`，内宽 `308 - 28 = 280px`）
@@ -70,6 +71,12 @@ pub struct AppearanceActions {
     pub profile_soft: u32,
     pub profile_medium: u32,
     pub profile_high: u32,
+    pub contrast_drag: u32,
+    pub sat_drag: u32,
+    pub opacity_drag: u32,
+    pub text_drag: u32,
+    pub refract_drag: u32,
+    pub blur_drag: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
@@ -126,6 +133,12 @@ impl AppearanceActions {
             profile_soft: base + 65,
             profile_medium: base + 66,
             profile_high: base + 67,
+            contrast_drag: base + 68,
+            sat_drag: base + 69,
+            opacity_drag: base + 70,
+            text_drag: base + 71,
+            refract_drag: base + 72,
+            blur_drag: base + 73,
         }
     }
 
@@ -216,6 +229,55 @@ impl AppearanceActions {
         }
         None
     }
+
+    /// 业务侧 1 行接入：将滑轨连续拖拽事件直接归一化并写入 `ThemeEngine`
+    pub fn handle_drag(
+        &self,
+        drag: &DragEvent,
+        engine: &mut ThemeEngine,
+    ) -> Option<AppearanceEvent> {
+        let width = drag.target_rect.width.0.max(1.0);
+        let ratio = ((drag.position.x.0 - drag.target_rect.x.0) / width).clamp(0.0, 1.0);
+        let lerp_round2 = |range: (f32, f32)| -> f32 {
+            let v = range.0 + ratio * (range.1 - range.0);
+            ((v * 100.0).round() / 100.0).clamp(range.0, range.1)
+        };
+
+        let mut tuning = engine.tuning();
+        if drag.drag_tag == self.contrast_drag {
+            tuning.contrast = lerp_round2(CONTRAST_RANGE);
+            engine.set_tuning(tuning);
+            return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+        }
+        if drag.drag_tag == self.sat_drag {
+            tuning.saturation = lerp_round2(SATURATION_RANGE);
+            engine.set_tuning(tuning);
+            return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+        }
+        if drag.drag_tag == self.opacity_drag {
+            tuning.panel_opacity = lerp_round2(PANEL_OPACITY_RANGE);
+            engine.set_tuning(tuning);
+            return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+        }
+        if drag.drag_tag == self.text_drag {
+            tuning.text_contrast = lerp_round2(TEXT_CONTRAST_RANGE);
+            engine.set_tuning(tuning);
+            return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+        }
+        if drag.drag_tag == self.refract_drag {
+            tuning.edge_refraction = lerp_round2(EDGE_REFRACTION_RANGE);
+            engine.set_tuning(tuning);
+            return Some(AppearanceEvent::TuningChanged(engine.tuning()));
+        }
+        if drag.drag_tag == self.blur_drag {
+            let blur = (MIN_BLUR_RADIUS_PX + ratio * (MAX_BLUR_RADIUS_PX - MIN_BLUR_RADIUS_PX))
+                .round()
+                .clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX);
+            engine.set_blur(blur);
+            return Some(AppearanceEvent::BlurChanged(engine.effective_blur_px()));
+        }
+        None
+    }
 }
 
 /// 构建全视口透明点击遮罩 + 右上锚定外观与调参弹出浮窗（默认停留在「预设」页）
@@ -259,12 +321,12 @@ pub fn appearance_popover_tabbed(
     } else if preset.is_glass() {
         format!("琉璃 · r={:.0}px", engine.effective_blur_px())
     } else {
-        "纯色 · 2 DC".to_string()
+        "纯色模式".to_string()
     };
     let header = row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new("外观与光学调参").size(12.5).semibold().color(s.text_primary))
+        .child(Text::new("外观与光学调参").size(13.0).semibold().color(s.text_primary))
         .child(Text::new(badge).size(11.0).mono().color(s.text_muted));
 
     let mode_tabs = segmented_tabs_sliding(
@@ -339,7 +401,7 @@ fn build_presets_body(
 
     let liuli_section = col()
         .gap(6.0)
-        .child(Text::new("琉璃磨砂（3 DrawCalls）").size(11.0).color(s.text_muted))
+        .child(Text::new("琉璃磨砂").size(11.0).color(s.text_muted))
         .child(
             row()
                 .gap(6.0)
@@ -354,43 +416,41 @@ fn build_presets_body(
         )
         .child(liuli_option(ctx, theme, LiuliPalette::TwilightInk, active_liuli, actions, false));
 
-    let active_tier = active_liuli.map(|(_, t)| t);
-    let tier_items = [
-        ("kit_pop_tier_airy", actions.tier_airy, GlassTier::Airy),
-        ("kit_pop_tier_balanced", actions.tier_balanced, GlassTier::Balanced),
-        ("kit_pop_tier_frosted", actions.tier_frosted, GlassTier::Frosted),
-    ]
-    .map(|(id, tag, tier)| TabItem {
-        id: WidgetId::from_label(id),
-        action_tag: tag,
-        label: tier.label(),
-        active: active_tier == Some(tier),
-    });
-    let tier_tabs = if active_tier.is_some() {
-        segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(POPOVER_INNER_WIDTH))
-    } else {
-        segmented_tabs(ctx, theme, &tier_items)
-    };
-    let tier_section = col()
-        .gap(6.0)
-        .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
-        .child(tier_tabs);
-
     let mut solid_row = row().gap(6.0);
     for sp in StylePreset::all_solid_presets() {
         solid_row = solid_row.child(solid_option(ctx, theme, sp, preset == sp, actions));
     }
     let solid_section = col()
         .gap(6.0)
-        .child(Text::new("纯色极简（2 DrawCalls）").size(11.0).color(s.text_muted))
+        .child(Text::new("纯色极简").size(11.0).color(s.text_muted))
         .child(solid_row);
 
-    col()
-        .gap(11.0)
-        .child(liuli_section)
-        .child(tier_section)
-        .child(build_blur_section(ctx, engine, theme, actions))
-        .child(build_wallpaper_section(ctx, engine, theme, actions))
+    let mut col_body = col().gap(11.0).child(liuli_section);
+    if let Some((_, active_tier)) = active_liuli {
+        let tier_items = [
+            ("kit_pop_tier_airy", actions.tier_airy, GlassTier::Airy),
+            ("kit_pop_tier_balanced", actions.tier_balanced, GlassTier::Balanced),
+            ("kit_pop_tier_frosted", actions.tier_frosted, GlassTier::Frosted),
+        ]
+        .map(|(id, tag, tier)| TabItem {
+            id: WidgetId::from_label(id),
+            action_tag: tag,
+            label: tier.label(),
+            active: active_tier == tier,
+        });
+        let tier_tabs = segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(POPOVER_INNER_WIDTH));
+        let tier_section = col()
+            .gap(6.0)
+            .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
+            .child(tier_tabs);
+
+        col_body = col_body
+            .child(tier_section)
+            .child(build_blur_section(ctx, engine, theme, actions))
+            .child(build_wallpaper_section(ctx, engine, theme, actions));
+    }
+
+    col_body
         .child(divider(s.hairline, false))
         .child(solid_section)
 }

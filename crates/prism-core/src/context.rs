@@ -282,6 +282,10 @@ impl UiContext {
         self.hovered_widget == Some(id)
     }
 
+    pub fn is_captured(&self, id: WidgetId) -> bool {
+        self.captured_widget == Some(id)
+    }
+
     pub fn palette(&self) -> ThemePalette {
         ThemePalette::lerp_linear(
             &self.frost_palette,

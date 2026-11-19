@@ -16,7 +16,7 @@ use prism_core::{
 };
 use prism_kit::modal::{ModalMotion, ModalSpec, MODAL_SPRING};
 use prism_kit::motion::{ClickPulseState, ThemeEngine};
-use prism_kit::recipes::AppearanceTab;
+use prism_kit::recipes::{AppearanceTab, SplitterState};
 use prism_kit::syntax::highlight_numbered_preview;
 use prism_kit::theme::{DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning};
 use prism_kit::{ToastKind, ToastQueue};
@@ -81,6 +81,8 @@ pub struct AgentAppState {
     pub last_duration_ms: u64,
     pub right_panel_open: bool,
     pub right_tab: RightTab,
+    pub left_splitter: SplitterState,
+    pub right_splitter: SplitterState,
     pub theme_engine: ThemeEngine,
     pub popover_open: bool,
     pub appearance_tab: AppearanceTab,
@@ -127,6 +129,8 @@ impl AgentAppState {
             attached_file: None, turns, page_from_end: 0, next_turn_id,
             is_running: false, active_turn_id: None, total_tokens, last_duration_ms,
             right_panel_open: true, right_tab: RightTab::Preview,
+            left_splitter: SplitterState::new(240.0, 180.0, 380.0),
+            right_splitter: SplitterState::new(crate::animator::INSPECTOR_EXPANDED_WIDTH, 260.0, 520.0),
             theme_engine: ThemeEngine::new(default_preset),
             popover_open: false, appearance_tab: AppearanceTab::Presets, settings_open: false,
             modal_spring: Spring::with_config(0.0, MODAL_SPRING),
@@ -181,17 +185,16 @@ impl AgentAppState {
     }
 
     pub fn save_persisted_visual_prefs(&self) {
-        if !self.persist_visual_prefs {
-            return;
-        }
         #[cfg(not(test))]
-        if let Some(path) = default_visual_prefs_path() {
-            let _ = crate::visual_prefs::save_visual_prefs_to(
-                &path,
-                self.theme_engine.preset(),
-                self.theme_engine.blur_override(),
-                self.theme_engine.tuning(),
-            );
+        if self.persist_visual_prefs {
+            if let Some(path) = default_visual_prefs_path() {
+                let _ = crate::visual_prefs::save_visual_prefs_to(
+                    &path,
+                    self.theme_engine.preset(),
+                    self.theme_engine.blur_override(),
+                    self.theme_engine.tuning(),
+                );
+            }
         }
     }
 

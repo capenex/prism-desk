@@ -28,7 +28,7 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
 
     let input = TextInput::new(props.input_id)
         .height(m.control_md)
-        .font_size(13.0)
+        .font_size(14.0)
         .placeholder(props.placeholder)
         .flex_grow(1.0)
         .style_colors(
@@ -52,7 +52,7 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
         .justify(Justify::Center)
         .bg(if send_hov { s.accent_hover } else { s.accent })
         .on_click(props.send_btn_id, props.send_action_tag)
-        .child(Text::new(props.send_label).size(12.5).semibold().color(s.accent_fg))
+        .child(Text::new(props.send_label).size(13.0).semibold().color(s.accent_fg))
         .child(ImageSvg::svg_tinted(ARROW_RIGHT_SVG, 12.0, s.accent_fg));
 
     let (border_w, border_c, shadow_y, shadow_c) = if focused {
@@ -82,7 +82,7 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
             .padding_xy(6.0, 0.0)
             .align(Align::Center)
             .gap(8.0)
-            .child(Text::new(att).size(11.0).mono().color(s.accent));
+            .child(Text::new(att).size(12.0).mono().color(s.accent));
 
         if let (Some(rm_id), Some(rm_tag)) = (props.clear_attachment_id, props.clear_attachment_tag)
         {
@@ -97,7 +97,7 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
                     .on_click(rm_id, rm_tag)
                     .child(
                         Text::new("移除")
-                            .size(11.0)
+                            .size(12.0)
                             .color(if rm_hov { s.text_primary } else { s.text_muted }),
                     ),
             );

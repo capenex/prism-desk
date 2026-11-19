@@ -310,7 +310,7 @@ pub fn primary_button(
         .justify(Justify::Center)
         .bg(if hov { s.accent_hover } else { s.accent })
         .on_click(id, action_tag)
-        .child(Text::new(label).size(12.5).semibold().color(s.accent_fg));
+        .child(Text::new(label).size(13.0).semibold().color(s.accent_fg));
     if let Some(ic) = icon {
         btn = btn.child(ic);
     }
@@ -340,7 +340,7 @@ pub fn search_input(
         .child(
             TextInput::new(id)
                 .height((m.control_md - 2.0).max(24.0))
-                .font_size(12.2)
+                .font_size(13.0)
                 .placeholder(placeholder)
                 .flex_grow(1.0)
                 .style_colors(
@@ -389,7 +389,7 @@ pub fn sidebar_file_row_with_hover(
     let m = &theme.metrics;
     let s = &theme.semantic;
     let is_hov = hovered_widget == Some(id);
-    let font_size = 12.5;
+    let font_size = 13.0;
     let safe_h = MetricsTokens::min_text_row_height(font_size);
 
     let name_txt = if selected {
@@ -434,7 +434,7 @@ pub fn sidebar_file_row_with_hover(
             row()
                 .flex_shrink(0.0)
                 .align(Align::Center)
-                .child(Text::new(meta_text).size(11.0).mono().color(s.text_muted)),
+                .child(Text::new(meta_text).size(12.0).mono().color(s.text_muted)),
         );
     }
     r

@@ -12,9 +12,43 @@ use prism_renderer_d3d11::{DirectWriteTextEngine, FontRole};
 pub enum InteractiveKind {
     HoverOnly,
     Clickable { action_tag: u32 },
+    Draggable { drag_tag: u32, click_tag: Option<u32> },
     TextInput { font_size_tenths: u32 },
     VirtualListViewport { total_rows: usize, row_height_tenths: u32 },
     VirtualListThumb { total_rows: usize, row_height_tenths: u32, viewport_rect_idx: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragEvent {
+    pub widget_id: WidgetId,
+    pub drag_tag: u32,
+    pub phase: DragPhase,
+    /// 当前逻辑像素指针坐标
+    pub position: Point<LogicalPx>,
+    /// 相对上一次拖拽事件的增量（逻辑像素，`Start` 阶段为 `(0.0, 0.0)`）
+    pub delta: (f32, f32),
+    /// 相对拖拽起点的累计位移（逻辑像素）
+    pub total_delta: (f32, f32),
+    /// 拖拽发起瞬间命中的目标逻辑矩形（便于滑块等控件直接归一化 `ratio`）
+    pub target_rect: Rect<LogicalPx>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveDrag {
+    widget_id: WidgetId,
+    drag_tag: u32,
+    click_tag: Option<u32>,
+    start_pos: Point<LogicalPx>,
+    last_pos: Point<LogicalPx>,
+    target_rect: Rect<LogicalPx>,
+    moved_far: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -34,6 +68,7 @@ pub struct DispatchedAction {
 #[derive(Default)]
 pub struct InteractionFrameResult {
     pub actions: Vec<DispatchedAction>,
+    pub drags: Vec<DragEvent>,
     pub window_commands: Vec<WindowCommand>,
     pub pointer_pos: Option<Point<LogicalPx>>,
     pub pointer_down: bool,
@@ -44,6 +79,7 @@ pub struct InteractionSystem {
     pub pointer_down: bool,
     pub hit_targets: Vec<HitTarget>,
     pub focus_order: Vec<WidgetId>,
+    active_drag: Option<ActiveDrag>,
 }
 
 impl Default for InteractionSystem {
@@ -53,6 +89,7 @@ impl Default for InteractionSystem {
             pointer_down: false,
             hit_targets: Vec::with_capacity(64),
             focus_order: Vec::with_capacity(16),
+            active_drag: None,
         }
     }
 }
@@ -97,6 +134,27 @@ impl InteractionSystem {
                 PlatformEvent::PointerMoved { position, .. } => {
                     self.pointer_pos = Some(*position);
                     ctx.hovered_widget = self.top_hover_hit(*position).map(|t| t.id);
+
+                    // 处理通用指针拖拽（Splitter / 滑块等）
+                    if let Some(drag) = self.active_drag.as_mut() {
+                        let dx = position.x.0 - drag.last_pos.x.0;
+                        let dy = position.y.0 - drag.last_pos.y.0;
+                        let total_dx = position.x.0 - drag.start_pos.x.0;
+                        let total_dy = position.y.0 - drag.start_pos.y.0;
+                        if total_dx.abs() > 3.0 || total_dy.abs() > 3.0 {
+                            drag.moved_far = true;
+                        }
+                        drag.last_pos = *position;
+                        out.drags.push(DragEvent {
+                            widget_id: drag.widget_id,
+                            drag_tag: drag.drag_tag,
+                            phase: DragPhase::Move,
+                            position: *position,
+                            delta: (dx, dy),
+                            total_delta: (total_dx, total_dy),
+                            target_rect: drag.target_rect,
+                        });
+                    }
 
                     // 处理虚拟列表滚动条拖拽
                     if let Some(cap_id) = ctx.captured_widget {
@@ -157,6 +215,30 @@ impl InteractionSystem {
                             InteractiveKind::Clickable { .. } => {
                                 ctx.captured_widget = Some(hit.id);
                             }
+                            InteractiveKind::Draggable {
+                                drag_tag,
+                                click_tag,
+                            } => {
+                                ctx.captured_widget = Some(hit.id);
+                                self.active_drag = Some(ActiveDrag {
+                                    widget_id: hit.id,
+                                    drag_tag,
+                                    click_tag,
+                                    start_pos: *position,
+                                    last_pos: *position,
+                                    target_rect: hit.rect,
+                                    moved_far: false,
+                                });
+                                out.drags.push(DragEvent {
+                                    widget_id: hit.id,
+                                    drag_tag,
+                                    phase: DragPhase::Start,
+                                    position: *position,
+                                    delta: (0.0, 0.0),
+                                    total_delta: (0.0, 0.0),
+                                    target_rect: hit.rect,
+                                });
+                            }
                             InteractiveKind::TextInput { font_size_tenths } => {
                                 ctx.captured_widget = Some(hit.id);
                                 ctx.focused_widget = Some(hit.id);
@@ -214,7 +296,34 @@ impl InteractionSystem {
                         vl.dragging_thumb = false;
                     }
 
-                    if let Some(cap_id) = ctx.captured_widget.take() {
+                    if let Some(drag) = self.active_drag.take() {
+                        let dx = position.x.0 - drag.last_pos.x.0;
+                        let dy = position.y.0 - drag.last_pos.y.0;
+                        let total_dx = position.x.0 - drag.start_pos.x.0;
+                        let total_dy = position.y.0 - drag.start_pos.y.0;
+                        out.drags.push(DragEvent {
+                            widget_id: drag.widget_id,
+                            drag_tag: drag.drag_tag,
+                            phase: DragPhase::End,
+                            position: *position,
+                            delta: (dx, dy),
+                            total_delta: (total_dx, total_dy),
+                            target_rect: drag.target_rect,
+                        });
+                        ctx.captured_widget = None;
+                        if !drag.moved_far {
+                            if let Some(action_tag) = drag.click_tag {
+                                if let Some(hit) = self.top_hit(*position) {
+                                    if hit.id == drag.widget_id {
+                                        out.actions.push(DispatchedAction {
+                                            widget_id: drag.widget_id,
+                                            action_tag,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Some(cap_id) = ctx.captured_widget.take() {
                         if let Some(hit) = self.top_hit(*position) {
                             if hit.id == cap_id {
                                 if let InteractiveKind::Clickable { action_tag } = hit.kind {
@@ -363,6 +472,18 @@ impl InteractionSystem {
                 PlatformEvent::FocusChanged(focused) if !focused => {
                     self.pointer_down = false;
                     ctx.captured_widget = None;
+                    if let Some(drag) = self.active_drag.take() {
+                        let pos = self.pointer_pos.unwrap_or(drag.last_pos);
+                        out.drags.push(DragEvent {
+                            widget_id: drag.widget_id,
+                            drag_tag: drag.drag_tag,
+                            phase: DragPhase::End,
+                            position: pos,
+                            delta: (0.0, 0.0),
+                            total_delta: (pos.x.0 - drag.start_pos.x.0, pos.y.0 - drag.start_pos.y.0),
+                            target_rect: drag.target_rect,
+                        });
+                    }
                 }
 
                 _ => {}

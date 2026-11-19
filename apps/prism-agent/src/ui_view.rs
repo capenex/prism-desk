@@ -2,20 +2,22 @@
 
 use crate::agent_worker::mask_key_preview;
 use crate::state::{
-    AgentAppState, ACT_DISMISS_TOAST, ACT_SETTINGS_BACKDROP, ACT_SETTINGS_CLEAR_KEY,
-    ACT_SETTINGS_CLOSE, ACT_SETTINGS_PROVIDER_CYCLE, ACT_SETTINGS_SAVE, ACT_TOGGLE_POPOVER,
-    ACT_TOGGLE_RIGHT_PANEL, ACT_WIN_CLOSE, ACT_WIN_MAX, ACT_WIN_MIN, APPEARANCE_ACTIONS,
-    ID_CFG_API_KEY, ID_CFG_BASE_URL, ID_CFG_MODEL, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
+    AgentAppState, ACT_DISMISS_TOAST, ACT_OPEN_SETTINGS, ACT_SETTINGS_BACKDROP,
+    ACT_SETTINGS_CLEAR_KEY, ACT_SETTINGS_CLOSE, ACT_SETTINGS_PROVIDER_CYCLE, ACT_SETTINGS_SAVE,
+    ACT_TOGGLE_POPOVER, ACT_TOGGLE_RIGHT_PANEL, ACT_WIN_CLOSE, ACT_WIN_MAX, ACT_WIN_MIN,
+    APPEARANCE_ACTIONS, DRAG_LEFT_SPLITTER, DRAG_RIGHT_SPLITTER, ID_CFG_API_KEY, ID_CFG_BASE_URL,
+    ID_CFG_MODEL, ID_LEFT_SPLITTER, ID_RIGHT_SPLITTER, ID_SETTINGS_BACKDROP, ID_TOAST_BASE,
 };
 use crate::ui_chat::build_center_stage;
 use crate::ui_panels::{build_left_sidebar, build_right_inspector};
 use prism_core::{
     col, divider, row, Align, Div, Element, EngineFrameMetrics, ImageSvg, Justify, Text,
-    TextInput, ThemePalette, UiContext, VectorIcon, WidgetId,
+    TextInput, ThemePalette, UiContext, WidgetId,
 };
 use prism_kit::modal::modal_view;
 use prism_kit::recipes::{
     appearance_popover_tabbed, ghost_button, ghost_icon_button, primary_button, secondary_button,
+    splitter_handle, SplitterAxis,
 };
 use prism_kit::theme::DesignTheme;
 use prism_kit::toast::toast_stack_view;
@@ -23,13 +25,17 @@ use prism_kit::ToastAnchor;
 use prism_math::Color;
 
 const PRISM_TRIANGLE_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 19 3 19"/></svg>"#;
+const APPEARANCE_SPARKLE_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2.5 14.5 9.5 21.5 12 14.5 14.5 12 21.5 9.5 14.5 2.5 12 9.5 9.5"/></svg>"#;
+const SETTINGS_GEAR_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>"#;
 const INSPECTOR_ICON_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/></svg>"#;
-const ACCENT_DOT_SVG: &str = r#"<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>"#;
+const WIN_MIN_SVG: &str = r#"<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2" y1="6" x2="10" y2="6"/></svg>"#;
+const WIN_MAX_SVG: &str = r#"<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2.1" y="2.1" width="7.8" height="7.8" rx="1.3"/></svg>"#;
+const WIN_CLOSE_SVG: &str = r#"<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2.3" y1="2.3" x2="9.7" y2="9.7"/><line x1="9.7" y1="2.3" x2="2.3" y2="9.7"/></svg>"#;
 
 pub fn build_main_view(
     state: &AgentAppState,
     ctx: &mut UiContext,
-    metrics: &EngineFrameMetrics,
+    _metrics: &EngineFrameMetrics,
 ) -> Element {
     let theme = state.active_theme();
     let s = &theme.semantic;
@@ -39,11 +45,29 @@ pub fn build_main_view(
         .min_height(0.0)
         .gap(0.0)
         .child(build_left_sidebar(state, ctx, theme))
+        .child(splitter_handle(
+            ctx,
+            theme,
+            WidgetId::from_label(ID_LEFT_SPLITTER),
+            DRAG_LEFT_SPLITTER,
+            SplitterAxis::Horizontal,
+        ))
         .child(build_center_stage(state, ctx, theme));
 
     if state.animator.inspector_visible() {
         let insp_p = state.animator.inspector_t();
-        body = body.child(build_right_inspector(state, ctx, theme, insp_p));
+        body = body
+            .child(
+                splitter_handle(
+                    ctx,
+                    theme,
+                    WidgetId::from_label(ID_RIGHT_SPLITTER),
+                    DRAG_RIGHT_SPLITTER,
+                    SplitterAxis::Horizontal,
+                )
+                .opacity(insp_p),
+            )
+            .child(build_right_inspector(state, ctx, theme, insp_p));
     }
 
     col()
@@ -55,7 +79,7 @@ pub fn build_main_view(
         .child(divider(s.hairline, false))
         .child(body)
         .child(divider(s.hairline, false))
-        .child(build_footer(state, theme, metrics))
+        .child(build_footer(state, theme))
         .into()
 }
 
@@ -86,7 +110,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
                 .align(Align::Center)
                 .gap(6.0)
                 .child(Div::new().width(6.0).height(6.0).radius(999.0).bg(s.status_success))
-                .child(Text::new("沙箱锁定").size(11.0).color(s.text_muted)),
+                .child(Text::new("沙箱锁定").size(11.5).color(s.text_muted)),
         );
 
     let btn_sheen = theme.surface.hover_sheen * 0.72;
@@ -95,9 +119,27 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
         theme,
         WidgetId::from_label("btn_appearance_popover"),
         ACT_TOGGLE_POPOVER,
-        ImageSvg::svg_tinted(ACCENT_DOT_SVG, 10.0, s.accent),
+        ImageSvg::svg_tinted(APPEARANCE_SPARKLE_SVG, 13.5, s.accent),
         preset.label(),
         state.popover_open,
+    )
+    .hover_sheen(btn_sheen)
+    .caption_interactive();
+
+    let settings_wid = WidgetId::from_label("btn_open_settings");
+    let settings_fg = if state.settings_open || ctx.is_hovered(settings_wid) {
+        s.text_primary
+    } else {
+        s.text_secondary
+    };
+    let settings_btn = ghost_icon_button(
+        ctx,
+        theme,
+        settings_wid,
+        ACT_OPEN_SETTINGS,
+        ImageSvg::svg_tinted(SETTINGS_GEAR_SVG, 14.0, settings_fg),
+        "设置",
+        state.settings_open,
     )
     .hover_sheen(btn_sheen)
     .caption_interactive();
@@ -124,6 +166,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
         .align(Align::Center)
         .gap(4.0)
         .child(appearance_btn)
+        .child(settings_btn)
         .child(inspector_btn)
         .child(
             row()
@@ -131,9 +174,9 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
                 .align(Align::Center)
                 .child(Div::new().width(1.0).height(14.0).bg(s.input_border)),
         )
-        .child(win_chrome_btn(ctx, theme, "win_min", ACT_WIN_MIN, VectorIcon::Minimize, false))
-        .child(win_chrome_btn(ctx, theme, "win_max", ACT_WIN_MAX, VectorIcon::Maximize, false))
-        .child(win_chrome_btn(ctx, theme, "win_close", ACT_WIN_CLOSE, VectorIcon::Close, true));
+        .child(win_chrome_btn(ctx, theme, "win_min", ACT_WIN_MIN, WIN_MIN_SVG, false))
+        .child(win_chrome_btn(ctx, theme, "win_max", ACT_WIN_MAX, WIN_MAX_SVG, false))
+        .child(win_chrome_btn(ctx, theme, "win_close", ACT_WIN_CLOSE, WIN_CLOSE_SVG, true));
 
     row()
         .height(44.0)
@@ -152,7 +195,7 @@ fn win_chrome_btn(
     theme: &DesignTheme,
     id: &str,
     tag: u32,
-    icon: VectorIcon,
+    svg_icon: &'static str,
     danger: bool,
 ) -> Div {
     let s = &theme.semantic;
@@ -181,37 +224,12 @@ fn win_chrome_btn(
         .hover_sheen(theme.surface.hover_sheen * 0.65)
         .on_click(wid, tag)
         .caption_interactive()
-        .child(ImageSvg::icon(icon, 11.5, fg))
+        .child(ImageSvg::svg_tinted(svg_icon, 12.0, fg))
 }
 
-fn build_footer(
-    state: &AgentAppState,
-    theme: &DesignTheme,
-    metrics: &EngineFrameMetrics,
-) -> Div {
+fn build_footer(state: &AgentAppState, theme: &DesignTheme) -> Div {
     let s = &theme.semantic;
     let preset = state.theme_engine.preset();
-    let draw_calls = if theme.is_glass {
-        metrics.draw_calls.max(3)
-    } else if metrics.draw_calls == 0 {
-        2
-    } else {
-        metrics.draw_calls
-    };
-    let theme_info = if preset.is_glass() {
-        format!(
-            "{} · {} · r={:.0}px",
-            preset.label(),
-            preset.short_tag(),
-            state.theme_engine.effective_blur_px()
-        )
-    } else {
-        format!("{} · {}", preset.label(), preset.short_tag())
-    };
-    let left_metrics = format!(
-        "DrawCalls: {draw_calls} · Atlas: {:.1}% · Idle CPU: 0.0%",
-        metrics.atlas_occupancy_pct
-    );
 
     row()
         .height(28.0)
@@ -221,18 +239,18 @@ fn build_footer(
         .backdrop_glass(theme.surface.glass_strength)
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new(left_metrics).size(11.0).mono().color(s.text_muted))
+        .child(
+            Text::new("沙箱就绪 · Enter 发送 · F12 性能面板")
+                .size(11.5)
+                .color(s.text_muted),
+        )
         .child(
             row()
                 .align(Align::Center)
-                .gap(12.0)
-                .child(Text::new(theme_info).size(11.0).mono().color(s.text_muted))
-                .child(
-                    Text::new(format!("{} · 0 WV2", metrics.backend_label))
-                        .size(11.0)
-                        .mono()
-                        .color(s.text_muted),
-                ),
+                .gap(8.0)
+                .child(Text::new(state.mode_label_zh()).size(11.5).color(s.text_secondary))
+                .child(Text::new("·").size(11.5).color(s.text_muted))
+                .child(Text::new(preset.label()).size(11.5).color(s.text_muted)),
         )
 }
 

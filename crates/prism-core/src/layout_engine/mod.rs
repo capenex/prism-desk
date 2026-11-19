@@ -331,9 +331,10 @@ impl LayoutPipeline {
             });
         }
 
+        let is_interactive = div.action_tag.is_some() || div.drag_tag.is_some();
         if div.caption_interactive
             || (is_overlay
-                && div.action_tag.is_some()
+                && is_interactive
                 && visual_rect.y.0 < artifacts.hit_regions.caption_height.0)
         {
             artifacts
@@ -352,9 +353,15 @@ impl LayoutPipeline {
         }
 
         if let Some(id) = div.id {
-            let kind = match div.action_tag {
-                Some(action_tag) => InteractiveKind::Clickable { action_tag },
-                None => InteractiveKind::HoverOnly,
+            let kind = if let Some(drag_tag) = div.drag_tag {
+                InteractiveKind::Draggable {
+                    drag_tag,
+                    click_tag: div.action_tag,
+                }
+            } else if let Some(action_tag) = div.action_tag {
+                InteractiveKind::Clickable { action_tag }
+            } else {
+                InteractiveKind::HoverOnly
             };
             interaction.hit_targets.push(HitTarget {
                 id,
@@ -381,7 +388,7 @@ impl LayoutPipeline {
         let has_shadow = div.shadow_blur.0 > 0.0 && shadow_color.a > 0.001;
         let has_glass = glass_strength > 0.005 || specular_rim > 0.005 || hover_sheen > 0.005;
 
-        if is_overlay && (has_fill || has_glass || div.action_tag.is_some()) {
+        if is_overlay && (has_fill || has_glass || is_interactive) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
                 let ix = r.intersect(visual_rect);
                 ix.width.0 <= 0.5 || ix.height.0 <= 0.5

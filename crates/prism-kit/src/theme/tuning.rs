@@ -85,7 +85,7 @@ pub struct VisualTuning {
 
 impl Default for VisualTuning {
     fn default() -> Self {
-        ContrastProfile::High.tuning()
+        ContrastProfile::Medium.tuning()
     }
 }
 

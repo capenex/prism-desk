@@ -25,7 +25,7 @@ pub use headless_render::{
     HeadlessAppDriver,
 };
 pub use host_io::{AppEvent, SystemIoCommand};
-pub use interaction::DispatchedAction;
+pub use interaction::{DispatchedAction, DragEvent, DragPhase};
 pub use primitives::{
     Align, Axis, CanvasPainter, Div, Element, ImageSource, ImageSvg, Justify, ShaderCanvas,
     SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
@@ -299,6 +299,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             if let Some(app_ev) = HostIoRuntime::translate_platform_event(ev, is_maximized) {
                 app.on_event(&app_ev, &mut ui_ctx, &mut sink);
             }
+        }
+        for drag in &interaction_res.drags {
+            app.on_event(&AppEvent::Drag(*drag), &mut ui_ctx, &mut sink);
         }
 
         if !interaction_res.actions.is_empty() {

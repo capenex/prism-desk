@@ -613,3 +613,33 @@ fn wakeup_first_frame_dt_is_clamped_to_prevent_spring_jump() {
     assert!((compute_frame_dt_secs(0.0166, true) - 0.0166).abs() < 1e-6);
     assert!((compute_frame_dt_secs(0.25, true) - 0.05).abs() < 1e-6);
 }
+
+#[test]
+fn draggable_lifecycle_delta_focus_abort_and_click_compat() {
+    let (mut ctx, mut pipe, mut inter, mut scene) = (UiContext::new(ThemeId::NordicFrost), LayoutPipeline::new(), InteractionSystem::default(), ScenePrimitiveList::default());
+    let mut te = prism_renderer_d3d11::DirectWriteTextEngine::new().expect("dwrite");
+    let (scale, vp, id) = (ScaleFactor::new(1.0), Size::new(PhysicalPx(300.0), PhysicalPx(120.0)), WidgetId::from_label("drag_box"));
+    let root: Element = col().width_full().height_full().padding_all(10.0)
+        .child(Div::new().width(100.0).height(40.0).on_drag(id, 77).on_click(id, 88).cursor(CursorIcon::ColResize)).into();
+    let _ = pipe.evaluate_and_emit(&root, vp, scale, &mut ctx, &mut inter, &mut te, &mut scene);
+    let pt = |x, y| Point::new(LogicalPx(x), LogicalPx(y));
+    let down = |p| PlatformEvent::PointerDown { position: p, button: MouseButton::Left, modifiers: Modifiers::empty() };
+    let mv = |p| PlatformEvent::PointerMoved { position: p, modifiers: Modifiers::empty() };
+    let up = |p| PlatformEvent::PointerUp { position: p, button: MouseButton::Left, modifiers: Modifiers::empty() };
+    // 1. 短按不动：触发 Start + End 且兼容 click_tag=88，光标 ColResize
+    let r1 = inter.process_events(&[down(pt(30.0, 25.0))], &mut ctx, &mut te, scale);
+    assert!(ctx.is_captured(id) && inter.current_cursor(&ctx) == CursorIcon::ColResize);
+    assert_eq!(r1.drags.len(), 1);
+    assert_eq!((r1.drags[0].phase, r1.drags[0].drag_tag, r1.drags[0].total_delta), (DragPhase::Start, 77, (0.0, 0.0)));
+    let r2 = inter.process_events(&[up(pt(30.0, 25.0))], &mut ctx, &mut te, scale);
+    assert!(!ctx.is_captured(id) && r2.drags[0].phase == DragPhase::End && r2.actions.len() == 1 && r2.actions[0].action_tag == 88);
+    // 2. 拖拽超阈值：Start -> Move -> Move -> End，校验 delta/total_delta，不误触发 click
+    let r3 = inter.process_events(&[down(pt(20.0, 20.0)), mv(pt(35.0, 25.0)), mv(pt(50.0, 30.0)), up(pt(50.0, 30.0))], &mut ctx, &mut te, scale);
+    assert_eq!(r3.drags.len(), 4);
+    assert_eq!((r3.drags[1].phase, r3.drags[1].delta, r3.drags[1].total_delta), (DragPhase::Move, (15.0, 5.0), (15.0, 5.0)));
+    assert_eq!((r3.drags[2].delta, r3.drags[2].total_delta, r3.drags[3].phase), ((15.0, 5.0), (30.0, 10.0), DragPhase::End));
+    assert!(r3.actions.is_empty() && (r3.drags[0].target_rect.width.0 - 100.0).abs() < 0.5);
+    // 3. FocusChanged(false) 强行中断并释放捕获
+    let r4 = inter.process_events(&[down(pt(25.0, 25.0)), mv(pt(40.0, 25.0)), PlatformEvent::FocusChanged(false)], &mut ctx, &mut te, scale);
+    assert!(!ctx.is_captured(id) && r4.drags.last().map(|d| (d.phase, d.total_delta)) == Some((DragPhase::End, (15.0, 0.0))));
+}

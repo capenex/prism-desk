@@ -4,7 +4,7 @@ use prism_kit::motion::{SpringValue, TabSlideState};
 use prism_kit::recipes::AppearanceTab;
 use prism_kit::theme::GlassTier;
 
-pub const INSPECTOR_EXPANDED_WIDTH: f32 = 296.0;
+pub const INSPECTOR_EXPANDED_WIDTH: f32 = 340.0;
 
 #[inline]
 pub const fn glass_tier_index(tier: GlassTier) -> usize {

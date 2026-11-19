@@ -45,6 +45,8 @@ pub const APPEARANCE_ACTIONS: AppearanceActions = AppearanceActions::from_base(7
 pub const ACT_FILE_ROW_BASE: u32 = 10_000;
 pub const ACT_COPY_CODE_BASE: u32 = 20_000;
 pub const ACT_SELECT_TURN_BASE: u32 = 30_000;
+pub const DRAG_LEFT_SPLITTER: u32 = 40_001;
+pub const DRAG_RIGHT_SPLITTER: u32 = 40_002;
 
 pub const ID_FILTER_INPUT: &str = "agent_file_filter";
 pub const ID_COMPOSER_INPUT: &str = "agent_composer_input";
@@ -55,6 +57,8 @@ pub const ID_FILE_VLIST: &str = "agent_file_vlist";
 pub const ID_CHAT_VLIST: &str = "agent_chat_vlist";
 pub const ID_SETTINGS_BACKDROP: &str = "settings_backdrop";
 pub const ID_TOAST_BASE: &str = "agent_toast_base";
+pub const ID_LEFT_SPLITTER: &str = "agent_left_splitter";
+pub const ID_RIGHT_SPLITTER: &str = "agent_right_splitter";
 
 pub(crate) fn input_val(ctx: &UiContext, label: &str, fallback: &str) -> String {
     ctx.text_inputs

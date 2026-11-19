@@ -20,6 +20,7 @@ pub use motion::{
     ClickPulseState, SpringValue, TabSlideState, ThemeEngine, ThemeRippleState,
     CLICK_PULSE_DURATION_SECS, RIPPLE_DURATION_SECS,
 };
+pub use recipes::{splitter_handle, SplitterAxis, SplitterState};
 pub use syntax::{
     highlight_code_block, highlight_code_block_by_hint, highlight_code_line,
     highlight_numbered_preview, CodeLang,

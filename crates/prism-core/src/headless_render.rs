@@ -245,7 +245,10 @@ impl HeadlessAppDriver {
             .hit_targets
             .iter()
             .rev()
-            .find(|h| matches!(h.kind, InteractiveKind::Clickable { action_tag: t } if t == action_tag))
+            .find(|h| {
+                matches!(h.kind, InteractiveKind::Clickable { action_tag: t } if t == action_tag)
+                    || matches!(h.kind, InteractiveKind::Draggable { click_tag: Some(t), .. } if t == action_tag)
+            })
             .map(|h| rect_center(h.rect))
     }
 
@@ -281,6 +284,9 @@ impl HeadlessAppDriver {
             if let Some(app_ev) = HostIoRuntime::translate_platform_event(ev, false) {
                 app.on_event(&app_ev, ctx, &mut sink);
             }
+        }
+        for drag in &interaction_res.drags {
+            app.on_event(&crate::host_io::AppEvent::Drag(*drag), ctx, &mut sink);
         }
         if !interaction_res.actions.is_empty() {
             app.on_actions(&interaction_res.actions, ctx, &mut sink);

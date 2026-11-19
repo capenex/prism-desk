@@ -2,20 +2,24 @@
 
 use crate::agent_worker::{ChatTurn, ToolCallLog};
 use crate::state::{
-    AgentAppState, ACT_CLEAR_ATTACHED, ACT_CLEAR_CHAT, ACT_COPY_CODE_BASE, ACT_SEND_PROMPT,
-    ID_CHAT_VLIST, ID_COMPOSER_INPUT,
+    AgentAppState, ACT_CLEAR_ATTACHED, ACT_CLEAR_CHAT, ACT_COPY_CODE_BASE, ACT_OPEN_SETTINGS,
+    ACT_PRESET_CHECK, ACT_PRESET_SCAN, ACT_SEND_PROMPT, ID_CHAT_VLIST, ID_COMPOSER_INPUT,
 };
-use prism_core::{col, row, Align, Div, Element, Justify, Text, UiContext, VirtualList, WidgetId};
+use prism_core::{
+    col, row, Align, Div, Element, ImageSvg, Justify, Text, UiContext, VirtualList, WidgetId,
+};
 use prism_kit::recipes::{
-    agent_bubble, agent_markdown_body, ghost_button, prompt_composer,
+    agent_bubble, agent_markdown_body, ghost_button, prompt_composer, secondary_button,
     syntax_code_block_with_hover, user_bubble, CodeBlockProps, ComposerProps,
 };
 use prism_kit::theme::DesignTheme;
 use prism_math::Color;
 
+const EMPTY_PRISM_SVG: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 19 3 19"/></svg>"#;
+
 pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> Div {
     let s = &theme.semantic;
-    let micro_header = row()
+    let mut micro_header = row()
         .flex_shrink(0.0)
         .padding_ltrb(24.0, 12.0, 24.0, 4.0)
         .align(Align::Center)
@@ -37,8 +41,9 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
                         .mono()
                         .color(s.text_muted),
                 ),
-        )
-        .child(ghost_button(
+        );
+    if !state.turns.is_empty() {
+        micro_header = micro_header.child(ghost_button(
             ctx,
             theme,
             WidgetId::from_label("btn_clear_chat"),
@@ -46,22 +51,11 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
             "清空会话",
             false,
         ));
+    }
 
     let hovered_id = ctx.hovered_widget;
     let stream_area: Element = if state.turns.is_empty() {
-        let empty_children = vec![
-            Text::new("会话已清空").size(13.5).semibold().color(s.text_primary).into(),
-            Text::new("输入编程指令、@引用工作区文件，或点击左侧快捷指令立即开始。")
-                .size(13.0)
-                .color(s.text_secondary)
-                .wrap()
-                .into(),
-        ];
-        col()
-            .flex_grow(1.0)
-            .padding_xy(24.0, 16.0)
-            .child(agent_bubble(theme, None, None, empty_children))
-            .into()
+        build_empty_state(ctx, theme).into()
     } else {
         let turns_snapshot = state.turns.clone();
         let total_turns = turns_snapshot.len();
@@ -77,7 +71,7 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
                 };
                 let mut turn_wrap = col()
                     .min_width(0.0)
-                    .padding_ltrb(24.0, 8.0, 24.0, 8.0)
+                    .padding_ltrb(24.0, 10.0, 24.0, 14.0)
                     .child(build_turn_pair(turn, idx, hovered_id, &theme_v));
                 if idx + 1 == total_turns && newest_offset > 0.01 {
                     let alpha = 1.0 - (newest_offset / 26.0).clamp(0.0, 1.0);
@@ -105,6 +99,68 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &UiContext, theme: &Design
         .child(micro_header)
         .child(stream_area)
         .child(build_composer(state, ctx, theme))
+}
+
+fn build_empty_state(ctx: &UiContext, theme: &DesignTheme) -> Div {
+    let s = &theme.semantic;
+    let badge = row()
+        .center()
+        .width(42.0)
+        .height(42.0)
+        .radius(theme.metrics.radius_md)
+        .bg(s.accent_soft)
+        .border(1.0, s.accent_border)
+        .child(ImageSvg::svg_tinted(EMPTY_PRISM_SVG, 20.0, s.accent));
+
+    let quick_actions = row()
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .gap(8.0)
+        .padding_ltrb(0.0, 6.0, 0.0, 0.0)
+        .child(secondary_button(
+            ctx,
+            theme,
+            WidgetId::from_label("empty_preset_scan"),
+            ACT_PRESET_SCAN,
+            "扫描项目结构",
+            false,
+        ))
+        .child(secondary_button(
+            ctx,
+            theme,
+            WidgetId::from_label("empty_preset_check"),
+            ACT_PRESET_CHECK,
+            "运行 Cargo Check",
+            false,
+        ))
+        .child(secondary_button(
+            ctx,
+            theme,
+            WidgetId::from_label("empty_open_settings"),
+            ACT_OPEN_SETTINGS,
+            "配置模型 API",
+            false,
+        ));
+
+    let card = col()
+        .align(Align::Center)
+        .gap(10.0)
+        .padding_xy(28.0, 24.0)
+        .child(badge)
+        .child(Text::new("开始新的编程对话").size(16.0).semibold().color(s.text_primary))
+        .child(
+            Text::new("输入指令、@引用工作区文件，或选择下方快捷起点立即开始。")
+                .size(12.5)
+                .color(s.text_secondary),
+        )
+        .child(quick_actions);
+
+    col()
+        .flex_grow(1.0)
+        .min_height(0.0)
+        .center()
+        .padding_xy(24.0, 20.0)
+        .child(card)
 }
 
 fn build_turn_pair(

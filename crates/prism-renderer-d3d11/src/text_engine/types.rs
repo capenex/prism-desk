@@ -383,6 +383,29 @@ unsafe fn compute_font_face_fingerprint(face: &IDWriteFontFace) -> Option<u64> {
     face.GetIndex().hash(&mut hasher);
     face.GetSimulations().0.hash(&mut hasher);
 
+    // 区分同一字体文件下的不同字重/字宽/字形以及可变字体（Variable Font）轴值
+    if let Ok(face3) = face.cast::<IDWriteFontFace3>() {
+        face3.GetWeight().0.hash(&mut hasher);
+        face3.GetStyle().0.hash(&mut hasher);
+        face3.GetStretch().0.hash(&mut hasher);
+    }
+    if let Ok(face5) = face.cast::<IDWriteFontFace5>() {
+        if face5.HasVariations().as_bool() {
+            let axis_count = face5.GetFontAxisValueCount() as usize;
+            if axis_count > 0 {
+                let mut axes = vec![DWRITE_FONT_AXIS_VALUE::default(); axis_count];
+                if face5.GetFontAxisValues(&mut axes).is_ok() {
+                    axis_count.hash(&mut hasher);
+                    for axis in &axes {
+                        axis.axisTag.0.hash(&mut hasher);
+                        let norm_val = if axis.value == 0.0 { 0u32 } else { axis.value.to_bits() };
+                        norm_val.hash(&mut hasher);
+                    }
+                }
+            }
+        }
+    }
+
     for f in files.into_iter().flatten() {
         let (mut key_ptr, mut key_size) = (core::ptr::null_mut(), 0u32);
         if f.GetReferenceKey(&mut key_ptr, &mut key_size).is_ok()
