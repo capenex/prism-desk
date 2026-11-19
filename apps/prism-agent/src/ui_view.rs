@@ -35,14 +35,11 @@ pub fn build_main_view(
         .min_height(0.0)
         .gap(0.0)
         .child(build_left_sidebar(state, ctx, &tk))
-        .child(divider(tk.hairline, true))
         .child(build_center_stage(state, ctx, &tk));
 
     if state.animator.inspector_visible() {
         let insp_w = state.animator.inspector_width_px();
-        body = body
-            .child(divider(tk.hairline, true))
-            .child(build_right_inspector(state, ctx, &tk, insp_w));
+        body = body.child(build_right_inspector(state, ctx, &tk, insp_w));
     }
 
     col()
@@ -94,7 +91,7 @@ fn build_topbar(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeToken
             row()
                 .padding_xy(6.0, 0.0)
                 .align(Align::Center)
-                .child(Div::new().width(1.0).height(14.0).bg(tk.hairline)),
+                .child(Div::new().width(1.0).height(14.0).bg(tk.input_border)),
         )
         .child(win_chrome_btn(ctx, tk, "win_min", ACT_WIN_MIN, VectorIcon::Minimize, false))
         .child(win_chrome_btn(ctx, tk, "win_max", ACT_WIN_MAX, VectorIcon::Maximize, false))
@@ -119,12 +116,12 @@ fn appearance_ghost_btn(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassTh
     let fg = if active || hov { tk.text_primary } else { tk.text_secondary };
     row()
         .height(28.0)
-        .padding_xy(10.0, 0.0)
+        .padding_xy(9.0, 0.0)
         .gap(6.0)
-        .radius(8.0)
+        .radius(6.0)
         .align(Align::Center)
         .bg(if active {
-            tk.active_fill
+            tk.topbar_active_fill
         } else if hov {
             tk.hover_fill
         } else {
@@ -143,12 +140,12 @@ fn inspector_ghost_btn(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThe
     let fg = if active || hov { tk.text_primary } else { tk.text_secondary };
     row()
         .height(28.0)
-        .padding_xy(10.0, 0.0)
+        .padding_xy(9.0, 0.0)
         .gap(6.0)
-        .radius(8.0)
+        .radius(6.0)
         .align(Align::Center)
         .bg(if active {
-            tk.active_fill
+            tk.topbar_active_fill
         } else if hov {
             tk.hover_fill
         } else {
@@ -186,9 +183,9 @@ fn win_chrome_btn(
     };
     row()
         .center()
-        .width(28.0)
+        .width(32.0)
         .height(28.0)
-        .radius(8.0)
+        .radius(6.0)
         .bg(bg)
         .on_click(wid, tag)
         .caption_interactive()
@@ -319,7 +316,7 @@ fn cfg_field(pal: &ThemePalette, alpha: f32, title: &str, id: &str, ph: &str) ->
         .child(Text::new(title).size(12.0).color(pal.text_secondary.with_alpha(alpha)))
         .child(
             TextInput::new(WidgetId::from_label(id))
-                .height(34.0)
+                .height(32.0)
                 .font_size(12.8)
                 .placeholder(ph)
                 .style_colors(

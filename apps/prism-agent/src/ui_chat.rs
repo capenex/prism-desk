@@ -44,9 +44,9 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
         )
         .child(
             row()
-                .height(26.0)
+                .height(28.0)
                 .padding_xy(8.0, 0.0)
-                .radius(7.0)
+                .radius(6.0)
                 .align(Align::Center)
                 .bg(if clear_hov { tk.hover_fill } else { Color::TRANSPARENT })
                 .on_click(clear_id, ACT_CLEAR_CHAT)
@@ -72,7 +72,7 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                     .specular_rim(tk.agent_bubble_rim)
                     .hover_sheen(tk.card_hover_sheen)
                     .border(1.0, tk.agent_bubble_border)
-                    .shadow(26.0, 10.0, tk.bubble_shadow)
+                    .shadow(24.0, 9.0, tk.bubble_shadow)
                     .child(Text::new("会话已清空").size(13.5).semibold().color(tk.text_primary))
                     .child(
                         Text::new("输入编程指令、@引用工作区文件，或点击左侧快捷指令立即开始。")
@@ -126,18 +126,18 @@ pub fn build_center_stage(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
 
 fn user_bubble_corners() -> Corners<LogicalPx> {
     Corners {
-        top_left: LogicalPx(16.0),
-        top_right: LogicalPx(16.0),
+        top_left: LogicalPx(14.0),
+        top_right: LogicalPx(14.0),
         bottom_right: LogicalPx(5.0),
-        bottom_left: LogicalPx(16.0),
+        bottom_left: LogicalPx(14.0),
     }
 }
 
 fn agent_bubble_corners() -> Corners<LogicalPx> {
     Corners {
-        top_left: LogicalPx(16.0),
-        top_right: LogicalPx(16.0),
-        bottom_right: LogicalPx(16.0),
+        top_left: LogicalPx(14.0),
+        top_right: LogicalPx(14.0),
+        bottom_right: LogicalPx(14.0),
         bottom_left: LogicalPx(5.0),
     }
 }
@@ -171,6 +171,7 @@ fn build_turn_pair(
         italic_color: Some(tk.user_bubble_fg),
         code_color: tk.user_bubble_fg,
     };
+    let user_border_w = if tk.user_bubble_border.a > 0.001 { 1.0 } else { 0.0 };
     let user_bubble = col()
         .min_width(0.0)
         .padding_xy(16.0, 12.0)
@@ -179,8 +180,8 @@ fn build_turn_pair(
         .backdrop_glass(tk.user_bubble_glass)
         .specular_rim(tk.user_bubble_rim)
         .hover_sheen(tk.card_hover_sheen)
-        .border(1.0, tk.user_bubble_border)
-        .shadow(24.0, 9.0, tk.bubble_shadow)
+        .border(user_border_w, tk.user_bubble_border)
+        .shadow(22.0, 8.0, tk.bubble_shadow)
         .child(
             Text::spans(parse_inline_markdown(turn.prompt.as_str(), &user_md))
                 .size(13.5)
@@ -232,7 +233,7 @@ fn build_turn_pair(
         .specular_rim(tk.agent_bubble_rim)
         .hover_sheen(tk.card_hover_sheen)
         .border(1.0, tk.agent_bubble_border)
-        .shadow(28.0, 10.0, tk.bubble_shadow);
+        .shadow(24.0, 9.0, tk.bubble_shadow);
 
     if !turn.tools.is_empty() {
         let mut tool_rows = col().gap(4.0);
@@ -273,13 +274,13 @@ fn build_turn_pair(
 
         let code_card = col()
             .min_width(0.0)
-            .radius(10.0)
+            .radius(8.0)
             .bg(tk.code_block_bg)
             .border(1.0, tk.code_block_border)
             .clip()
             .child(
                 row()
-                    .height(30.0)
+                    .height(28.0)
                     .padding_xy(12.0, 0.0)
                     .bg(tk.code_header_bg)
                     .align(Align::Center)
@@ -334,7 +335,7 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
     let composer_id = WidgetId::from_label(ID_COMPOSER_INPUT);
     let composer_focused = ctx.is_focused(composer_id);
     let input = TextInput::new(composer_id)
-        .height(34.0)
+        .height(32.0)
         .font_size(13.0)
         .placeholder("输入编程指令或 @引用文件（Enter 发送）...")
         .flex_grow(1.0)
@@ -351,10 +352,10 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
     let send_id = WidgetId::from_label("btn_send");
     let send_hov = ctx.is_hovered(send_id);
     let send_btn = row()
-        .height(34.0)
-        .padding_xy(14.0, 0.0)
-        .gap(6.0)
-        .radius(12.0)
+        .height(32.0)
+        .padding_xy(12.0, 0.0)
+        .gap(5.0)
+        .radius(8.0)
         .flex_shrink(0.0)
         .align(Align::Center)
         .justify(Justify::Center)
@@ -362,7 +363,7 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
         .on_click(send_id, ACT_SEND_PROMPT)
         .child(
             Text::new(if state.is_running { "执行中" } else { "发送" })
-                .size(12.0)
+                .size(12.5)
                 .semibold()
                 .color(tk.accent_fg),
         )
@@ -371,20 +372,20 @@ fn build_composer(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTok
     let (cap_border_w, cap_border_c, cap_shadow_y, cap_shadow_c) = if composer_focused {
         (1.5, tk.accent_soft_border, 8.0, tk.focus_shadow)
     } else {
-        (1.0, tk.composer_border, 10.0, tk.bubble_shadow)
+        (1.0, tk.composer_border, 9.0, tk.bubble_shadow)
     };
     let capsule = row()
         .width_full()
-        .padding_ltrb(14.0, 8.0, 10.0, 8.0)
-        .gap(10.0)
-        .radius(16.0)
+        .padding_ltrb(12.0, 6.0, 6.0, 6.0)
+        .gap(8.0)
+        .radius(14.0)
         .align(Align::Center)
         .bg(tk.composer_bg)
         .backdrop_glass(tk.composer_glass)
         .specular_rim(tk.composer_rim)
         .hover_sheen(tk.card_hover_sheen)
         .border(cap_border_w, cap_border_c)
-        .shadow(26.0, cap_shadow_y, cap_shadow_c)
+        .shadow(24.0, cap_shadow_y, cap_shadow_c)
         .child(input)
         .child(send_btn);
 

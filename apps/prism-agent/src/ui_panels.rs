@@ -37,8 +37,8 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
         )
         .child(
             row()
-                .height(26.0)
-                .padding_xy(6.0, 0.0)
+                .height(28.0)
+                .padding_xy(8.0, 0.0)
                 .radius(6.0)
                 .align(Align::Center)
                 .bg(if refresh_hov { tk.hover_fill } else { Color::TRANSPARENT })
@@ -55,7 +55,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
     let search_box = row()
         .height(32.0)
         .flex_shrink(0.0)
-        .padding_ltrb(10.0, 0.0, 4.0, 0.0)
+        .padding_ltrb(10.0, 0.0, 6.0, 0.0)
         .gap(0.0)
         .radius(8.0)
         .align(Align::Center)
@@ -65,7 +65,7 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
             if filter_focused {
                 tk.accent_soft_border
             } else {
-                Color::TRANSPARENT
+                tk.input_border
             },
         )
         .child(ImageSvg::svg_tinted(SEARCH_ICON_SVG, 13.0, tk.text_muted))
@@ -86,9 +86,9 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                 .borderless(),
         );
 
-    let vlist = VirtualList::new(WidgetId::from_label(ID_FILE_VLIST), total, 32.0, move |idx| {
+    let vlist = VirtualList::new(WidgetId::from_label(ID_FILE_VLIST), total, 34.0, move |idx| {
         let Some(f) = files.get(idx) else {
-            return Div::new().height(30.0).into();
+            return Div::new().height(32.0).into();
         };
         let row_id = WidgetId::from_label(&format!("file_row_{idx}"));
         let is_sel = selected_rel.as_deref() == Some(f.rel_path.as_str());
@@ -107,12 +107,12 @@ pub fn build_left_sidebar(state: &AgentAppState, ctx: &mut UiContext, tk: &Glass
                 .ellipsis()
         };
 
-        // 严格防撞车 + 防切底双栏：左名 height(26.0) 保下伸部 100% 完整，右行数 flex_shrink(0.0)
+        // 严格防撞车 + 防切底双栏：左名 height(26.0) 保下伸部 100% 完整，右行数留足右侧间距不挤贴滚动条
         row()
-            .height(30.0)
-            .padding_xy(9.0, 0.0)
-            .gap(10.0)
-            .radius(8.0)
+            .height(32.0)
+            .padding_ltrb(8.0, 0.0, 10.0, 0.0)
+            .gap(8.0)
+            .radius(6.0)
             .align(Align::Center)
             .bg(if is_sel {
                 tk_row.active_fill
@@ -180,9 +180,9 @@ fn quick_cmd_row(ctx: &mut UiContext, tk: &GlassThemeTokens, id: &str, tag: u32,
     let wid = WidgetId::from_label(id);
     let hov = ctx.is_hovered(wid);
     row()
-        .height(30.0)
-        .padding_xy(9.0, 0.0)
-        .radius(8.0)
+        .height(32.0)
+        .padding_xy(8.0, 0.0)
+        .radius(6.0)
         .align(Align::Center)
         .bg(if hov { tk.hover_fill } else { Color::TRANSPARENT })
         .on_click(wid, tag)
@@ -201,10 +201,10 @@ pub fn build_right_inspector(
 ) -> Div {
     let seg_tabs = row()
         .flex_shrink(0.0)
-        .padding_all(4.0)
-        .gap(4.0)
-        .radius(8.0)
-        .bg(tk.hover_fill)
+        .padding_all(3.0)
+        .gap(3.0)
+        .radius(10.0)
+        .bg(tk.tab_track_bg)
         .child(seg_tab_btn(ctx, tk, "tab_preview", ACT_RIGHT_TAB_PREVIEW, "文件预览", state.right_tab == RightTab::Preview))
         .child(seg_tab_btn(ctx, tk, "tab_steps", ACT_RIGHT_TAB_STEPS, "执行遥测", state.right_tab == RightTab::Steps));
 
@@ -260,11 +260,11 @@ fn build_preview_tab(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassTheme
         .min_width(0.0)
         .min_height(0.0)
         .padding_xy(12.0, 12.0)
-        .radius(12.0)
+        .radius(10.0)
         .bg(tk.code_block_bg)
         .hover_sheen(tk.card_hover_sheen)
         .border(1.0, tk.code_block_border)
-        .shadow(22.0, 8.0, tk.bubble_shadow)
+        .shadow(18.0, 6.0, tk.bubble_shadow)
         .clip()
         .child(Text::spans(spans).size(11.0).mono().color(tk.syntax.code_fg).wrap());
 
@@ -302,11 +302,11 @@ fn build_steps_tab(state: &AgentAppState, tk: &GlassThemeTokens) -> Div {
                 .flex_shrink(0.0)
                 .padding_xy(10.0, 9.0)
                 .gap(5.0)
-                .radius(10.0)
+                .radius(8.0)
                 .bg(tk.code_block_bg)
                 .hover_sheen(tk.card_hover_sheen * 0.75)
                 .border(1.0, tk.code_block_border)
-                .shadow(18.0, 6.0, tk.bubble_shadow)
+                .shadow(14.0, 4.0, tk.bubble_shadow)
                 .child(
                     row()
                         .align(Align::Center)
@@ -356,20 +356,24 @@ fn seg_tab_btn(
             .size(12.0)
             .color(if hov { tk.text_primary } else { tk.text_muted })
     };
-    row()
+    let mut tab = row()
         .flex_grow(1.0)
         .height(28.0)
-        .radius(6.0)
+        .radius(7.0)
         .center()
         .bg(if active {
-            tk.active_fill
+            tk.tab_active_bg
         } else if hov {
             tk.hover_fill
         } else {
             Color::TRANSPARENT
         })
         .on_click(wid, tag)
-        .child(txt)
+        .child(txt);
+    if active {
+        tab = tab.shadow(4.0, 1.0, tk.tab_active_shadow);
+    }
+    tab
 }
 
 fn soft_action_btn(
@@ -383,17 +387,22 @@ fn soft_action_btn(
     let wid = WidgetId::from_label(id);
     let hov = ctx.is_hovered(wid);
     let mut btn = row()
-        .height(30.0)
+        .height(32.0)
         .radius(8.0)
         .center()
-        .bg(if hov { tk.active_fill } else { tk.hover_fill })
+        .bg(if hov { tk.secondary_btn_hover_bg } else { tk.secondary_btn_bg })
+        .border(1.0, tk.secondary_btn_border)
+        .shadow(6.0, 1.5, tk.secondary_btn_shadow)
         .on_click(wid, tag);
-    btn = if expand { btn.flex_grow(1.0) } else { btn.padding_xy(12.0, 0.0) };
-    btn.child(
+    btn = if expand { btn.flex_grow(1.0) } else { btn.padding_xy(14.0, 0.0) };
+    let txt = if expand {
+        Text::new(lbl).size(12.0).semibold().color(tk.text_primary)
+    } else {
         Text::new(lbl)
             .size(12.0)
-            .color(if expand || hov { tk.text_primary } else { tk.text_secondary }),
-    )
+            .color(if hov { tk.text_primary } else { tk.text_secondary })
+    };
+    btn.child(txt)
 }
 
 fn stat_row(tk: &GlassThemeTokens, lbl: &str, val: String) -> Div {
@@ -401,7 +410,7 @@ fn stat_row(tk: &GlassThemeTokens, lbl: &str, val: String) -> Div {
         .flex_shrink(0.0)
         .padding_xy(10.0, 8.0)
         .radius(8.0)
-        .bg(tk.hover_fill)
+        .bg(tk.tab_track_bg)
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
         .child(Text::new(lbl).size(12.0).color(tk.text_secondary))

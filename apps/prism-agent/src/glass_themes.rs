@@ -150,7 +150,16 @@ pub struct GlassThemeTokens {
     pub text_muted: Color,
     pub hover_fill: Color,
     pub active_fill: Color,
+    pub topbar_active_fill: Color,
     pub input_subtle: Color,
+    pub input_border: Color,
+    pub tab_track_bg: Color,
+    pub tab_active_bg: Color,
+    pub tab_active_shadow: Color,
+    pub secondary_btn_bg: Color,
+    pub secondary_btn_hover_bg: Color,
+    pub secondary_btn_border: Color,
+    pub secondary_btn_shadow: Color,
     pub scrollbar_thumb: Color,
     pub close_hover_bg: Color,
     pub close_hover_fg: Color,
@@ -228,9 +237,40 @@ pub fn build_glass_tokens(
         s.accent.lerp_linear(Color::WHITE, 0.14)
     };
     let (user_rim, agent_rim, comp_rim, pop_rim) = if s.is_light {
-        (0.28_f32, 0.25_f32, 0.26_f32, 0.26_f32)
+        (0.00_f32, 0.05_f32, 0.06_f32, 0.08_f32)
     } else {
-        (0.24_f32, 0.22_f32, 0.22_f32, 0.24_f32)
+        (0.08_f32, 0.16_f32, 0.18_f32, 0.20_f32)
+    };
+    let (
+        topbar_active_fill, input_border, tab_track_bg, tab_active_bg, tab_active_shadow,
+        secondary_btn_bg, secondary_btn_hover_bg, secondary_btn_border, secondary_btn_shadow,
+        scrollbar_thumb,
+    ) = if s.is_light {
+        (
+            rgba(15, 23, 42, 0.075),
+            rgba(15, 23, 42, 0.055),
+            rgba(15, 23, 42, 0.05),
+            rgba(255, 255, 255, 0.88),
+            rgba(15, 23, 42, 0.09),
+            rgba(255, 255, 255, 0.68),
+            rgba(255, 255, 255, 0.84),
+            rgba(15, 23, 42, 0.065),
+            rgba(15, 23, 42, 0.06),
+            rgba(15, 23, 42, 0.16),
+        )
+    } else {
+        (
+            rgba(255, 255, 255, 0.085),
+            rgba(226, 240, 252, 0.065),
+            rgba(0, 0, 0, 0.22),
+            rgba(255, 255, 255, 0.11),
+            rgba(0, 0, 0, 0.24),
+            rgba(255, 255, 255, 0.08),
+            rgba(255, 255, 255, 0.13),
+            rgba(226, 240, 252, 0.08),
+            rgba(0, 0, 0, 0.18),
+            rgba(226, 240, 252, 0.18),
+        )
     };
 
     GlassThemeTokens {
@@ -241,8 +281,11 @@ pub fn build_glass_tokens(
         focus_shadow: s.focus_shadow, card_hover_sheen: if s.is_light { 0.48 } else { 0.58 },
         hairline: s.hairline,
         text_primary: s.text_primary, text_secondary: s.text_secondary, text_muted: s.text_muted,
-        hover_fill: s.hover_fill, active_fill: s.active_fill, input_subtle: s.input_subtle,
-        scrollbar_thumb: rgba(150, 165, 185, if s.is_light { 0.34 } else { 0.26 }),
+        hover_fill: s.hover_fill, active_fill: s.active_fill, topbar_active_fill,
+        input_subtle: s.input_subtle, input_border,
+        tab_track_bg, tab_active_bg, tab_active_shadow,
+        secondary_btn_bg, secondary_btn_hover_bg, secondary_btn_border, secondary_btn_shadow,
+        scrollbar_thumb,
         close_hover_bg: rgba(244, 63, 94, 0.22),
         close_hover_fg: if s.is_light { hex(190, 18, 60) } else { hex(253, 164, 175) },
         topbar_bg: rgba(s.topbar_rgb[0], s.topbar_rgb[1], s.topbar_rgb[2], a.topbar),
@@ -314,11 +357,16 @@ mod tests {
                 assert!(tk.glass_enabled);
                 assert_eq!(tk.backdrop.window_opacity, 1.0);
                 assert_eq!(tk.backdrop.blur_radius_px, tier.blur_radius_px());
-                assert!(tk.user_bubble_rim >= 0.18 && tk.user_bubble_rim <= 0.28);
-                assert!(tk.agent_bubble_rim >= 0.18 && tk.agent_bubble_rim <= 0.28);
-                assert!(tk.composer_rim >= 0.18 && tk.composer_rim <= 0.28);
-                assert!(tk.popover_rim >= 0.18 && tk.popover_rim <= 0.28);
-                assert!(tk.hairline.a <= 0.065);
+                if tk.is_light {
+                    assert!(tk.user_bubble_rim <= 0.06);
+                    assert!(tk.user_bubble_border.a <= 0.125);
+                    assert!(tk.agent_bubble_border.a <= 0.045);
+                    assert!(tk.hairline.a <= 0.03);
+                } else {
+                    assert!(tk.user_bubble_rim <= 0.12);
+                    assert!(tk.agent_bubble_rim <= 0.20);
+                    assert!(tk.hairline.a <= 0.05);
+                }
                 assert!(tk.card_hover_sheen >= 0.45 && tk.card_hover_sheen <= 0.60);
             }
         }

@@ -59,7 +59,7 @@ pub fn build_appearance_popover(
         .child(theme_row_2)
         .child(theme_row_3);
 
-    let mut tier_track = row().padding_all(4.0).gap(4.0).radius(8.0).bg(tk.hover_fill);
+    let mut tier_track = row().padding_all(3.0).gap(3.0).radius(10.0).bg(tk.tab_track_bg);
     for tier in GlassTier::ALL {
         tier_track = tier_track.child(tier_option(ctx, state, tk, tier));
     }
@@ -79,14 +79,14 @@ pub fn build_appearance_popover(
     let card = col()
         .width(288.0)
         .padding_all(14.0)
-        .gap(13.0)
-        .radius(14.0)
+        .gap(12.0)
+        .radius(12.0)
         .bg(card_bg)
         .backdrop_glass(tk.popover_glass * p)
         .specular_rim(tk.popover_rim * p)
         .hover_sheen(tk.card_hover_sheen * p)
         .border(1.0, card_border)
-        .shadow(30.0, 14.0, card_shadow)
+        .shadow(28.0, 12.0, card_shadow)
         .immune_to_punch_hole(true)
         .on_click(WidgetId::from_label("appearance_popover_card"), ACT_POPOVER_NOOP)
         .child(header)
@@ -117,10 +117,10 @@ fn theme_option(
     let (sw_top, sw_bot, sw_border) = pal.swatch_gradient();
 
     let mut btn = row()
-        .height(34.0)
+        .height(32.0)
         .padding_xy(10.0, 0.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(7.0)
         .align(Align::Center)
         .bg(if active {
             tk.active_fill
@@ -170,20 +170,24 @@ fn tier_option(
             .size(12.0)
             .color(if hov { tk.text_primary } else { tk.text_muted })
     };
-    row()
+    let mut opt = row()
         .flex_grow(1.0)
         .height(28.0)
-        .radius(6.0)
+        .radius(7.0)
         .center()
         .bg(if active {
-            tk.active_fill
+            tk.tab_active_bg
         } else if hov {
             tk.hover_fill
         } else {
             Color::TRANSPARENT
         })
         .on_click(wid, tier_tag(tier))
-        .child(lbl)
+        .child(lbl);
+    if active {
+        opt = opt.shadow(4.0, 1.0, tk.tab_active_shadow);
+    }
+    opt
 }
 
 fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThemeTokens) -> Div {
@@ -197,7 +201,7 @@ fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThem
         .flex_grow(1.0)
         .height(6.0)
         .radius(999.0)
-        .bg(tk.hover_fill)
+        .bg(tk.tab_track_bg)
         .align(Align::Center)
         .child(Div::new().width(fill_w).height(6.0).radius(999.0).bg(tk.accent));
 
@@ -216,7 +220,7 @@ fn build_blur_section(state: &AgentAppState, ctx: &mut UiContext, tk: &GlassThem
         presets_row = presets_row.child(
             row()
                 .flex_grow(1.0)
-                .height(26.0)
+                .height(28.0)
                 .radius(6.0)
                 .center()
                 .bg(if active {
@@ -253,8 +257,8 @@ fn blur_step_btn(ctx: &mut UiContext, tk: &GlassThemeTokens, id: &str, tag: u32,
     let wid = WidgetId::from_label(id);
     let hov = ctx.is_hovered(wid);
     row()
-        .width(26.0)
-        .height(26.0)
+        .width(28.0)
+        .height(28.0)
         .flex_shrink(0.0)
         .radius(6.0)
         .center()
