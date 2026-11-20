@@ -218,7 +218,9 @@ impl AgentAppState {
     ) {
         if let Some(p) = preset {
             self.theme_engine.switch_preset(p, None);
-            if let Some(t) = tier.filter(|_| p.is_glass()) { self.theme_engine.set_tier(t); }
+            if let Some(t) = tier.filter(|_| matches!(p, StylePreset::Liuli { .. })) {
+                self.theme_engine.set_tier(t);
+            }
         } else if palette.is_some() || tier.is_some() {
             if let Some(p) = palette { self.theme_engine.set_liuli_palette(p, None); }
             if let Some(t) = tier { self.theme_engine.set_tier(t); }

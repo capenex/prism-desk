@@ -333,12 +333,16 @@ impl ThemeEngine {
     #[inline]
     pub fn custom_wallpaper_bytes(&self) -> Option<Arc<[u8]>> { self.custom_wallpaper_bytes.clone() }
 
-    /// 返回当前生效的模糊半径（纯色预设下返回上次琉璃档位半径或 `0.0`，供外观面板显示）
+    /// 返回当前生效的模糊半径（纯色预设下返回 `0.0`，供外观面板显示）
     pub fn effective_blur_px(&self) -> f32 {
         match self.preset {
             StylePreset::Liuli { tier, .. } => self
                 .blur_override
                 .unwrap_or_else(|| tier.blur_radius_px())
+                .clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
+            StylePreset::LiquidCrystal { .. } => self
+                .blur_override
+                .unwrap_or_else(|| self.preset.default_blur_px())
                 .clamp(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX),
             _ => 0.0,
         }
@@ -350,12 +354,22 @@ impl ThemeEngine {
         &self.cached_theme
     }
 
-    /// 直接透传给 `PrismApplication::backdrop`（自动附带自定义本地壁纸槽位）
+    /// 直接透传给 `PrismApplication::backdrop`（存在用户自定义壁纸时覆盖默认底图；光追预设无自定义壁纸时自动保持 2.5D 曲面光学流光底图）
     #[inline]
     pub fn backdrop(&self) -> Option<SceneBackdrop> {
         self.cached_theme.surface.backdrop.clone().map(|bd| {
-            bd.with_wallpaper(self.custom_wallpaper_key, self.custom_wallpaper_bytes.clone())
+            if self.custom_wallpaper_bytes.is_some() {
+                bd.with_wallpaper(self.custom_wallpaper_key, self.custom_wallpaper_bytes.clone())
+            } else {
+                bd
+            }
         })
+    }
+
+    /// `backdrop()` 的语义别名，便于与 `SceneBackdrop` 命名对齐
+    #[inline]
+    pub fn scene_backdrop(&self) -> Option<SceneBackdrop> {
+        self.backdrop()
     }
 
     /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 纯 GPU 径向波纹转场

@@ -42,7 +42,9 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
         .borderless();
 
     let send_hov = ctx.is_hovered(props.send_btn_id);
-    let send_btn = row()
+    let is_liquid = surf.liquid_lens > 0.005;
+    let send_base = if send_hov { s.accent_hover } else { s.accent };
+    let mut send_btn = row()
         .height(m.control_md)
         .padding_xy(12.0, 0.0)
         .gap(5.0)
@@ -50,10 +52,28 @@ pub fn prompt_composer(ctx: &UiContext, theme: &DesignTheme, props: &ComposerPro
         .flex_shrink(0.0)
         .align(Align::Center)
         .justify(Justify::Center)
-        .bg(if send_hov { s.accent_hover } else { s.accent })
+        .bg(if is_liquid {
+            send_base.with_alpha(if send_hov { 0.88 } else { 0.80 })
+        } else {
+            send_base
+        })
         .on_click(props.send_btn_id, props.send_action_tag)
         .child(Text::new(props.send_label).size(13.0).semibold().color(s.accent_fg))
         .child(ImageSvg::svg_tinted(ARROW_RIGHT_SVG, 12.0, s.accent_fg));
+    if is_liquid {
+        let rim_bdr = if theme.is_light {
+            Color::rgba(0.90, 0.96, 1.0, 0.56)
+        } else {
+            Color::rgba(0.76, 0.92, 1.0, 0.42)
+        };
+        send_btn = send_btn
+            .border(1.0, rim_bdr)
+            .shadow(10.0, 3.0, s.bubble_shadow)
+            .backdrop_glass(0.92)
+            .liquid_lens(surf.liquid_lens * 0.88)
+            .specular_rim(0.84)
+            .hover_sheen(surf.hover_sheen);
+    }
 
     let (border_w, border_c, shadow_y, shadow_c) = if focused {
         (1.5, s.accent_border, 8.0, s.accent_ring)

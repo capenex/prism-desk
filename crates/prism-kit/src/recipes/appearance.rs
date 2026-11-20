@@ -6,9 +6,9 @@ use crate::recipes::appearance_tuning::{
 };
 use crate::recipes::controls::{segmented_tabs_sliding, TabItem};
 use crate::theme::{
-    ContrastProfile, DesignTheme, GlassTier, LiuliPalette, StylePreset, VisualTuning,
-    BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
-    PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
+    ContrastProfile, DesignTheme, GlassTier, LiquidPalette, LiuliPalette, StylePreset,
+    VisualTuning, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX,
+    MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 use prism_core::{col, divider, row, Align, Div, DragEvent, Justify, Text, UiContext, WidgetId};
 use prism_math::{Color, PhysicalPx, Point};
@@ -77,6 +77,8 @@ pub struct AppearanceActions {
     pub text_drag: u32,
     pub refract_drag: u32,
     pub blur_drag: u32,
+    pub liquid_aurora: u32,
+    pub liquid_daylight: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
@@ -139,6 +141,15 @@ impl AppearanceActions {
             text_drag: base + 71,
             refract_drag: base + 72,
             blur_drag: base + 73,
+            liquid_aurora: base + 74,
+            liquid_daylight: base + 75,
+        }
+    }
+
+    pub const fn liquid_tag(&self, pal: LiquidPalette) -> u32 {
+        match pal {
+            LiquidPalette::Aurora => self.liquid_aurora,
+            LiquidPalette::Daylight => self.liquid_daylight,
         }
     }
 
@@ -154,6 +165,7 @@ impl AppearanceActions {
 
     pub const fn solid_tag(&self, preset: StylePreset) -> u32 {
         match preset {
+            StylePreset::LiquidCrystal { palette } => self.liquid_tag(palette),
             StylePreset::NordicClean => self.solid_nordic_clean,
             StylePreset::InkMinimal => self.solid_ink_minimal,
             StylePreset::KyotoPaper => self.solid_kyoto_paper,
@@ -180,6 +192,13 @@ impl AppearanceActions {
         if tag == self.noop_card { return Some(AppearanceEvent::ConsumedNoop); }
         if tag == self.tab_presets { return Some(AppearanceEvent::TabChanged(AppearanceTab::Presets)); }
         if tag == self.tab_tuning { return Some(AppearanceEvent::TabChanged(AppearanceTab::Tuning)); }
+        for pal in LiquidPalette::ALL {
+            if tag == self.liquid_tag(pal) {
+                let next = StylePreset::LiquidCrystal { palette: pal };
+                engine.switch_preset(next, origin);
+                return Some(AppearanceEvent::PresetChanged(next));
+            }
+        }
         for pal in LiuliPalette::ALL {
             if tag == self.liuli_tag(pal) {
                 engine.set_liuli_palette(pal, origin);
@@ -316,8 +335,14 @@ pub fn appearance_popover_tabbed(
     let preset = engine.preset();
     let p = progress.clamp(0.0, 1.0);
 
+    // 浮窗位于 Overlay 层：内部控件关闭 liquid_lens，避免触发跨层 live_cap 把浮窗背后被遮挡的 Base UI 文字透穿上来
+    let mut pop_theme = theme.clone();
+    pop_theme.surface.liquid_lens = 0.0;
+
     let badge = if active_tab == AppearanceTab::Tuning {
         format!("对比 {:.2} · 饱和 {:.2}", engine.tuning().contrast, engine.tuning().saturation)
+    } else if preset.is_liquid_crystal() {
+        format!("光追 · r={:.0}px", engine.effective_blur_px())
     } else if preset.is_glass() {
         format!("琉璃 · r={:.0}px", engine.effective_blur_px())
     } else {
@@ -331,7 +356,7 @@ pub fn appearance_popover_tabbed(
 
     let mode_tabs = segmented_tabs_sliding(
         ctx,
-        theme,
+        &pop_theme,
         &[
             TabItem {
                 id: WidgetId::from_label("kit_pop_tab_presets"),
@@ -351,14 +376,14 @@ pub fn appearance_popover_tabbed(
     );
 
     let body = match active_tab {
-        AppearanceTab::Presets => build_presets_body(ctx, engine, theme, tier_slide_pos, actions),
-        AppearanceTab::Tuning => build_tuning_tab(ctx, engine, theme, actions),
+        AppearanceTab::Presets => build_presets_body(ctx, engine, &pop_theme, tier_slide_pos, actions),
+        AppearanceTab::Tuning => build_tuning_tab(ctx, engine, &pop_theme, actions),
     };
 
     let card = col()
         .width(POPOVER_CARD_WIDTH)
         .padding_all(14.0)
-        .gap(11.0)
+        .gap(9.0)
         .radius(m.radius_lg)
         .bg(s.popover_bg)
         .backdrop_glass(surf.popover_glass)
@@ -394,13 +419,27 @@ fn build_presets_body(
 ) -> Div {
     let s = &theme.semantic;
     let preset = engine.preset();
+    let active_liquid = match preset {
+        StylePreset::LiquidCrystal { palette } => Some(palette),
+        _ => None,
+    };
     let active_liuli = match preset {
         StylePreset::Liuli { palette, tier } => Some((palette, tier)),
         _ => None,
     };
 
+    let liquid_section = col()
+        .gap(5.0)
+        .child(Text::new("液态光追（3D 折射 · 2.5D 曲面）").size(11.0).color(s.text_muted))
+        .child(
+            row()
+                .gap(6.0)
+                .child(liquid_option(ctx, theme, LiquidPalette::Aurora, active_liquid, actions))
+                .child(liquid_option(ctx, theme, LiquidPalette::Daylight, active_liquid, actions)),
+        );
+
     let liuli_section = col()
-        .gap(6.0)
+        .gap(5.0)
         .child(Text::new("琉璃磨砂").size(11.0).color(s.text_muted))
         .child(
             row()
@@ -421,11 +460,11 @@ fn build_presets_body(
         solid_row = solid_row.child(solid_option(ctx, theme, sp, preset == sp, actions));
     }
     let solid_section = col()
-        .gap(6.0)
+        .gap(5.0)
         .child(Text::new("纯色极简").size(11.0).color(s.text_muted))
         .child(solid_row);
 
-    let mut col_body = col().gap(11.0).child(liuli_section);
+    let mut col_body = col().gap(9.0).child(liquid_section).child(liuli_section);
     if let Some((_, active_tier)) = active_liuli {
         let tier_items = [
             ("kit_pop_tier_airy", actions.tier_airy, GlassTier::Airy),
@@ -440,7 +479,7 @@ fn build_presets_body(
         });
         let tier_tabs = segmented_tabs_sliding(ctx, theme, &tier_items, tier_slide_pos, Some(POPOVER_INNER_WIDTH));
         let tier_section = col()
-            .gap(6.0)
+            .gap(5.0)
             .child(Text::new("通透与磨砂档位").size(11.0).color(s.text_muted))
             .child(tier_tabs);
 
@@ -448,11 +487,50 @@ fn build_presets_body(
             .child(tier_section)
             .child(build_blur_section(ctx, engine, theme, actions))
             .child(build_wallpaper_section(ctx, engine, theme, actions));
+    } else if active_liquid.is_some() {
+        col_body = col_body
+            .child(build_blur_section(ctx, engine, theme, actions))
+            .child(build_wallpaper_section(ctx, engine, theme, actions));
     }
 
     col_body
         .child(divider(s.hairline, false))
         .child(solid_section)
+}
+
+fn liquid_option(
+    ctx: &UiContext,
+    theme: &DesignTheme,
+    pal: LiquidPalette,
+    active_liquid: Option<LiquidPalette>,
+    actions: &AppearanceActions,
+) -> Div {
+    let s = &theme.semantic;
+    let wid = WidgetId::from_label(&format!("kit_pop_{}", pal.slug()));
+    let active = active_liquid == Some(pal);
+    let hov = ctx.is_hovered(wid);
+    let (t, b, bd) = pal.swatch_gradient();
+    let lbl = if active {
+        Text::new(pal.label()).size(12.0).semibold().color(s.text_primary)
+    } else {
+        Text::new(pal.label()).size(12.0).color(if hov { s.text_primary } else { s.text_secondary })
+    };
+    let mut btn = row()
+        .flex_grow(1.0)
+        .min_width(0.0)
+        .height(theme.metrics.control_md)
+        .padding_xy(10.0, 0.0)
+        .gap(8.0)
+        .radius(if active { 999.0 } else { 7.0 })
+        .align(Align::Center)
+        .bg(if active { s.active_fill } else if hov { s.hover_fill } else { Color::TRANSPARENT })
+        .on_click(wid, actions.liquid_tag(pal))
+        .child(swatch_dot(t, b, bd))
+        .child(lbl);
+    if active {
+        btn = btn.border(1.0, s.accent_border);
+    }
+    btn
 }
 
 fn liuli_option(

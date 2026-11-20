@@ -77,12 +77,7 @@ impl PrismApplication for PrismCoderApp {
         self.state.handle_event(event, ctx, sink);
     }
 
-    fn on_actions(
-        &mut self,
-        actions: &[DispatchedAction],
-        ctx: &mut UiContext,
-        sink: &mut AppCommandSink,
-    ) {
+    fn on_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, sink: &mut AppCommandSink) {
         self.state.handle_actions(actions, ctx, sink);
     }
 
@@ -98,21 +93,10 @@ impl PrismApplication for PrismCoderApp {
         build_overlays(&self.state, ctx, metrics)
     }
 
-    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
-        self.state.active_backdrop()
-    }
-
-    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> {
-        self.state.active_theme_transition()
-    }
-
-    fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> {
-        self.state.active_click_pulse()
-    }
-
-    fn needs_animation_frame(&self) -> bool {
-        self.state.needs_animation_frame()
-    }
+    fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> { self.state.active_backdrop() }
+    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> { self.state.active_theme_transition() }
+    fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> { self.state.active_click_pulse() }
+    fn needs_animation_frame(&self) -> bool { self.state.needs_animation_frame() }
 }
 
 #[derive(Default)]
@@ -129,6 +113,7 @@ struct CliArgs {
     glass: Option<GlassTier>,
     contrast_profile: Option<ContrastProfile>,
     popover_progress: Option<f32>,
+    scale: Option<f32>,
     wallpaper: Option<PathBuf>,
     open_popover: bool,
     open_tuning: bool,
@@ -207,6 +192,14 @@ fn parse_cli_args_from(args: &[String]) -> CliArgs {
             "--popover-progress" if i + 1 < args.len() => {
                 if let Ok(val) = args[i + 1].parse::<f32>() {
                     cli.popover_progress = Some(val.clamp(0.0, 1.0));
+                }
+                i += 2;
+            }
+            "--scale" if i + 1 < args.len() => {
+                if let Ok(val) = args[i + 1].parse::<f32>() {
+                    if val.is_finite() {
+                        cli.scale = Some(val.clamp(1.0, 3.0));
+                    }
                 }
                 i += 2;
             }
@@ -354,12 +347,15 @@ fn try_run_headless_cli(cli: &CliArgs) -> Option<Result<(), String>> {
         app.state.modal_spring.snap_to(1.0);
     }
 
+    let scale = ScaleFactor::new(cli.scale.unwrap_or(1.0));
+    let phys_w = (1280.0 * scale.0).round() as u32;
+    let phys_h = (820.0 * scale.0).round() as u32;
     Some(render_app_headless_png(
         &mut app,
         &mut ctx,
-        1280,
-        820,
-        ScaleFactor::new(1.0),
+        phys_w,
+        phys_h,
+        scale,
         force_warp,
         out_path,
     ))
@@ -437,31 +433,28 @@ mod tests {
         let metrics = EngineFrameMetrics::default();
         for pal in LiuliPalette::ALL {
             for tier in GlassTier::ALL {
-                let cli = CliArgs {
-                    palette: Some(pal),
-                    glass: Some(tier),
-                    open_popover: true,
-                    ..Default::default()
-                };
+                let cli = CliArgs { palette: Some(pal), glass: Some(tier), open_popover: true, ..Default::default() };
                 let mut app = PrismCoderApp::new_with_cli(&cli);
                 let mut ctx = UiContext::new(app.state.preferred_theme_id());
                 let bd = app.backdrop(&ctx);
-                assert!(bd.is_some());
-                assert_eq!(bd.map(|b| b.window_opacity), Some(1.0));
+                assert!(bd.is_some() && bd.map(|b| b.window_opacity) == Some(1.0));
                 assert!(matches!(app.view(&mut ctx, &metrics), Element::Div(_)));
                 assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
             }
         }
-        for solid in StylePreset::all_solid_presets() {
-            let cli = CliArgs {
-                preset: Some(solid),
-                open_popover: true,
-                ..Default::default()
-            };
+        for liquid in StylePreset::all_liquid_presets() {
+            let cli = CliArgs { preset: Some(liquid), open_popover: true, ..Default::default() };
             let mut app = PrismCoderApp::new_with_cli(&cli);
             let mut ctx = UiContext::new(app.state.preferred_theme_id());
-            assert!(app.backdrop(&ctx).is_none());
-            assert_eq!(app.state.active_theme().semantic.root_bg.a, 1.0);
+            assert_eq!(app.backdrop(&ctx).map(|b| b.curved_glass), Some(1.0));
+            assert!(matches!(app.view(&mut ctx, &metrics), Element::Div(_)));
+            assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
+        }
+        for solid in StylePreset::all_solid_presets() {
+            let cli = CliArgs { preset: Some(solid), open_popover: true, ..Default::default() };
+            let mut app = PrismCoderApp::new_with_cli(&cli);
+            let mut ctx = UiContext::new(app.state.preferred_theme_id());
+            assert!(app.backdrop(&ctx).is_none() && app.state.active_theme().semantic.root_bg.a == 1.0);
             assert!(matches!(app.view(&mut ctx, &metrics), Element::Div(_)));
             assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
         }

@@ -334,7 +334,12 @@ impl AgentAppState {
                 self.trigger_click_pulse(origin_phys);
             }
             AppearanceEvent::WallpaperCleared => {
-                self.toasts.push(ToastKind::Info, "已恢复默认三层山脊壁纸");
+                let msg = if self.theme_engine.preset().is_liquid_crystal() {
+                    "已恢复默认光学流光壁纸"
+                } else {
+                    "已恢复默认三层山脊壁纸"
+                };
+                self.toasts.push(ToastKind::Info, msg);
                 self.trigger_click_pulse(origin_phys);
             }
             AppearanceEvent::PickWallpaperRequested => {
@@ -416,5 +421,48 @@ mod tests {
             &mut sink,
         );
         assert!((state.theme_engine.effective_blur_px() - 21.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn liquid_crystal_preset_switch_triggers_ripple_and_converges_to_zero_idle_cpu() {
+        let mut state = AgentAppState::new();
+        let mut ctx = UiContext::new(state.preferred_theme_id());
+        let mut sink = AppCommandSink::default();
+
+        state.handle_actions(
+            &[DispatchedAction {
+                widget_id: WidgetId::from_label("kit_pop_liquid-aurora"),
+                action_tag: APPEARANCE_ACTIONS.liquid_aurora,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(state.theme_engine.preset().is_liquid_crystal());
+        assert!(!state.active_theme().is_light);
+        assert_eq!(state.active_theme().surface.curved_glass, 1.0);
+        assert!(state.active_theme().surface.liquid_lens > 0.5);
+        assert_eq!(state.active_backdrop().map(|b| b.curved_glass), Some(1.0));
+        assert!(state.needs_animation_frame());
+
+        for _ in 0..80 {
+            state.tick(0.016, &mut sink);
+        }
+        assert!(!state.needs_animation_frame(), "idle liquid preset must stop animation pump (0.0% CPU)");
+
+        state.handle_actions(
+            &[DispatchedAction {
+                widget_id: WidgetId::from_label("kit_pop_liquid-daylight"),
+                action_tag: APPEARANCE_ACTIONS.liquid_daylight,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(state.active_theme().is_light);
+        assert_eq!(state.active_theme().surface.curved_glass, 1.0);
+        let metrics = prism_core::EngineFrameMetrics::default();
+        let _view = crate::ui_view::build_main_view(&state, &mut ctx, &metrics);
+        state.popover_open = true;
+        state.animator.snap_popover_open(true);
+        let _overlays = crate::ui_view::build_overlays(&state, &mut ctx, &metrics);
     }
 }

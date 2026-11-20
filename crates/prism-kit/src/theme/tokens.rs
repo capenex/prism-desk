@@ -119,6 +119,10 @@ pub struct SurfaceTokens {
     pub blur_radius_px: f32,
     /// 始终锁定 `1.0`（模式 A：零桌面透穿、零 DWM 残影）
     pub window_opacity: f32,
+    /// 2.5D 曲面微反光玻璃背景曲率强度（`0.0` 平面；既有 8 套预设恒为 `0.0`）
+    pub curved_glass: f32,
+    /// 3D 解析光追液态玻璃透镜强度（`0.0` 关闭；既有 8 套预设恒为 `0.0`，光追预设用于交互按钮/激活胶囊）
+    pub liquid_lens: f32,
 }
 
 impl SurfaceTokens {
@@ -136,6 +140,8 @@ impl SurfaceTokens {
             user_rim: 0.0,
             blur_radius_px: 0.0,
             window_opacity: 1.0,
+            curved_glass: 0.0,
+            liquid_lens: 0.0,
         }
     }
 }

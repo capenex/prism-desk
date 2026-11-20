@@ -114,7 +114,7 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
         );
 
     let btn_sheen = theme.surface.hover_sheen * 0.72;
-    let appearance_btn = ghost_icon_button(
+    let mut appearance_btn = ghost_icon_button(
         ctx,
         theme,
         WidgetId::from_label("btn_appearance_popover"),
@@ -125,6 +125,30 @@ fn build_topbar(state: &AgentAppState, ctx: &UiContext, theme: &DesignTheme) -> 
     )
     .hover_sheen(btn_sheen)
     .caption_interactive();
+    if theme.surface.liquid_lens > 0.005 {
+        let app_wid = WidgetId::from_label("btn_appearance_popover");
+        let app_hov = ctx.is_hovered(app_wid);
+        let pill_bg = if state.popover_open || app_hov {
+            s.secondary_btn_hover_bg
+        } else {
+            s.secondary_btn_bg
+        };
+        let pill_bdr = if state.popover_open {
+            s.accent_border
+        } else {
+            s.secondary_btn_border
+        };
+        appearance_btn = appearance_btn
+            .padding_xy(11.0, 0.0)
+            .radius(999.0)
+            .bg(pill_bg)
+            .border(1.0, pill_bdr)
+            .shadow(8.0, 2.0, s.secondary_btn_shadow)
+            .backdrop_glass(0.94)
+            .liquid_lens(theme.surface.liquid_lens * 0.90)
+            .specular_rim(if theme.is_light { 0.76 } else { 0.86 })
+            .hover_sheen(theme.surface.hover_sheen);
+    }
 
     let settings_wid = WidgetId::from_label("btn_open_settings");
     let settings_fg = if state.settings_open || ctx.is_hovered(settings_wid) {
@@ -280,6 +304,8 @@ pub fn build_overlays(
 
     let motion = state.modal_motion(!theme.is_light);
     if state.settings_open || !motion.is_hidden() {
+        let mut modal_theme = theme.clone();
+        modal_theme.surface.liquid_lens = 0.0;
         let a = motion.content_alpha;
         let key_lbl = format!(
             "API Key (当前: {}，留空保持不变)",
@@ -294,7 +320,7 @@ pub fn build_overlays(
                     .child(Text::new("服务提供商").size(12.5).color(pal.text_secondary.with_alpha(a)))
                     .child(secondary_button(
                         ctx,
-                        theme,
+                        &modal_theme,
                         WidgetId::from_label("cfg_provider"),
                         ACT_SETTINGS_PROVIDER_CYCLE,
                         state.draft_provider.label(),
@@ -307,9 +333,9 @@ pub fn build_overlays(
         let footer = row()
             .gap(8.0)
             .align(Align::Center)
-            .child(ghost_button(ctx, theme, WidgetId::from_label("cfg_clear"), ACT_SETTINGS_CLEAR_KEY, "清空 Key", false))
-            .child(secondary_button(ctx, theme, WidgetId::from_label("cfg_cancel"), ACT_SETTINGS_CLOSE, "取消", false))
-            .child(primary_button(ctx, theme, WidgetId::from_label("cfg_save"), ACT_SETTINGS_SAVE, "保存配置", None));
+            .child(ghost_button(ctx, &modal_theme, WidgetId::from_label("cfg_clear"), ACT_SETTINGS_CLEAR_KEY, "清空 Key", false))
+            .child(secondary_button(ctx, &modal_theme, WidgetId::from_label("cfg_cancel"), ACT_SETTINGS_CLOSE, "取消", false))
+            .child(primary_button(ctx, &modal_theme, WidgetId::from_label("cfg_save"), ACT_SETTINGS_SAVE, "保存配置", None));
         out.push(
             modal_view(
                 &pal,

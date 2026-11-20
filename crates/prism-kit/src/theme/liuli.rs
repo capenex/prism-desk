@@ -245,6 +245,8 @@ pub fn resolve_liuli_theme(
             user_rim,
             blur_radius_px: blur,
             window_opacity: 1.0,
+            curved_glass: 0.0,
+            liquid_lens: 0.0,
         },
         semantic: SemanticTokens {
             root_bg: Color::TRANSPARENT,

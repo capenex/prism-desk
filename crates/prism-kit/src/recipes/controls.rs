@@ -53,6 +53,19 @@ pub fn segmented_tabs(ctx: &UiContext, theme: &DesignTheme, items: &[TabItem<'_>
             .child(label);
         if item.active {
             btn = btn.shadow(4.0, 1.0, s.tab_active_shadow);
+            if theme.surface.liquid_lens > 0.005 {
+                let border_c = if theme.is_light {
+                    Color::rgba(1.0, 1.0, 1.0, 0.78)
+                } else {
+                    Color::rgba(0.84, 0.94, 1.0, 0.28)
+                };
+                btn = btn
+                    .border(1.0, border_c)
+                    .backdrop_glass(0.92)
+                    .liquid_lens(theme.surface.liquid_lens * 0.86)
+                    .specular_rim(if theme.is_light { 0.72 } else { 0.82 })
+                    .hover_sheen(theme.surface.hover_sheen * 0.85);
+            }
         }
         track = track.child(btn);
     }
@@ -91,19 +104,28 @@ pub fn segmented_tabs_sliding(
         let slot_w = ((inner_w - total_gap) / n as f32).max(0.0);
         let pill_x = pos * (slot_w + pad);
 
-        let pill_layer = row()
-            .height(0.0)
-            .align(Align::Start)
-            .child(
-                Div::new()
-                    .width(slot_w)
-                    .height(m.control_sm)
-                    .flex_shrink(0.0)
-                    .radius(thumb_r)
-                    .bg(s.tab_active_bg)
-                    .shadow(4.0, 1.0, s.tab_active_shadow)
-                    .visual_offset(pill_x, 0.0),
-            );
+        let mut pill = Div::new()
+            .width(slot_w)
+            .height(m.control_sm)
+            .flex_shrink(0.0)
+            .radius(thumb_r)
+            .bg(s.tab_active_bg)
+            .shadow(4.0, 1.0, s.tab_active_shadow)
+            .visual_offset(pill_x, 0.0);
+        if theme.surface.liquid_lens > 0.005 {
+            let border_c = if theme.is_light {
+                Color::rgba(1.0, 1.0, 1.0, 0.78)
+            } else {
+                Color::rgba(0.84, 0.94, 1.0, 0.28)
+            };
+            pill = pill
+                .border(1.0, border_c)
+                .backdrop_glass(0.92)
+                .liquid_lens(theme.surface.liquid_lens * 0.86)
+                .specular_rim(if theme.is_light { 0.72 } else { 0.82 })
+                .hover_sheen(theme.surface.hover_sheen * 0.85);
+        }
+        let pill_layer = row().height(0.0).align(Align::Start).child(pill);
 
         let mut btn_row = row().gap(pad);
         for (i, item) in items.iter().enumerate() {
@@ -173,6 +195,19 @@ pub fn segmented_tabs_sliding(
             .child(label);
         if weight > 0.05 {
             btn = btn.shadow(4.0, 1.0, s.tab_active_shadow.with_alpha(s.tab_active_shadow.a * weight));
+            if theme.surface.liquid_lens > 0.005 {
+                let border_c = if theme.is_light {
+                    Color::rgba(1.0, 1.0, 1.0, 0.78 * weight)
+                } else {
+                    Color::rgba(0.84, 0.94, 1.0, 0.28 * weight)
+                };
+                btn = btn
+                    .border(1.0, border_c)
+                    .backdrop_glass(0.92 * weight)
+                    .liquid_lens(theme.surface.liquid_lens * 0.86 * weight)
+                    .specular_rim((if theme.is_light { 0.72 } else { 0.82 }) * weight)
+                    .hover_sheen(theme.surface.hover_sheen * 0.85 * weight);
+            }
         }
         track = track.child(btn);
     }
@@ -249,7 +284,7 @@ pub fn ghost_icon_button(
         .child(Text::new(label).size(12.0).color(fg))
 }
 
-/// 通透白/暗玻璃次级按钮（`h=32, r=8`，1px 轻边 + 柔和投影）
+/// 通透白/暗玻璃次级按钮（`h=32, r=8`，光追预设下自动启用 3D 水滴折射胶囊质感）
 pub fn secondary_button(
     ctx: &UiContext,
     theme: &DesignTheme,
@@ -260,10 +295,12 @@ pub fn secondary_button(
 ) -> Div {
     let m = &theme.metrics;
     let s = &theme.semantic;
+    let surf = &theme.surface;
     let hov = ctx.is_hovered(id);
+    let is_liquid = surf.liquid_lens > 0.005;
     let mut btn = row()
         .height(m.control_md)
-        .radius(m.radius_md)
+        .radius(if is_liquid { 999.0 } else { m.radius_md })
         .center()
         .bg(if hov {
             s.secondary_btn_hover_bg
@@ -271,14 +308,25 @@ pub fn secondary_button(
             s.secondary_btn_bg
         })
         .border(1.0, s.secondary_btn_border)
-        .shadow(6.0, 1.5, s.secondary_btn_shadow)
+        .shadow(
+            if is_liquid { 10.0 } else { 6.0 },
+            if is_liquid { 3.0 } else { 1.5 },
+            s.secondary_btn_shadow,
+        )
         .on_click(id, action_tag);
+    if is_liquid {
+        btn = btn
+            .backdrop_glass(0.94)
+            .liquid_lens(surf.liquid_lens)
+            .specular_rim(if theme.is_light { 0.78 } else { 0.86 })
+            .hover_sheen(surf.hover_sheen);
+    }
     btn = if expand {
         btn.flex_grow(1.0)
     } else {
-        btn.padding_xy(14.0, 0.0)
+        btn.padding_xy(if is_liquid { 15.0 } else { 14.0 }, 0.0)
     };
-    let text = if expand {
+    let text = if expand || is_liquid {
         Text::new(label).size(12.0).semibold().color(s.text_primary)
     } else {
         Text::new(label)
@@ -288,7 +336,7 @@ pub fn secondary_button(
     btn.child(text)
 }
 
-/// 主色强调按钮（`h=32, r=8`，高对比 `accent_fg`，支持可选尾置/前置图标）
+/// 主色强调按钮（`h=32, r=8`，高对比 `accent_fg`，光追预设下自动启用 3D 宝石折射胶囊质感）
 pub fn primary_button(
     ctx: &UiContext,
     theme: &DesignTheme,
@@ -299,18 +347,39 @@ pub fn primary_button(
 ) -> Div {
     let m = &theme.metrics;
     let s = &theme.semantic;
+    let surf = &theme.surface;
     let hov = ctx.is_hovered(id);
+    let is_liquid = surf.liquid_lens > 0.005;
+    let base_bg = if hov { s.accent_hover } else { s.accent };
     let mut btn = row()
         .height(m.control_md)
-        .padding_xy(12.0, 0.0)
+        .padding_xy(if is_liquid { 14.0 } else { 12.0 }, 0.0)
         .gap(6.0)
-        .radius(m.radius_md)
+        .radius(if is_liquid { 999.0 } else { m.radius_md })
         .flex_shrink(0.0)
         .align(Align::Center)
         .justify(Justify::Center)
-        .bg(if hov { s.accent_hover } else { s.accent })
+        .bg(if is_liquid {
+            base_bg.with_alpha(if hov { 0.88 } else { 0.80 })
+        } else {
+            base_bg
+        })
         .on_click(id, action_tag)
         .child(Text::new(label).size(13.0).semibold().color(s.accent_fg));
+    if is_liquid {
+        let rim_bdr = if theme.is_light {
+            Color::rgba(0.90, 0.96, 1.0, 0.56)
+        } else {
+            Color::rgba(0.76, 0.92, 1.0, 0.42)
+        };
+        btn = btn
+            .border(1.0, rim_bdr)
+            .shadow(10.0, 3.0, s.bubble_shadow)
+            .backdrop_glass(0.92)
+            .liquid_lens(surf.liquid_lens * 0.88)
+            .specular_rim(0.84)
+            .hover_sheen(surf.hover_sheen);
+    }
     if let Some(ic) = icon {
         btn = btn.child(ic);
     }

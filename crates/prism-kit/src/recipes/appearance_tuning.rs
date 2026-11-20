@@ -275,7 +275,13 @@ pub(crate) fn build_wallpaper_section(
 ) -> Div {
     let s = &theme.semantic;
     let has_wp = engine.has_custom_wallpaper();
-    let status = if has_wp { "背景壁纸：自定义壁纸" } else { "背景壁纸：默认三层山脊" };
+    let status = if has_wp {
+        "背景壁纸：自定义壁纸"
+    } else if engine.preset().is_liquid_crystal() {
+        "背景壁纸：默认光学流光"
+    } else {
+        "背景壁纸：默认三层山脊"
+    };
     row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)

@@ -1,5 +1,6 @@
-//! 4 大开箱即用风格预设家族（1 套琉璃磨砂 5×3 + 3 套纯色极简 2 DrawCalls 风格）
+//! 5 大开箱即用风格预设家族（2 套液态光追 + 1 套琉璃磨砂 5×3 + 3 套纯色极简 2 DrawCalls 风格）
 
+use crate::theme::liquid::{resolve_liquid_theme, LiquidPalette, LIQUID_DEFAULT_BLUR_PX};
 use crate::theme::liuli::{resolve_liuli_theme, GlassTier, LiuliPalette};
 use crate::theme::tokens::{
     hex, rgba, DesignTheme, MetricsTokens, SemanticTokens, SurfaceTokens, SyntaxTokens,
@@ -7,9 +8,13 @@ use crate::theme::tokens::{
 use prism_core::ThemePalette;
 use prism_math::Color;
 
-/// Prism-Desk 开箱设计系统风格预设（4 大家族）
+/// Prism-Desk 开箱设计系统风格预设（5 大家族）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StylePreset {
+    /// 液态光追家族（2 套光学极光/晨曦：2.5D 曲面微反光玻璃背景 + 3D 解析光追交互按钮）
+    LiquidCrystal {
+        palette: LiquidPalette,
+    },
     /// 琉璃磨砂家族（5 套色阶 × 3 档通透，纯 GPU 双程模糊，3 DrawCalls）
     Liuli {
         palette: LiuliPalette,
@@ -33,30 +38,52 @@ impl Default for StylePreset {
 }
 
 impl StylePreset {
+    /// 2 套液态光追一等公民预设（极光光追深色 / 晨曦光追浅色）
+    pub const fn all_liquid_presets() -> [Self; 2] {
+        [
+            Self::LiquidCrystal { palette: LiquidPalette::Aurora },
+            Self::LiquidCrystal { palette: LiquidPalette::Daylight },
+        ]
+    }
+
     /// 3 套纯色极简预设列表（`backdrop: None`，仅 2 DrawCalls）
     pub const fn all_solid_presets() -> [Self; 3] {
         [Self::NordicClean, Self::InkMinimal, Self::KyotoPaper]
     }
 
-    /// 是否启用纯 GPU 琉璃毛玻璃
+    /// 是否启用纯 GPU 玻璃底图管线（琉璃磨砂或液态光追）
     #[inline]
     pub const fn is_glass(&self) -> bool {
-        matches!(self, Self::Liuli { .. })
+        matches!(self, Self::Liuli { .. } | Self::LiquidCrystal { .. })
+    }
+
+    /// 是否为液态光追（3D 解析折射 + 2.5D 曲面微反光玻璃）预设
+    #[inline]
+    pub const fn is_liquid_crystal(&self) -> bool {
+        matches!(self, Self::LiquidCrystal { .. })
     }
 
     /// 是否为明亮主题
     #[inline]
     pub const fn is_light(&self) -> bool {
         match self {
+            Self::LiquidCrystal { palette } => palette.is_light(),
             Self::Liuli { palette, .. } => palette.is_light(),
             Self::NordicClean | Self::KyotoPaper => true,
             Self::InkMinimal => false,
         }
     }
 
+    /// 是否为暗色主题
+    #[inline]
+    pub const fn is_dark(&self) -> bool {
+        !self.is_light()
+    }
+
     /// 中文主展示名称
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::LiquidCrystal { palette } => palette.label(),
             Self::Liuli { palette, .. } => palette.label(),
             Self::NordicClean => "北欧冷雾",
             Self::InkMinimal => "墨夜极简",
@@ -64,9 +91,16 @@ impl StylePreset {
         }
     }
 
+    /// 中文展示名称别名（与 `label()` 等价）
+    #[inline]
+    pub const fn display_name(&self) -> &'static str {
+        self.label()
+    }
+
     /// 紧凑短标识（适用于顶栏/底栏状态角标）
     pub const fn short_tag(&self) -> &'static str {
         match self {
+            Self::LiquidCrystal { palette } => palette.short_tag(),
             Self::Liuli { tier, .. } => tier.label(),
             Self::NordicClean => "纯色·冷雾",
             Self::InkMinimal => "纯色·暗夜",
@@ -77,6 +111,7 @@ impl StylePreset {
     /// 唯一 CLI / 序列化短 slug
     pub const fn slug(&self) -> &'static str {
         match self {
+            Self::LiquidCrystal { palette } => palette.slug(),
             Self::Liuli { palette, .. } => palette.slug(),
             Self::NordicClean => "nordic-clean",
             Self::InkMinimal => "ink-minimal",
@@ -87,6 +122,7 @@ impl StylePreset {
     /// 外观选择器使用的圆点渐变色标 `(top, bottom, border)`
     pub const fn swatch_gradient(&self) -> (Color, Color, Color) {
         match self {
+            Self::LiquidCrystal { palette } => palette.swatch_gradient(),
             Self::Liuli { palette, .. } => palette.swatch_gradient(),
             Self::NordicClean => (hex(255, 255, 255), hex(226, 232, 240), rgba(2, 132, 199, 0.45)),
             Self::InkMinimal => (hex(38, 43, 54), hex(22, 24, 29), rgba(122, 162, 247, 0.48)),
@@ -98,14 +134,24 @@ impl StylePreset {
     #[inline]
     pub const fn default_blur_px(&self) -> f32 {
         match self {
+            Self::LiquidCrystal { .. } => LIQUID_DEFAULT_BLUR_PX,
             Self::Liuli { tier, .. } => tier.blur_radius_px(),
             Self::NordicClean | Self::InkMinimal | Self::KyotoPaper => 0.0,
         }
     }
 
-    /// 解析 CLI / 配置文件预设名称（支持 `nordic-clean`、`ink-minimal`、`kyoto-paper`、`liuli[:palette[:tier]]` 与 5 套琉璃色阶简称）
+    /// 从持久化 slug 恢复预设（`from_cli_name` 的语义别名）
+    #[inline]
+    pub fn from_slug(raw: &str) -> Option<Self> {
+        Self::from_cli_name(raw)
+    }
+
+    /// 解析 CLI / 配置文件预设名称（支持 `liquid-aurora` / `liquid-daylight`、`nordic-clean`、`ink-minimal`、`kyoto-paper`、`liuli[:palette[:tier]]` 与 5 套琉璃色阶简称）
     pub fn from_cli_name(raw: &str) -> Option<Self> {
         let low = raw.trim().to_ascii_lowercase();
+        if let Some(pal) = LiquidPalette::from_cli_name(&low) {
+            return Some(Self::LiquidCrystal { palette: pal });
+        }
         match low.as_str() {
             "nordic-clean" | "nordic" | "clean" | "solid-light" => return Some(Self::NordicClean),
             "ink-minimal" | "ink-night" | "linear" | "minimal-dark" | "solid-dark" => {
@@ -143,6 +189,7 @@ impl StylePreset {
     /// 解析为完整的三层正交 `DesignTheme`
     pub fn resolve(&self, blur_override: Option<f32>) -> DesignTheme {
         match *self {
+            Self::LiquidCrystal { palette } => resolve_liquid_theme(palette, blur_override),
             Self::Liuli { palette, tier } => resolve_liuli_theme(palette, tier, blur_override),
             Self::NordicClean => resolve_nordic_clean(),
             Self::InkMinimal => resolve_ink_minimal(),

@@ -1,5 +1,7 @@
-//! L3 设计系统主题层门面（三层正交 Token + 4 大开箱预设家族）
+//! L3 设计系统主题层门面（三层正交 Token + 5 大开箱预设家族）
 
+pub mod liquid;
+pub mod liquid_backdrop;
 pub mod liuli;
 mod liuli_data;
 pub mod presets;
@@ -9,6 +11,11 @@ pub mod tuning;
 #[cfg(test)]
 mod tests;
 
+pub use liquid::{resolve_liquid_theme, LiquidPalette, LIQUID_DEFAULT_BLUR_PX};
+pub use liquid_backdrop::{
+    cached_liquid_backdrop_bmp, generate_optical_wallpaper_bmp, LIQUID_AURORA_WALLPAPER_KEY,
+    LIQUID_DAYLIGHT_WALLPAPER_KEY, PRESET_OPTICAL_WP_H, PRESET_OPTICAL_WP_W,
+};
 pub use liuli::{resolve_liuli_theme, GlassTier, LiuliPalette};
 pub use presets::StylePreset;
 pub use tokens::{
