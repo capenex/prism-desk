@@ -137,14 +137,18 @@ fn eval_gallery_pixel(
     aspect: f32,
     dark: bool,
 ) -> [f32; 3] {
-    // 极细极克制的摄影台排版微点（54px 间距，1.0px 软点）+ 极淡单根居中参考暗线
-    let gx = ((px + 27.0) % 54.0) - 27.0;
-    let gy = ((py + 27.0) % 54.0) - 27.0;
+    // 极细极克制的摄影台排版微点（按 1440px 基准等比适配 3K HiDPI）+ 极淡单根居中参考暗线
+    let s = (w_f / 1440.0).max(1.0);
+    let pitch = 54.0 * s;
+    let half_pitch = 27.0 * s;
+    let gx = ((px + half_pitch) % pitch) - half_pitch;
+    let gy = ((py + half_pitch) % pitch) - half_pitch;
     let dot_r = (gx * gx + gy * gy).sqrt();
-    let micro_dot = (1.0 - (dot_r / 1.35).min(1.0)).powi(2);
+    let micro_dot = (1.0 - (dot_r / (1.35 * s)).min(1.0)).powi(2);
 
-    let h_axis = (1.0 - (((v - 0.34).abs() * h_f) / 1.1).min(1.0)).powi(2);
-    let v_axis = (1.0 - (((u - 0.50).abs() * w_f) / 1.1).min(1.0)).powi(2);
+    let axis_w = 1.1 * s;
+    let h_axis = (1.0 - (((v - 0.34).abs() * h_f) / axis_w).min(1.0)).powi(2);
+    let v_axis = (1.0 - (((u - 0.50).abs() * w_f) / axis_w).min(1.0)).powi(2);
     let hairline = (h_axis + v_axis * 0.75).min(1.0);
 
     // 单道克制的顶棚柔光雾面层次（绝无多余彩斑）

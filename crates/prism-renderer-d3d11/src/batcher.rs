@@ -195,6 +195,7 @@ pub struct CompiledFrameBatches {
     pub overlay_glyph_count: usize,
     pub all_glyphs: Vec<GlyphInstanceGpu>,
     pub last_text_shape_ms: f32,
+    pub dpi_scale: f32,
 
     glyph_scratch: Vec<PositionedGlyph>,
     failed_bitmap_keys: HashSet<u64>,
@@ -212,6 +213,7 @@ impl CompiledFrameBatches {
     ) {
         self.all_sdf.clear();
         self.all_glyphs.clear();
+        self.dpi_scale = scale.0.clamp(0.5, 6.0);
 
         let grain_strength = scene
             .backdrop

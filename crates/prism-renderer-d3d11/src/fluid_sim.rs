@@ -226,7 +226,7 @@ impl FluidFieldSim {
                 let mut cb = MetaballFieldCbCpu {
                     metaball_meta: [
                         (mb.count.min(MAX_METABALLS as u32)) as f32,
-                        mb.smooth_k_px.clamp(1.0, 360.0),
+                        mb.smooth_k_px.clamp(1.0, 720.0),
                         mb.tension.clamp(0.0, 1.0),
                         0.0,
                     ],

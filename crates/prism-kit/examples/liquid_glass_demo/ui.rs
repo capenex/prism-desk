@@ -5,7 +5,7 @@ use crate::{
     LiquidGlassDemo, ACT_BTN_BASE, ACT_CHOREO_TRIGGER, ACT_DROPLET_A_CLICK, ACT_DROPLET_B_CLICK,
     ACT_FLOW_DEC, ACT_FLOW_INC, ACT_FLOW_TOGGLE, ACT_REFRACT_DEC, ACT_REFRACT_INC,
     ACT_THEME_TOGGLE, DRAG_DROPLET_A, DRAG_DROPLET_B, DRAG_FLOW_SLIDER, DRAG_REFRACT_SLIDER,
-    ID_DROPLET_A, ID_DROPLET_B, SLIDER_TRACK_W,
+    ID_DROPLET_A, ID_DROPLET_B, ID_REFRACT_TRACK, SLIDER_TRACK_W,
 };
 use prism_core::{
     col, overlay_at, row, spacer, Align, CursorIcon, Div, Element, EngineFrameMetrics, Justify,
@@ -170,7 +170,7 @@ pub fn build_main_view(
             ctx,
             "柯西折射",
             app.refraction_scale,
-            0x7100,
+            ID_REFRACT_TRACK,
             DRAG_REFRACT_SLIDER,
             0x7101,
             ACT_REFRACT_DEC,

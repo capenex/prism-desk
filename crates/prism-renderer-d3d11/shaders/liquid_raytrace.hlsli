@@ -14,9 +14,10 @@
 // 3-harmonic traveling capillary wave field: xy = surface slope, z = height (-1..1)
 float3 eval_fluid_wave(float2 p, float t)
 {
-    float ph1 = dot(p, float2(0.031, 0.020)) - t * 2.15;
-    float ph2 = dot(p, float2(-0.023, 0.035)) + t * 1.65;
-    float ph3 = dot(p, float2(0.015, -0.028)) - t * 1.32;
+    float2 pr = p / dpi_scale_rel();
+    float ph1 = dot(pr, float2(0.031, 0.020)) - t * 2.15;
+    float ph2 = dot(pr, float2(-0.023, 0.035)) + t * 1.65;
+    float ph3 = dot(pr, float2(0.015, -0.028)) - t * 1.32;
     float h = sin(ph1) * 0.45 + sin(ph2) * 0.35 + cos(ph3) * 0.25;
     float2 g = float2(0.031, 0.020) * cos(ph1) * 0.45
              + float2(-0.023, 0.035) * cos(ph2) * 0.35
@@ -52,12 +53,13 @@ LiquidSurface3D eval_liquid_surface_3d(
 )
 {
     LiquidSurface3D s;
-    float min_half = max(is_metaball ? local_char_r : min(half_size.x, half_size.y), 4.0);
-    float rim_w = clamp(min_half * (is_metaball ? 0.52 : (live_cap ? 0.70 : 0.66)), 7.0, is_metaball ? 25.0 : (live_cap ? 28.0 : 22.0));
+    float ds = dpi_scale_rel();
+    float min_half = max(is_metaball ? local_char_r : min(half_size.x, half_size.y), 4.0 * ds);
+    float rim_w = clamp(min_half * (is_metaball ? 0.52 : (live_cap ? 0.70 : 0.66)), 7.0 * ds, (is_metaball ? 25.0 : (live_cap ? 28.0 : 22.0)) * ds);
     float u = saturate(1.0 - dist_in / rim_w);
 
     // Super-elliptical meniscus height profile: crisp curved crystal rim transitioning into clean magnifying dome
-    float H_peak = clamp(min_half * (is_metaball ? 0.44 : (live_cap ? 0.52 : 0.46)), 7.0, is_metaball ? 21.0 : (live_cap ? 24.0 : 20.0)) * liquid_lens;
+    float H_peak = clamp(min_half * (is_metaball ? 0.44 : (live_cap ? 0.52 : 0.46)), 7.0 * ds, (is_metaball ? 21.0 : (live_cap ? 24.0 : 20.0)) * ds) * liquid_lens;
     float k_exp = is_metaball ? 2.55 : 2.35;
     float uk = pow(u, k_exp);
     float h_rim = sqrt(max(1.0 - uk, 0.0025));
@@ -144,7 +146,7 @@ float3 sample_studio_env(
     // 4. Floating 3D mouse-tracked studio point light
     if (cursor_p.z > 0.5 && hover_sheen > 0.005)
     {
-        float2 to_cur = cursor_p.xy - p;
+        float2 to_cur = (cursor_p.xy - p) / dpi_scale_rel();
         float dist2 = dot(to_cur, to_cur);
         float3 L_cur = normalize(float3(to_cur.x, to_cur.y, 135.0));
         float cur_align = saturate(dot(d, L_cur));
@@ -211,7 +213,7 @@ float4 eval_liquid_caustic_shadow(
         float d_above = eval_metaball_sdf(p - float2(0.0, shadow_off_y * 1.35), r_f, b_f);
         under_lip = saturate(1.0 - max(d_above, 0.0) / max(shadow_blur * 0.85, 6.0));
         x_center_bias = 0.85;
-        disp_x = sin(p.x * 0.025) * 0.65;
+        disp_x = sin((p.x / dpi_scale_rel()) * 0.025) * 0.65;
     }
     else
     {
@@ -298,8 +300,9 @@ float4 shade_liquid_glass_3d(
         ripple_slope, ripple_height, live_cap, is_metaball
     );
 
-    float min_half = max(is_metaball ? local_char_r : min(half_size.x, half_size.y), 4.0);
-    float3 I = normalize(float3(rel / max(min_half * 5.6, 95.0), -1.0));
+    float ds = dpi_scale_rel();
+    float min_half = max(is_metaball ? local_char_r : min(half_size.x, half_size.y), 4.0 * ds);
+    float3 I = normalize(float3(rel / max(min_half * 5.6, 95.0 * ds), -1.0));
 
     // 3. Physical Cauchy Dispersion Anchor & B Coefficient (n0 = 1.52 at default 1.50x)
     float r_norm = clamp(refract_scale / 1.5, 0.0, 1.38);
@@ -309,7 +312,7 @@ float4 shade_liquid_glass_3d(
     // Curved meniscus inward back-wall normal (triggers multi-bounce TIR near perimeter & bridge walls)
     float meniscus_tilt = pow(surf.u_edge, 2.75) * (is_metaball ? 0.64 : 0.64) * liquid_lens;
     float3 N_back_in = normalize(float3(-grad_2d * meniscus_tilt, 1.0));
-    float z_air = (live_cap ? (is_metaball ? 12.5 : 15.0) : 10.0) * liquid_lens;
+    float z_air = (live_cap ? (is_metaball ? 12.5 : 15.0) : 10.0) * ds * liquid_lens;
 
     // 4. Airy Thin-Film Interference Coating (260..540nm dynamic film thickness -> refined Leica/pearl sheen)
     float ndotv = saturate(dot(surf.N_front, -I));
@@ -320,7 +323,7 @@ float4 shade_liquid_glass_3d(
         + ffs.wave_h * 92.0
         + bridge_w * 68.0
         + metaball_meta.z * 42.0 * bridge_w
-        + sin(fluid_t * 0.85 + dot(p, float2(0.008, 0.006))) * 22.0 * min(local_flow, 1.0),
+        + sin(fluid_t * 0.85 + dot(p / ds, float2(0.008, 0.006))) * 22.0 * min(local_flow, 1.0),
         260.0,
         540.0
     );
@@ -385,8 +388,8 @@ float4 shade_liquid_glass_3d(
     // Live-capture condensation frosting: diffuse refracted text cleanly where mouse left breath/touch mist
     if (live_cap && fog > 0.004)
     {
-        float3 soft_1 = sample_live_soft(center_hit_uv, inv_vp * (1.0 + fog * 3.8));
-        float3 soft_2 = sample_live_soft(center_hit_uv, inv_vp * (2.2 + fog * 6.5));
+        float3 soft_1 = sample_live_soft(center_hit_uv, inv_vp * ds * (1.0 + fog * 3.8));
+        float3 soft_2 = sample_live_soft(center_hit_uv, inv_vp * ds * (2.2 + fog * 6.5));
         float3 fog_blur = 0.55 * soft_1 + 0.45 * soft_2;
         refr_accum = lerp(refr_accum, fog_blur, saturate(fog * 0.88));
     }
@@ -446,7 +449,7 @@ float4 shade_liquid_glass_3d(
     float refl_w = saturate(fresnel * (0.48 + 0.56 * specular_rim) * liquid_lens * fog_gloss_damp * refl_gain);
     float lip_k1 = pow(saturate(dot(grad_2d, normalize(float2(-0.42, -0.91))) * 0.88 + 0.20), 2.0);
     float lip_k2 = pow(saturate(dot(grad_2d, normalize(float2( 0.42,  0.91))) * 0.86 + 0.16), 2.2);
-    float lip_fresnel = pow(saturate(1.0 - dist_in / 2.6), 2.0) * (0.15 + lip_k1 * 0.74 + lip_k2 * 0.46) * specular_rim * liquid_lens * fog_gloss_damp;
+    float lip_fresnel = pow(saturate(1.0 - dist_in / (2.6 * ds)), 2.0) * (0.15 + lip_k1 * 0.74 + lip_k2 * 0.46) * specular_rim * liquid_lens * fog_gloss_damp;
     float total_refl = saturate(refl_w + lip_fresnel * 0.62);
 
     // Subtle pearlescent Airy thin-film sheen strictly along curved shoulders & liquid bridge neck
@@ -460,7 +463,7 @@ float4 shade_liquid_glass_3d(
     // Optical cyan-green crystal contour on bright gallery backgrounds for crisp silhouette legibility
     float body_lum = dot(body_rgb, float3(0.2126, 0.7152, 0.0722));
     float bright_body = smoothstep(0.40, 0.74, body_lum);
-    float outer_contour = saturate(1.0 - dist_in / 1.85) * bright_body * 0.30 * liquid_lens;
+    float outer_contour = saturate(1.0 - dist_in / (1.85 * ds)) * bright_body * 0.30 * liquid_lens;
     body_rgb = lerp(body_rgb, float3(0.06, 0.20, 0.24), outer_contour);
 
     float eff_alpha = saturate(max(fill_a, glass_strength * saturate(sample_a)));

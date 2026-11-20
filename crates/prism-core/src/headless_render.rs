@@ -400,6 +400,7 @@ impl HeadlessAppDriver {
                     pos.x.0,
                     pos.y.0,
                     self.interaction.pointer_down,
+                    (self.scale.0 / 1.5).max(1.0),
                 );
             }
         }
@@ -422,9 +423,11 @@ fn draw_pointer_reticle_bgra(
     cx: f32,
     cy: f32,
     pressed: bool,
+    scale_rel: f32,
 ) {
-    let ring_r = if pressed { 5.4f32 } else { 7.0f32 };
-    let outer_r = ring_r + 2.4;
+    let s = scale_rel.clamp(1.0, 4.0);
+    let ring_r = (if pressed { 5.4f32 } else { 7.0f32 }) * s;
+    let outer_r = ring_r + 2.4 * s;
     let x0 = ((cx - outer_r - 1.0).floor() as i32).max(0);
     let y0 = ((cy - outer_r - 1.0).floor() as i32).max(0);
     let x1 = ((cx + outer_r + 1.0).ceil() as i32).min(width as i32 - 1);
@@ -442,11 +445,11 @@ fn draw_pointer_reticle_bgra(
             if idx + 3 >= bgra.len() {
                 continue;
             }
-            let dark_a = (1.0 - ((dist - (ring_r + 1.1)).abs() / 1.4).min(1.0)) * 0.52;
-            let fill_a = (1.0 - ((dist - (ring_r - 1.1)).max(0.0) / 1.0).min(1.0))
+            let dark_a = (1.0 - ((dist - (ring_r + 1.1 * s)).abs() / (1.4 * s)).min(1.0)) * 0.52;
+            let fill_a = (1.0 - ((dist - (ring_r - 1.1 * s)).max(0.0) / s).min(1.0))
                 * if pressed { 0.42 } else { 0.22 };
-            let ring_a = (1.0 - ((dist - ring_r).abs() / 1.25).min(1.0)) * 0.92;
-            let dot_a = (1.0 - (dist / 2.2).min(1.0)) * 0.85;
+            let ring_a = (1.0 - ((dist - ring_r).abs() / (1.25 * s)).min(1.0)) * 0.92;
+            let dot_a = (1.0 - (dist / (2.2 * s)).min(1.0)) * 0.85;
             blend_bgra_pixel(&mut bgra[idx..idx + 4], 12.0, 14.0, 20.0, dark_a);
             blend_bgra_pixel(&mut bgra[idx..idx + 4], 255.0, 255.0, 255.0, fill_a.max(ring_a).max(dot_a));
         }

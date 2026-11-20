@@ -303,18 +303,21 @@ float4 ps_main(PSInput input) : SV_TARGET
         float flow_int = clamp(fluid_params.y, 0.0, 2.0);
         bool live_cap = (fluid_params.z > 0.5);
         bool fluid_field_active = (fluid_params.w > 0.5);
+        float ds = dpi_scale_rel();
+        float2 ptr_rel = (p - cursor_params.xy) / ds;
         float cursor_prox = (cursor_params.z > 0.5)
-            ? exp(-dot(p - cursor_params.xy, p - cursor_params.xy) / (2.0 * 115.0 * 115.0))
+            ? exp(-dot(ptr_rel, ptr_rel) / (2.0 * 115.0 * 115.0))
             : 0.0;
         float local_flow = (is_liquid && liquid_lens > 0.005) ? (flow_int * (1.0 + cursor_prox * 0.55)) : 0.0;
         float3 fluid_wave = (local_flow > 0.001) ? eval_fluid_wave(p, fluid_t) : float3(0.0, 0.0, 0.0);
 
-        // Surface-tension organic contour breathing (smooth spatial wave <= 0.80px, AA-safe, zero flat-edge pinch)
+        // Surface-tension organic contour breathing (smooth spatial wave <= 0.80px * ds, AA-safe, zero flat-edge pinch)
         if (local_flow > 0.001)
         {
-            float e_wave = sin(p.x * 0.022 + p.y * 0.015 - fluid_t * 2.10) * 0.55
-                         + cos(p.x * 0.014 - p.y * 0.024 + fluid_t * 1.65) * 0.45;
-            d += clamp(e_wave * 0.52 * min(local_flow, 1.5) * liquid_lens, -0.80, 0.80);
+            float2 pr = p / ds;
+            float e_wave = sin(pr.x * 0.022 + pr.y * 0.015 - fluid_t * 2.10) * 0.55
+                         + cos(pr.x * 0.014 - pr.y * 0.024 + fluid_t * 1.65) * 0.45;
+            d += clamp(e_wave * 0.52 * min(local_flow, 1.5) * liquid_lens, -0.80, 0.80) * ds;
         }
 
         bool opt_unset = (optical_params.x <= 0.001 && optical_params.y <= 0.001 && optical_params.z <= 0.001);
@@ -363,11 +366,11 @@ float4 ps_main(PSInput input) : SV_TARGET
                     float prog = saturate(click_pulse_params.z);
                     float inv_p = 1.0 - prog;
                     float ease_out = 1.0 - inv_p * inv_p * inv_p;
-                    float ring_r = lerp(5.0, max(length(half_size) * 1.55, 22.0), ease_out);
+                    float ring_r = lerp(5.0 * ds, max(length(half_size) * 1.55, 22.0 * ds), ease_out);
                     float2 delta_o = p - po;
                     float dist_o = length(delta_o);
                     float2 dir_o = (dist_o > 0.001) ? (delta_o / dist_o) : float2(0.0, 0.0);
-                    float band_w = max(lerp(9.0, 18.0, ease_out), 8.0);
+                    float band_w = max(lerp(9.0, 18.0, ease_out) * ds, 8.0 * ds);
                     float dr = (dist_o - ring_r) / band_w;
                     float env = exp(-dr * dr * 1.65) * inv_p * inv_p * click_pulse_params.w;
                     float slope = -sin(clamp(dr, -1.5, 1.5) * 3.14159) * env;
@@ -466,14 +469,14 @@ float4 ps_main(PSInput input) : SV_TARGET
             // Mouse-tracking Fluent Reveal light edge (supplements 3D mouse point light on liquid glass)
             if (hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
-                float2 delta_c = (p - cursor_params.xy) + fluid_wave.xy * (6.5 * local_flow);
+                float2 delta_c = (p - cursor_params.xy) / ds + fluid_wave.xy * (6.5 * local_flow);
                 float dist_sq = dot(delta_c, delta_c);
                 float sheen_r = is_liquid ? 156.0 : 150.0;
                 float border_r = is_liquid ? 118.0 : 96.0;
                 float radial = exp(-dist_sq / (2.0 * sheen_r * sheen_r));
                 float border_radial = exp(-dist_sq / (2.0 * border_r * border_r));
-                float edge_band = saturate(1.0 - dist_in / (is_liquid ? 2.8 : 2.0));
-                float top_bias = 1.0 + 0.28 * saturate(1.0 - (p.y - input.rect_ltrb.y) / 6.0);
+                float edge_band = saturate(1.0 - dist_in / ((is_liquid ? 2.8 : 2.0) * ds));
+                float top_bias = 1.0 + 0.28 * saturate(1.0 - (p.y - input.rect_ltrb.y) / (6.0 * ds));
                 float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                 float lum_t = smoothstep(0.12, 0.60, body_lum);
                 float fill_sheen = radial * hover_sheen * lerp(is_liquid ? 0.05 : 0.065, is_liquid ? 0.14 : 0.18, lum_t);

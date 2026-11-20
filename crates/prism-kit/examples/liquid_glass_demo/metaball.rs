@@ -138,6 +138,23 @@ impl DualDropletPhysics {
         self.choreo != ChoreoPhase::Idle
     }
 
+    /// 设定初始分离双水滴位置（供电影级演示分镜从分离态慢速拖近吸合液桥）
+    pub fn set_separated_start(&mut self, ax: f32, ay: f32, bx: f32, by: f32) {
+        self.ax = Spring::with_config(ax, DROP_SPRING);
+        self.ay = Spring::with_config(ay, DROP_SPRING);
+        self.bx = Spring::with_config(bx, DROP_SPRING);
+        self.by = Spring::with_config(by, DROP_SPRING);
+        self.a_scale = Spring::with_config(1.0, JELLY_SPRING);
+        self.b_scale = Spring::with_config(1.0, JELLY_SPRING);
+        self.smooth_k = Spring::with_config(BRIDGE_K_SEPARATED, K_SPRING);
+        self.is_bridged = false;
+        self.tension = 0.0;
+        self.beads = [SatelliteBead::default(); 3];
+        self.choreo = ChoreoPhase::Idle;
+        self.choreo_t = 0.0;
+        self.pending_wave_impulse = None;
+    }
+
     /// 触发一键「融合 ↔ 拉丝断裂 ↔ 弹微珠 ↔ 吸回重融」演示编排
     pub fn trigger_choreography(&mut self) {
         self.a_dragging = false;

@@ -330,10 +330,15 @@ pub(crate) fn execute_passes_on_rtv(
         .punch_out_hole
         .map(|h| [h.radius.0, 1.0, 0.0, 0.0])
         .unwrap_or([0.0; 4]);
+    let dpi_scale = if batches.dpi_scale > 0.1 {
+        batches.dpi_scale
+    } else {
+        1.5
+    };
     let cursor_params = scene
         .cursor_pos
-        .map(|p| [p.x.0, p.y.0, 1.0, 0.0])
-        .unwrap_or([0.0; 4]);
+        .map(|p| [p.x.0, p.y.0, 1.0, dpi_scale])
+        .unwrap_or([0.0, 0.0, 0.0, dpi_scale]);
     let (click_pulse_params, click_pulse_color) = match scene.click_pulse {
         Some(pulse) if pulse.strength > 0.001 && pulse.progress < 1.0 => {
             let lin = pulse.color.to_linear();

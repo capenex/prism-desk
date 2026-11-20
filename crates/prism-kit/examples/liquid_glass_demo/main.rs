@@ -6,11 +6,12 @@
 //! - Smooth-Min 双水滴实时液桥融合、拉丝与 Rayleigh-Plateau 断裂微珠
 
 mod backdrop;
+mod choreography;
 mod metaball;
 mod recording;
 mod ui;
 
-use backdrop::{generate_studio_backdrop_bmp, WP_H, WP_W};
+use backdrop::generate_studio_backdrop_bmp;
 use metaball::DualDropletPhysics;
 use prism_core::{
     run_app, AppCommandSink, AppEvent, ClickPulseSpec, DispatchedAction, DragPhase, Element,
@@ -24,11 +25,12 @@ use prism_math::{Color, PhysicalPx, Point};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const WIN_W: f32 = 960.0;
-const WIN_H: f32 = 600.0;
+pub const WIN_W: f32 = 960.0;
+pub const WIN_H: f32 = 600.0;
 
 pub const ID_DROPLET_A: u64 = 0x8801;
 pub const ID_DROPLET_B: u64 = 0x8802;
+pub const ID_REFRACT_TRACK: u64 = 0x7100;
 pub const ACT_THEME_TOGGLE: u32 = 100;
 pub const ACT_FLOW_TOGGLE: u32 = 101;
 pub const ACT_CHOREO_TRIGGER: u32 = 102;
@@ -66,10 +68,18 @@ pub struct LiquidGlassDemo {
 
     dark_wp_bmp: Arc<[u8]>,
     light_wp_bmp: Arc<[u8]>,
+    backdrop_scale: f32,
 }
 
 impl LiquidGlassDemo {
     pub fn new(is_light: bool) -> Self {
+        Self::new_with_scale(is_light, 1.5)
+    }
+
+    pub fn new_with_scale(is_light: bool, scale: f32) -> Self {
+        let s = scale.clamp(1.0, 4.0);
+        let wp_w = (((WIN_W * s).round() as u32) & !1).max(2);
+        let wp_h = (((WIN_H * s).round() as u32) & !1).max(2);
         Self {
             theme_engine: ThemeEngine::new(Self::preset_for(is_light)),
             is_light,
@@ -87,8 +97,9 @@ impl LiquidGlassDemo {
             pointer_speed: 0.0,
             queued_impulse: None,
             frame_impulse: None,
-            dark_wp_bmp: generate_studio_backdrop_bmp(WP_W, WP_H, false),
-            light_wp_bmp: generate_studio_backdrop_bmp(WP_W, WP_H, true),
+            dark_wp_bmp: generate_studio_backdrop_bmp(wp_w, wp_h, false),
+            light_wp_bmp: generate_studio_backdrop_bmp(wp_w, wp_h, true),
+            backdrop_scale: s,
         }
     }
 
@@ -150,7 +161,7 @@ impl LiquidGlassDemo {
             } else {
                 Color::from_rgba8(18, 24, 36, 255)
             },
-            blur_radius_px: 14.0,
+            blur_radius_px: 14.0 * (self.backdrop_scale / 1.5).max(1.0),
             grain_strength: 0.0,
             window_opacity: 1.0,
             saturation_boost: 1.12,
@@ -366,6 +377,9 @@ struct CliOpts {
     gallery_light_png: Option<PathBuf>,
     record_mp4: Option<PathBuf>,
     is_light: bool,
+    scale: f32,
+    cinema: bool,
+    crf: u32,
 }
 
 fn parse_cli() -> CliOpts {
@@ -376,6 +390,9 @@ fn parse_cli() -> CliOpts {
         gallery_light_png: None,
         record_mp4: None,
         is_light: false,
+        scale: 1.5,
+        cinema: false,
+        crf: 17,
     };
     let mut i = 0;
     while i < args.len() {
@@ -396,6 +413,24 @@ fn parse_cli() -> CliOpts {
                 opts.record_mp4 = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--scale" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<f32>() {
+                    if v.is_finite() {
+                        opts.scale = v.clamp(1.0, 4.0);
+                    }
+                }
+                i += 2;
+            }
+            "--crf" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<u32>() {
+                    opts.crf = v.clamp(12, 28);
+                }
+                i += 2;
+            }
+            "--cinema" => {
+                opts.cinema = true;
+                i += 1;
+            }
             "--light" => {
                 opts.is_light = true;
                 i += 1;
@@ -414,25 +449,25 @@ fn main() {
         || opts.record_mp4.is_some();
 
     if let Some(path) = opts.bridge_dark_png {
-        if let Err(err) = recording::export_bridge_still(&path, opts.is_light) {
+        if let Err(err) = recording::export_bridge_still(&path, opts.is_light, opts.scale) {
             eprintln!("bridge still render failed: {err}");
             std::process::exit(1);
         }
     }
     if let Some(path) = opts.snap_dark_png {
-        if let Err(err) = recording::export_snap_beads_still(&path) {
+        if let Err(err) = recording::export_snap_beads_still(&path, opts.scale) {
             eprintln!("snap beads still render failed: {err}");
             std::process::exit(1);
         }
     }
     if let Some(path) = opts.gallery_light_png {
-        if let Err(err) = recording::export_bridge_still(&path, true) {
+        if let Err(err) = recording::export_bridge_still(&path, true, opts.scale) {
             eprintln!("gallery light still render failed: {err}");
             std::process::exit(1);
         }
     }
     if let Some(path) = opts.record_mp4 {
-        if let Err(err) = recording::record_demo_mp4(&path) {
+        if let Err(err) = recording::record_demo_mp4(&path, opts.scale, opts.cinema, opts.crf) {
             eprintln!("MP4 recording failed: {err}");
             std::process::exit(1);
         }

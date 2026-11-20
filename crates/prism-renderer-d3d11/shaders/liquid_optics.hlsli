@@ -11,6 +11,11 @@
 static const float PI_OPT = 3.14159265;
 static const float FLUID_TEXEL = 1.0 / 128.0;
 
+float dpi_scale_rel()
+{
+    return max((cursor_params.w > 0.1) ? (cursor_params.w / 1.5) : 1.0, 1.0);
+}
+
 // 7 deterministic visible wavelengths (nm): Violet -> Blue -> Cyan -> Green -> Yellow -> Orange -> Deep Red
 static const float SPEC_LAMBDA_NM[7] = {
     420.0, 460.0, 500.0, 540.0, 580.0, 620.0, 665.0
@@ -162,7 +167,7 @@ SpectralTraceHit trace_multibounce_spectral_ray(
         pos_off += dir.xy * (z_air * 0.35);
     }
 
-    float max_off = 46.0;
+    float max_off = 46.0 * dpi_scale_rel();
     float off_len = length(pos_off);
     if (off_len > max_off)
         pos_off *= (max_off / off_len);
@@ -237,7 +242,8 @@ float eval_metaball_sdf(float2 p, out float out_local_r, out float out_bridge_w)
         }
     }
 
-    out_local_r = clamp(r_acc / w_sum, 8.0, 72.0);
+    float ds = dpi_scale_rel();
+    out_local_r = clamp(r_acc / w_sum, 8.0 * ds, 72.0 * ds);
     // Detect pixels residing inside the neck / liquid bridge between droplet 0 and droplet 1
     out_bridge_w = (count >= 2)
         ? saturate(1.0 - abs(d0 - d1) / max(k_main * 0.85, 6.0)) * saturate(1.0 - max(min(d0, d1), 0.0) / max(k_main, 8.0))
@@ -303,8 +309,9 @@ FluidFieldSample sample_fluid_field_at(float2 raw_uv, float2 px_pos, bool field_
     s.fog_density = saturate(fc.b);
     if (s.fog_density > 0.004)
     {
-        float2 g_fine = hash_micro_droplet_grad(px_pos * 0.42);
-        float2 g_mid  = hash_micro_droplet_grad(px_pos * 0.22 + float2(11.3, 7.1));
+        float2 p_ref = px_pos / dpi_scale_rel();
+        float2 g_fine = hash_micro_droplet_grad(p_ref * 0.42);
+        float2 g_mid  = hash_micro_droplet_grad(p_ref * 0.22 + float2(11.3, 7.1));
         s.fog_micro_slope = (g_fine * 0.55 + g_mid * 0.45) * (s.fog_density * 0.42);
     }
     return s;
