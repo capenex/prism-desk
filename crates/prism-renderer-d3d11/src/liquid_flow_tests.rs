@@ -288,3 +288,134 @@ fn curved_reflective_glass_backdrop_zero_regression_and_cursor_glint_warp() {
     );
     assert_eq!(dc_moved, 1, "Curved glass backdrop blit must stay strictly 1 DrawCall");
 }
+
+#[test]
+fn raytrace_3d_snell_tir_caustic_shadow_brightens_lower_drop_shadow_warp() {
+    let (w, h) = (360u32, 240u32);
+    let scale = ScaleFactor::new(1.0);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+    let btn_rect = Rect::<PhysicalPx>::from_xywh(80.0, 68.0, 200.0, 64.0);
+
+    let make_scene = |refract_scale: f32| {
+        let mut s = ScenePrimitiveList {
+            clear_color: Color::from_rgba8(226, 236, 248, 255),
+            backdrop: Some(SceneBackdrop {
+                base_top: Color::from_rgba8(232, 240, 252, 255),
+                base_bottom: Color::from_rgba8(220, 232, 246, 255),
+                orb_a: Color::from_rgba8(220, 234, 250, 40),
+                orb_b: Color::from_rgba8(220, 234, 250, 40),
+                orb_c: Color::from_rgba8(210, 226, 244, 40),
+                blur_radius_px: 12.0,
+                grain_strength: 0.0,
+                window_opacity: 1.0,
+                saturation_boost: 1.0,
+                refraction_scale: refract_scale,
+                contrast_boost: 1.0,
+                curved_glass: 0.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        s.sdf_rects.push(SdfRectPrimitive {
+            layer: PaintLayer::Base,
+            rect: btn_rect,
+            clip,
+            radii: Corners::all(LogicalPx(32.0)).to_physical_clamped(scale, btn_rect),
+            fill_top: Color::from_rgba8(242, 58, 92, 178),
+            fill_bottom: Color::from_rgba8(198, 24, 62, 152),
+            border_color: Color::from_rgba8(255, 224, 230, 110),
+            border_width: PhysicalPx(1.0),
+            shadow_color: Color::from_rgba8(82, 14, 30, 128),
+            shadow_blur: PhysicalPx(18.0),
+            shadow_offset_y: PhysicalPx(6.0),
+            glass_strength: 0.94,
+            specular_rim: 0.92,
+            liquid_lens: 1.0,
+            ..Default::default()
+        });
+        s
+    };
+
+    let px_no_refract = render_headless_rgba8(&make_scene(0.0), w, h, scale, true).expect("no refract");
+    let px_raytrace = render_headless_rgba8(&make_scene(1.55), w, h, scale, true).expect("3d raytrace");
+
+    // 1. 下方投影核心区（y in 134..148, x in 120..240）：开启 3D 光追焦散后红宝石透光提亮显著
+    let mut sum_r_no = 0u64;
+    let mut sum_r_rt = 0u64;
+    let mut count = 0u64;
+    for y in 134..148u32 {
+        for x in 120..240u32 {
+            let idx = ((y * w + x) * 4) as usize;
+            sum_r_no += px_no_refract[idx] as u64;
+            sum_r_rt += px_raytrace[idx] as u64;
+            count += 1;
+        }
+    }
+    let avg_r_no = sum_r_no as f32 / count as f32;
+    let avg_r_rt = sum_r_rt as f32 / count as f32;
+    assert!(
+        avg_r_rt > avg_r_no + 8.0,
+        "Optical caustic in lower drop shadow must measurably brighten transmitted red channel (no={avg_r_no:.2}, rt={avg_r_rt:.2})"
+    );
+
+    // 2. 按钮上方外区（y in 56..64, x in 120..240）严禁出现发白外发光外溢
+    let (top_diff, _) = max_rgb_diff_in_rect(&px_no_refract, &px_raytrace, w, 120, 56, 240, 64);
+    assert!(
+        top_diff <= 4,
+        "Caustic must stay confined to lower shadow footprint without creating a top white halo (top_diff={top_diff})"
+    );
+
+    // 3. 弧壁与内部存在真实双面 Snell + TIR + Fresnel 光学差异
+    let (body_diff, body_changed) = max_rgb_diff_in_rect(&px_no_refract, &px_raytrace, w, 82, 70, 278, 130);
+    assert!(
+        body_diff >= 20 && body_changed >= 800,
+        "3D Snell + TIR + Fresnel must visibly transform glass optics (diff={body_diff}, changed={body_changed})"
+    );
+}
+
+#[test]
+fn curved_glass_top_left_corner_has_no_90deg_inner_seam_artifact_warp() {
+    let (w, h) = (480u32, 300u32);
+    let scale = ScaleFactor::new(1.5);
+    let mut scene = ScenePrimitiveList {
+        clear_color: Color::from_rgba8(6, 10, 22, 255),
+        window_corner_clip_px: 12.0,
+        backdrop: Some(SceneBackdrop {
+            base_top: Color::from_rgba8(8, 12, 26, 255),
+            base_bottom: Color::from_rgba8(10, 16, 32, 255),
+            orb_a: Color::from_rgba8(20, 40, 80, 30),
+            orb_b: Color::from_rgba8(20, 40, 80, 30),
+            orb_c: Color::from_rgba8(16, 32, 64, 30),
+            blur_radius_px: 12.0,
+            grain_strength: 0.0,
+            window_opacity: 1.0,
+            saturation_boost: 1.0,
+            refraction_scale: 1.0,
+            contrast_boost: 1.0,
+            curved_glass: 1.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let px_curved = render_headless_rgba8(&scene, w, h, scale, true).expect("curved dark");
+    if let Some(ref mut bd) = scene.backdrop {
+        bd.curved_glass = 0.0;
+    }
+    let px_flat = render_headless_rgba8(&scene, w, h, scale, true).expect("flat dark");
+
+    // 扫描原 13px 内缩塌缩 90° 硬直角爆发区 [6..22] x [6..22]：严禁出现任何相对平底图的突兀灰白亮斑/硬线
+    let mut max_brighten = 0i32;
+    for y in 6..22u32 {
+        for x in 6..22u32 {
+            let i = ((y * w + x) * 4) as usize;
+            let lum_c = (px_curved[i] as i32 + px_curved[i + 1] as i32 + px_curved[i + 2] as i32) / 3;
+            let lum_f = (px_flat[i] as i32 + px_flat[i + 1] as i32 + px_flat[i + 2] as i32) / 3;
+            max_brighten = max_brighten.max(lum_c - lum_f);
+        }
+    }
+    assert!(
+        max_brighten <= 10,
+        "Top-left curved corner must remain smooth without bright 90-deg inner seam line (max_brighten={max_brighten})"
+    );
+}

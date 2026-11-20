@@ -469,7 +469,7 @@ impl PrismApplication for LiquidGlassDemo {
                     if self.is_light { Color::from_rgba8(14, 72, 186, 236) } else { Color::from_rgba8(136, 224, 255, 242) },
                 ))
                 .child(
-                    Text::new("活体水滴透镜 · 拖拽划过文字")
+                    Text::new("3D 解析光追水滴 · 拖拽划过文字")
                         .size(10.5)
                         .semibold()
                         .color(if self.is_light { Color::from_rgba8(12, 32, 64, 236) } else { Color::from_rgba8(236, 248, 255, 240) }),
@@ -496,8 +496,8 @@ impl PrismApplication for LiquidGlassDemo {
             .gap(10.0)
             .child(
                 col().gap(2.0)
-                    .child(Text::new("Liquid Glass · 活体液态流体引擎").size(18.5).semibold().color(heading_col))
-                    .child(Text::new("跨层实时文字折射 · 活体水波法线 · 点击毛细冲击波 · 果冻惯性拖拽").size(11.5).color(muted_col)),
+                    .child(Text::new("Liquid Glass · 3D 解析光追液态玻璃引擎").size(18.5).semibold().color(heading_col))
+                    .child(Text::new("3D 解析光追 · Snell 双面折射 · TIR 全内反射 · Beer-Lambert 吸光 · 焦散阴影").size(11.5).color(muted_col)),
             )
             .child(spacer())
             .child(liquid_glass_button_with_motion(
@@ -567,9 +567,9 @@ impl PrismApplication for LiquidGlassDemo {
 
         col().width_full().height_full().padding_xy(30.0, 20.0).gap(14.0)
             .child(header)
-            .child(col().gap(8.0).child(self.section_label("01 · 跨层实时文字折射舞台", "Overlay 活体水滴纯 GPU CopyResource 捕获底层文字与光带")).child(self.build_refraction_stage()))
-            .child(col().gap(10.0).child(self.section_label("02 · 活体液态按钮矩阵与果冻回弹", "行波法线扰动 · 流动虹彩焦散 · 点击毛细冲击波")).child(variants_row).child(icons_and_pills))
-            .child(col().gap(8.0).child(self.section_label("03 · 实时光学双参数调校", "自由拖拽调节凸透镜折射率与表面流体波动强度")).child(sliders_row))
+            .child(col().gap(8.0).child(self.section_label("01 · 3D 解析光追实时文字折射舞台", "Overlay 水滴纯 GPU CopyResource 捕获底层文字 · Snell 双面折射与 Cauchy RGB 色散")).child(self.build_refraction_stage()))
+            .child(col().gap(10.0).child(self.section_label("02 · 3D 光追液态按钮与焦散阴影矩阵", "TIR 临界角全内反射 · Beer-Lambert 宝石吸光 · 投影光学焦散光斑")).child(variants_row).child(icons_and_pills))
+            .child(col().gap(8.0).child(self.section_label("03 · 实时光学双参数调校", "自由拖拽调节斯涅尔折射率与 3D 表面流体波动强度")).child(sliders_row))
             .child(spacer())
             .child(footer)
             .into()

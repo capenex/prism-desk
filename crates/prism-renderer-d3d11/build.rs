@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 const D3DCOMPILE_OPTIMIZATION_LEVEL3: u32 = 1 << 15;
+const D3D_COMPILE_STANDARD_FILE_INCLUDE: *const c_void = core::ptr::without_provenance(1);
 
 #[repr(C)]
 struct ID3DBlobVtbl {
@@ -108,7 +109,7 @@ fn compile_shader_to_cso(
     let source = fs::read(&hlsl_path)
         .map_err(|e| format!("Failed to read HLSL '{}': {e}", hlsl_path.display()))?;
 
-    let src_name_c = format!("{}\0", job.source_name);
+    let src_name_c = format!("{}\0", hlsl_path.display());
     let entry_c = format!("{}\0", job.entry);
     let target_c = format!("{}\0", job.target);
 
@@ -121,7 +122,7 @@ fn compile_shader_to_cso(
             source.len(),
             src_name_c.as_ptr(),
             core::ptr::null(),
-            core::ptr::null(),
+            D3D_COMPILE_STANDARD_FILE_INCLUDE,
             entry_c.as_ptr(),
             target_c.as_ptr(),
             D3DCOMPILE_OPTIMIZATION_LEVEL3,
@@ -164,6 +165,7 @@ fn compile_shader_to_cso(
 
 fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/sdf_primitive.hlsl");
+    println!("cargo:rerun-if-changed=shaders/liquid_raytrace.hlsli");
     println!("cargo:rerun-if-changed=shaders/textured_glyph.hlsl");
     println!("cargo:rerun-if-changed=shaders/glass_backdrop.hlsl");
     println!("cargo:rerun-if-changed=shaders/theme_transition.hlsl");
