@@ -166,6 +166,8 @@ fn compile_shader_to_cso(
 fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/sdf_primitive.hlsl");
     println!("cargo:rerun-if-changed=shaders/liquid_raytrace.hlsli");
+    println!("cargo:rerun-if-changed=shaders/liquid_optics.hlsli");
+    println!("cargo:rerun-if-changed=shaders/fluid_sim.hlsl");
     println!("cargo:rerun-if-changed=shaders/textured_glyph.hlsl");
     println!("cargo:rerun-if-changed=shaders/glass_backdrop.hlsl");
     println!("cargo:rerun-if-changed=shaders/theme_transition.hlsl");
@@ -259,6 +261,13 @@ fn run() -> Result<(), String> {
             entry: "ps_theme_ripple",
             target: "ps_4_0",
             out_cso: "theme_ripple_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/fluid_sim.hlsl",
+            source_name: "fluid_sim.hlsl",
+            entry: "ps_fluid_step",
+            target: "ps_4_0",
+            out_cso: "fluid_sim_ps.cso",
         },
     ];
 

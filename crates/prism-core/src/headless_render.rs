@@ -10,8 +10,9 @@ use crate::{AppCommandSink, EngineFrameMetrics, PrismApplication};
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::PlatformEvent;
 use prism_renderer_d3d11::{
-    save_headless_png, ClickPulseSpec, HeadlessSession, PaintLayer, RendererBackend,
-    RendererTelemetry, SceneBackdrop, ScenePrimitiveList, SdfRectPrimitive,
+    save_headless_png, ClickPulseSpec, FluidFieldInput, HeadlessSession, MetaballFieldSpec,
+    PaintLayer, RendererBackend, RendererTelemetry, SceneBackdrop, ScenePrimitiveList,
+    SdfRectPrimitive,
 };
 
 /// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
@@ -70,7 +71,7 @@ pub fn render_element_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, &[], None, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
+        root, &[], None, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -81,7 +82,7 @@ pub fn render_element_with_overlays_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, None, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
+        root, overlays, None, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -92,14 +93,16 @@ pub fn render_element_with_backdrop_headless_png(
     width: u32, height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, backdrop, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
+        root, overlays, backdrop, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_element_with_backdrop_and_pulse_headless_png(
     root: &Element, overlays: &[Element], backdrop: Option<SceneBackdrop>,
-    click_pulse: Option<ClickPulseSpec>, fluid_params: (f32, f32), ctx: &mut UiContext, width: u32,
+    click_pulse: Option<ClickPulseSpec>, fluid_params: (f32, f32),
+    fluid_field: Option<FluidFieldInput>, metaball_field: Option<MetaballFieldSpec>,
+    ctx: &mut UiContext, width: u32,
     height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     let mut pipe = LayoutPipeline::new();
@@ -111,6 +114,8 @@ fn render_element_with_backdrop_and_pulse_headless_png(
         click_pulse,
         fluid_time: fluid_params.0,
         fluid_intensity: fluid_params.1,
+        fluid_field,
+        metaball_field,
         ..Default::default()
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
@@ -165,6 +170,8 @@ pub fn render_app_headless_png<A: PrismApplication>(
     let backdrop = app.backdrop(ctx);
     let click_pulse = app.click_pulse(ctx);
     let fluid_params = app.fluid_params(ctx);
+    let fluid_field = app.fluid_field_input(ctx);
+    let metaball_field = app.metaball_field(ctx);
     let metrics = EngineFrameMetrics {
         draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,
@@ -174,7 +181,19 @@ pub fn render_app_headless_png<A: PrismApplication>(
     let root = app.view(ctx, &metrics);
     let overlays = app.overlays(ctx, &metrics);
     render_element_with_backdrop_and_pulse_headless_png(
-        &root, &overlays, backdrop, click_pulse, fluid_params, ctx, width, height, scale, force_warp, out_path,
+        &root,
+        &overlays,
+        backdrop,
+        click_pulse,
+        fluid_params,
+        fluid_field,
+        metaball_field,
+        ctx,
+        width,
+        height,
+        scale,
+        force_warp,
+        out_path,
     )
 }
 
@@ -322,6 +341,8 @@ impl HeadlessAppDriver {
         let (fluid_time, fluid_intensity) = app.fluid_params(ctx);
         self.scene.fluid_time = fluid_time;
         self.scene.fluid_intensity = fluid_intensity;
+        self.scene.fluid_field = app.fluid_field_input(ctx);
+        self.scene.metaball_field = app.metaball_field(ctx);
 
         let layout_start = std::time::Instant::now();
         let mut artifacts = self.layout_pipe.evaluate_and_emit(

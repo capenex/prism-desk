@@ -1,14 +1,12 @@
 //! Headless 1.5x HiDPI 静态验收图与 60fps MP4 动态演示视频录制管线
+//!
+//! 全部经由 `HeadlessAppDriver` 多帧真 D3D11 物理步进产出，确保 2D 波动方程涟漪、
+//! 鼠标冷凝水雾蒸发轨迹、Smooth-Min 液桥融合与 Rayleigh-Plateau 断裂微珠 100% 实机一致。
 
 use crate::backdrop::{WP_H, WP_W};
-use crate::{
-    LiquidGlassDemo, ACT_BTN_BASE, ACT_THEME_TOGGLE, ID_DROPLET,
-};
-use prism_core::{
-    render_app_headless_png, ClickPulseSpec, HeadlessAppDriver, Modifiers, MouseButton,
-    PlatformEvent, ThemeId, UiContext, WidgetId,
-};
-use prism_math::{Color, LogicalPx, PhysicalPx, Point, ScaleFactor};
+use crate::{LiquidGlassDemo, ACT_BTN_BASE, ACT_THEME_TOGGLE, ID_DROPLET_B};
+use prism_core::{HeadlessAppDriver, Modifiers, MouseButton, PlatformEvent, ThemeId, UiContext, WidgetId};
+use prism_math::{LogicalPx, Point, ScaleFactor};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,52 +17,19 @@ fn env_force_warp() -> bool {
         .unwrap_or(false)
 }
 
-/// 导出 1440×900 (1.5x HiDPI) 高清验收静帧（含悬浮水滴压文字实时折射 + 活体流波 + 点击毛细冲击波）
-pub fn export_headless_still(out_path: &Path, is_light: bool) -> Result<(), String> {
-    let mut app = LiquidGlassDemo::new(is_light);
-    app.fluid_time = if is_light { 2.35 } else { 1.45 };
-    app.fluid_intensity = 1.35;
-    app.refraction_scale = 1.55;
-
-    let scale = ScaleFactor::new(1.5);
-    let mut ctx = UiContext::new(if is_light { ThemeId::NordicFrost } else { ThemeId::InkNight });
-
-    // 虚拟指针落在悬浮活体水滴边缘偏右上，激发镜面追光与局部流波增强
-    ctx.pointer_pos = Some(Point::new(LogicalPx(462.0), LogicalPx(162.0)));
-
-    // 在下方「蓝琉璃 Tinted」按钮中心注入中段毛细折射冲击波（视觉清晰呈现虹彩冲击波环）
-    app.headless_pulse = Some(ClickPulseSpec {
-        origin: Point::new(PhysicalPx(284.0 * scale.0), PhysicalPx(342.0 * scale.0)),
-        progress: 0.30,
-        color: if is_light {
-            Color::from_rgba8(32, 152, 255, 240)
-        } else {
-            Color::from_rgba8(146, 234, 255, 250)
-        },
-        strength: 0.95,
-    });
-
-    render_app_headless_png(
-        &mut app,
-        &mut ctx,
-        WP_W,
-        WP_H,
-        scale,
-        env_force_warp(),
-        out_path,
-    )
-}
-
+#[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     a + (b - a) * t
 }
 
+#[inline]
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
+#[inline]
 fn pt(x: f32, y: f32) -> Point<LogicalPx> {
     Point::new(LogicalPx(x), LogicalPx(y))
 }
@@ -132,8 +97,109 @@ fn save_bgra_frame_png(path: &Path, bgra: &[u8], w: u32, h: u32) -> Result<(), S
     Ok(())
 }
 
-/// 利用 `HeadlessAppDriver` 录制 4.8 秒 60fps (288 帧, 1440×900) 流体交互演示 MP4，并抓取点击涟漪中段静帧
-pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Result<(), String> {
+/// 导出 1440×900 (1.5x HiDPI) 双水滴液桥融合 + 7 波段色散 + 薄膜镀膜 + 冷凝水雾轨迹 + 2D 波动涟漪静帧
+pub fn export_bridge_still(out_path: &Path, is_light: bool) -> Result<(), String> {
+    let scale = ScaleFactor::new(1.5);
+    let mut driver = HeadlessAppDriver::new(WP_W, WP_H, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(false);
+
+    let mut app = LiquidGlassDemo::new(is_light);
+    app.refraction_scale = 1.62;
+    app.fluid_intensity = 1.25;
+    app.fog_strength = 1.35;
+    let mut ctx = UiContext::new(if is_light {
+        ThemeId::NordicFrost
+    } else {
+        ThemeId::InkNight
+    });
+
+    let dt = 1.0 / 60.0;
+    let mut events = Vec::with_capacity(2);
+    // 步进 46 帧：前 26 帧光标轻扫水滴 A 左半弧留下清晰冷凝水雾轨迹（右侧与液桥保持晶莹镜面形成强对比！）
+    for f in 0..46u32 {
+        events.clear();
+        if f < 26 {
+            let t = smoothstep(f as f32 / 25.0);
+            let cx = lerp(332.0, 384.0, t);
+            let cy = lerp(176.0, 218.0, t);
+            events.push(ev_move(pt(cx, cy)));
+        } else {
+            // 光标移至水滴 B 右上边缘激发 3D 棚拍悬空追光，同时左半水雾已开始边缘蒸发
+            events.push(ev_move(pt(610.0, 174.0)));
+        }
+        if f == 20 {
+            app.inject_wave_impulse_logical(305.0, 425.0, 1.95);
+        }
+        if f == 34 {
+            app.inject_wave_impulse_logical(535.0, 200.0, 1.05);
+        }
+        let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+        if f == 45 {
+            save_bgra_frame_png(out_path, bgra, WP_W, WP_H)?;
+        }
+    }
+    Ok(())
+}
+
+/// 导出 1440×900 (1.5x HiDPI) Rayleigh-Plateau 拉丝断裂瞬间：3 颗高亮微珠在颈部弹跳 + 2D 波动反射
+pub fn export_snap_beads_still(out_path: &Path) -> Result<(), String> {
+    let scale = ScaleFactor::new(1.5);
+    let mut driver = HeadlessAppDriver::new(WP_W, WP_H, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(false);
+
+    let mut app = LiquidGlassDemo::new(false);
+    app.refraction_scale = 1.62;
+    app.fluid_intensity = 1.25;
+    app.fog_strength = 0.65;
+    let mut ctx = UiContext::new(ThemeId::InkNight);
+
+    let dt = 1.0 / 60.0;
+    let _ = driver.step_frame_bgra(&mut app, &mut ctx, &[], dt)?;
+    let b_start = driver
+        .hit_center_by_id(WidgetId::raw(ID_DROPLET_B))
+        .unwrap_or_else(|| pt(544.0, 204.0));
+
+    let mut events = Vec::with_capacity(2);
+    let mut snapped_at: Option<u32> = None;
+
+    for f in 0..95u32 {
+        events.clear();
+        if f == 4 {
+            events.push(ev_move(b_start));
+            events.push(ev_down(b_start));
+        } else if f > 4 && f < 56 {
+            let t = smoothstep((f - 4) as f32 / 51.0);
+            let tx = lerp(b_start.x.0, 668.0, t);
+            let ty = lerp(b_start.y.0, 208.0, t);
+            events.push(ev_move(pt(tx, ty)));
+        } else if f == 56 {
+            events.push(ev_up(pt(668.0, 208.0)));
+        }
+        if f == 14 {
+            // 提前注入一发边界反射波，与断裂冲击波同帧干涉
+            app.inject_wave_impulse_logical(190.0, 415.0, 1.85);
+        }
+
+        let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+        if snapped_at.is_none() && app.metaball.has_active_beads() {
+            snapped_at = Some(f);
+        }
+        // 在断裂后第 11 帧（~183ms）抓取微珠弹跳清晰分离且冲击波正扩散的巅峰瞬间！
+        if let Some(sf) = snapped_at {
+            if f >= sf + 11 {
+                save_bgra_frame_png(out_path, bgra, WP_W, WP_H)?;
+                return Ok(());
+            }
+        }
+    }
+
+    // 兜底导出末帧
+    let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &[], dt)?;
+    save_bgra_frame_png(out_path, bgra, WP_W, WP_H)
+}
+
+/// 录制 6.5 秒 60fps (390 帧, 1440×900) 五连击完整交互演示 MP4
+pub fn record_demo_mp4(mp4_path: &Path) -> Result<(), String> {
     if let Some(parent) = mp4_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
@@ -145,24 +211,25 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
     driver.set_draw_cursor_overlay(true);
 
     let mut app = LiquidGlassDemo::new(false);
-    app.fluid_intensity = 1.45;
-    app.refraction_scale = 1.60;
+    app.refraction_scale = 1.62;
+    app.fluid_intensity = 1.25;
+    app.fog_strength = 1.35;
     let mut ctx = UiContext::new(ThemeId::InkNight);
 
-    // 预热第 0 帧以拿到真实命中坐标
-    let _ = driver.step_frame_bgra(&mut app, &mut ctx, &[], 1.0 / 60.0)?;
-    let droplet_start = driver
-        .hit_center_by_id(WidgetId::raw(ID_DROPLET))
-        .unwrap_or_else(|| pt(444.0, 174.0));
+    let dt = 1.0 / 60.0;
+    let _ = driver.step_frame_bgra(&mut app, &mut ctx, &[], dt)?;
+    let drop_b_init = driver
+        .hit_center_by_id(WidgetId::raw(ID_DROPLET_B))
+        .unwrap_or_else(|| pt(544.0, 204.0));
     let btn_clear = driver
         .hit_center_by_action(ACT_BTN_BASE + 1)
-        .unwrap_or_else(|| pt(124.0, 322.0));
+        .unwrap_or_else(|| pt(124.0, 404.0));
     let btn_tinted = driver
         .hit_center_by_action(ACT_BTN_BASE + 2)
-        .unwrap_or_else(|| pt(292.0, 322.0));
+        .unwrap_or_else(|| pt(296.0, 404.0));
     let btn_theme = driver
         .hit_center_by_action(ACT_THEME_TOGGLE)
-        .unwrap_or_else(|| pt(780.0, 42.0));
+        .unwrap_or_else(|| pt(868.0, 38.0));
 
     let mut ffmpeg = Command::new("ffmpeg")
         .args([
@@ -200,106 +267,99 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
         .take()
         .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
 
-    let total_frames = 300u32;
-    let dt = 1.0 / 60.0;
+    let total_frames = 390u32;
     let mut events = Vec::with_capacity(4);
-    let mut saved_ripple_still = false;
-    let mut last_cursor = pt(droplet_start.x.0 - 90.0, droplet_start.y.0 + 40.0);
+    let mut last_cursor = pt(335.0, 178.0);
 
     for f in 0..total_frames {
         events.clear();
 
-        if f < 36 {
-            // 0.0s - 0.6s: 活体流体自然流动 + 光标平滑滑向悬浮水滴
-            let t = smoothstep(f as f32 / 35.0);
-            last_cursor = pt(
-                lerp(droplet_start.x.0 - 110.0, droplet_start.x.0, t),
-                lerp(droplet_start.y.0 + 52.0, droplet_start.y.0, t),
-            );
+        if f < 50 {
+            // 0.00s - 0.83s: 光标划过液桥与水滴 A/B 留下清晰冷凝水雾轨迹
+            let t = smoothstep(f as f32 / 49.0);
+            last_cursor = pt(lerp(332.0, 560.0, t), 192.0 + (t * std::f32::consts::TAU).sin() * 24.0);
             events.push(ev_move(last_cursor));
-        } else if f == 36 {
-            // 抓住悬浮水滴透镜
-            last_cursor = droplet_start;
+        } else if f < 88 {
+            // 0.83s - 1.46s: 移开指针观察水雾从边缘向中心缓缓蒸发，再靠近水滴 B 准备抓取
+            let t = smoothstep((f - 50) as f32 / 37.0);
+            let mid = if f < 70 { pt(690.0, 140.0) } else { drop_b_init };
+            last_cursor = pt(lerp(last_cursor.x.0, mid.x.0, t * 0.25 + 0.08), lerp(last_cursor.y.0, mid.y.0, t * 0.25 + 0.08));
+            events.push(ev_move(last_cursor));
+        } else if f == 88 {
+            // 抓住水滴 B
+            let cur_b = driver
+                .hit_center_by_id(WidgetId::raw(ID_DROPLET_B))
+                .unwrap_or(drop_b_init);
+            last_cursor = cur_b;
             events.push(ev_move(last_cursor));
             events.push(ev_down(last_cursor));
-        } else if f < 132 {
-            // 0.6s - 2.2s: 拖拽水滴沿优雅 S 曲线划过中英文大标题、代码行与极光彩带，展示实时文字放大与果冻滞后
-            let t = (f - 36) as f32 / 95.0;
-            let s = smoothstep(t);
-            let x = lerp(190.0, 680.0, s) + (t * std::f32::consts::TAU).sin() * 26.0;
-            let y = 166.0 + (t * std::f32::consts::TAU * 1.25).sin() * 32.0;
-            last_cursor = pt(x, y);
+        } else if f < 118 {
+            // 1.46s - 1.96s: 先向水滴 A 推近，展现厚实饱满的液桥深度融合
+            let t = smoothstep((f - 88) as f32 / 29.0);
+            last_cursor = pt(lerp(544.0, 496.0, t), lerp(204.0, 198.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 132 {
-            // 松手触发果冻惯性回弹 + 水滴毛细冲击波
+        } else if f < 182 {
+            // 1.96s - 3.03s: 缓慢向右拉开 -> 拉出细长玻璃丝 -> 越过临界阈值触发 Rayleigh-Plateau 断裂炸出 3 颗微珠！
+            let t = smoothstep((f - 118) as f32 / 63.0);
+            last_cursor = pt(lerp(496.0, 676.0, t), lerp(198.0, 210.0, t));
+            events.push(ev_move(last_cursor));
+        } else if f == 182 {
             events.push(ev_up(last_cursor));
-        } else if f < 164 {
-            // 2.2s - 2.73s: 水滴果冻微颤，光标平滑滑向 Clear 液态按钮
-            let t = smoothstep((f - 133) as f32 / 30.0);
-            last_cursor = pt(
-                lerp(last_cursor.x.0, btn_clear.x.0, t * 0.25),
-                lerp(last_cursor.y.0, btn_clear.y.0, t * 0.25),
-            );
+        } else if f < 224 {
+            // 3.03s - 3.73s: 欣赏微珠弹跳并被表面张力吸回，光标滑向下方 Clear 液态按键
+            let t = smoothstep((f - 183) as f32 / 40.0);
+            last_cursor = pt(lerp(676.0, btn_clear.x.0, t), lerp(210.0, btn_clear.y.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 164 {
+        } else if f == 224 {
             last_cursor = btn_clear;
-            events.push(ev_move(last_cursor));
-            events.push(ev_down(last_cursor));
-        } else if f < 168 {
-            // 保持按压态 4 帧（~66ms），不移开鼠标
             events.push(ev_move(btn_clear));
-        } else if f == 168 {
-            // 松手点击 Clear 按钮激起第一波毛细折射冲击波！
-            last_cursor = btn_clear;
+            events.push(ev_down(btn_clear));
+        } else if f < 228 {
+            events.push(ev_move(btn_clear));
+        } else if f == 228 {
+            // 点击 Clear 按键：向 2D 波动方程注入强凹陷冲量（激起撞边反弹干涉波！）
             events.push(ev_up(btn_clear));
-        } else if f < 178 {
-            // 停留观察清晰冲击波扩散（第 174 帧抓波峰静帧！）
-            events.push(ev_move(btn_clear));
-        } else if f < 194 {
-            let t = smoothstep((f - 178) as f32 / 15.0);
+        } else if f < 248 {
+            let t = smoothstep((f - 229) as f32 / 18.0);
             last_cursor = pt(lerp(btn_clear.x.0, btn_tinted.x.0, t), lerp(btn_clear.y.0, btn_tinted.y.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 194 {
+        } else if f == 248 {
             last_cursor = btn_tinted;
             events.push(ev_move(btn_tinted));
             events.push(ev_down(btn_tinted));
-        } else if f < 198 {
+        } else if f < 252 {
             events.push(ev_move(btn_tinted));
-        } else if f == 198 {
-            // 点击 Tinted 按钮激起第二波毛细折射冲击波！
-            last_cursor = btn_tinted;
+        } else if f == 252 {
+            // 点击 Tinted 按键：注入第二波 2D 波动，与第一波及边界反射波交叉干涉！
             events.push(ev_up(btn_tinted));
-        } else if f < 222 {
-            let t = smoothstep((f - 199) as f32 / 22.0);
+        } else if f < 284 {
+            let t = smoothstep((f - 253) as f32 / 30.0);
             last_cursor = pt(lerp(btn_tinted.x.0, btn_theme.x.0, t), lerp(btn_tinted.y.0, btn_theme.y.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 222 {
-            // 点击右上角「浅色晨曦」触发 460ms 纯 GPU 径向波纹切主题！
+        } else if f == 284 {
+            // 点击「浅色画廊」触发纯 GPU 径向波纹切极简浅色背景！
             last_cursor = btn_theme;
             events.push(ev_move(btn_theme));
             events.push(ev_down(btn_theme));
-        } else if f < 226 {
+        } else if f < 288 {
             events.push(ev_move(btn_theme));
-        } else if f == 226 {
+        } else if f == 288 {
             events.push(ev_up(btn_theme));
-        } else if f < 244 {
-            // 停留于点击点附近展示径向波纹由按钮处清晰向外扩散（第 238 帧 progress ≈ 43.5% 抓取验收中段静帧）
-            events.push(ev_move(btn_theme));
-        } else if f < 262 {
-            // 浅色主题下平滑移动光标回水滴中心，准备回拖一段展示浅色曲面屏与折射
-            let cur_drop = driver
-                .hit_center_by_id(WidgetId::raw(ID_DROPLET))
-                .unwrap_or_else(|| pt(620.0, 174.0));
-            let t = smoothstep((f - 244) as f32 / 17.0);
-            last_cursor = pt(lerp(btn_theme.x.0, cur_drop.x.0, t), lerp(btn_theme.y.0, cur_drop.y.0, t));
+        } else if f < 320 {
+            let cur_b = driver
+                .hit_center_by_id(WidgetId::raw(ID_DROPLET_B))
+                .unwrap_or_else(|| pt(668.0, 210.0));
+            let t = smoothstep((f - 289) as f32 / 30.0);
+            last_cursor = pt(lerp(btn_theme.x.0, cur_b.x.0, t), lerp(btn_theme.y.0, cur_b.y.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 262 {
+        } else if f == 320 {
             events.push(ev_down(last_cursor));
-        } else if f < 294 {
-            let t = smoothstep((f - 262) as f32 / 31.0);
-            last_cursor = pt(lerp(last_cursor.x.0, 390.0, t * 0.14), lerp(last_cursor.y.0, 172.0, t * 0.14));
+        } else if f < 372 {
+            // 浅色画廊下将水滴 B 拖回水滴 A 旁，重新拉出饱满纯净的日光液桥融合！
+            let t = smoothstep((f - 320) as f32 / 51.0);
+            last_cursor = pt(lerp(668.0, 534.0, t), lerp(210.0, 200.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 294 {
+        } else if f == 372 {
             events.push(ev_up(last_cursor));
         }
 
@@ -307,14 +367,6 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
         stdin
             .write_all(bgra)
             .map_err(|e| format!("write video frame {f} failed: {e}"))?;
-
-        // 在第 238 帧（点击右上角主题切换按钮后 ~200ms，progress ≈ 43.5%）抓取径向波纹切主题中段验收静帧！
-        if f == 238 && !saved_ripple_still {
-            if let Some(rip_path) = ripple_png_path {
-                save_bgra_frame_png(rip_path, bgra, WP_W, WP_H)?;
-                saved_ripple_still = true;
-            }
-        }
     }
 
     drop(stdin);

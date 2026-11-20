@@ -42,8 +42,8 @@ pub use prism_platform_win32::{
     WindowCommand, WindowConfig, WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
-    save_headless_png, ClickPulseSpec, FontRole, RendererBackend, RendererTelemetry,
-    SceneBackdrop, ThemeTransitionSpec,
+    save_headless_png, ClickPulseSpec, FluidFieldInput, FontRole, MetaballFieldSpec, MetaballOrb,
+    RendererBackend, RendererTelemetry, SceneBackdrop, ThemeTransitionSpec, MAX_METABALLS,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
@@ -141,6 +141,10 @@ pub trait PrismApplication: 'static {
     fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> { None }
     /// 可选液态玻璃流体动效参数 `(time_secs, flow_intensity)`（默认 `(0.0, 0.0)` 静态零扰动）。
     fn fluid_params(&self, _ctx: &UiContext) -> (f32, f32) { (0.0, 0.0) }
+    /// 可选 GPU 128×128 真·二维阻尼波动方程 + 交互式冷凝水雾物理场输入（默认 `None` 时 0 显存、0 额外 DrawCall）。
+    fn fluid_field_input(&self, _ctx: &UiContext) -> Option<FluidFieldInput> { None }
+    /// 可选 Smooth-Min 多水滴隐式液桥拓扑场（默认 `None` 时 0 额外开销）。
+    fn metaball_field(&self, _ctx: &UiContext) -> Option<MetaballFieldSpec> { None }
     /// 按需唤醒硬件 VSync 动效帧：返回 `true` 时直走 DXGI `Present(1, 0)` 锁步推进；返回 `false` 立即 `WaitMessage` 休眠（0.000% 空闲 CPU）。
     fn needs_animation_frame(&self) -> bool { false }
 }
@@ -362,6 +366,8 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         let (fluid_time, fluid_intensity) = app.fluid_params(&ui_ctx);
         scene.fluid_time = fluid_time;
         scene.fluid_intensity = fluid_intensity;
+        scene.fluid_field = app.fluid_field_input(&ui_ctx);
+        scene.metaball_field = app.metaball_field(&ui_ctx);
 
         let layout_start = Instant::now();
         let mut artifacts = layout_pipe.evaluate_and_emit(

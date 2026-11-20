@@ -19,11 +19,18 @@ cbuffer SceneGlobals : register(b0)
     float4 click_pulse_params; // xy = origin px, z = progress (0..1), w = strength
     float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
     float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = curved_glass (0..1.5)
-    float4 fluid_params;       // x = fluid_time_secs, y = fluid_intensity (0..2), z = live_capture (1/0), w = reserved
+    float4 fluid_params;       // x = fluid_time_secs, y = fluid_intensity (0..2), z = live_capture (1/0), w = fluid_field_active (1/0)
+};
+
+cbuffer MetaballFieldCb : register(b2)
+{
+    float4 metaball_meta;     // x = count (0..6), y = smooth_k_px, z = tension (0..1), w = reserved
+    float4 metaball_orbs[6];  // xy = center_px, zw = radius_px (rx, ry)
 };
 
 Texture2D<float4> g_blurred_backdrop : register(t0);
 Texture2D<float4> g_sharp_backdrop   : register(t1);
+Texture2D<float4> g_fluid_field      : register(t2);
 SamplerState      g_linear_sampler   : register(s0);
 
 struct VSInput
@@ -252,8 +259,11 @@ float4 ps_main(PSInput input) : SV_TARGET
     }
 
     float mode = input.params.w;
+    bool is_metaball = (mode >= 6.5);
     bool is_liquid = (mode >= 2.5);
-    float liquid_lens = is_liquid ? saturate((mode >= 4.5) ? (mode - 5.0) : (mode - 3.0)) : 0.0;
+    float liquid_lens = is_liquid
+        ? saturate(is_metaball ? (mode - 7.0) : ((mode >= 4.5) ? (mode - 5.0) : (mode - 3.0)))
+        : 0.0;
     bool immune_hole = (mode >= 1.9 && mode < 2.5) || (mode >= 4.5);
     float4 out_pm = float4(0.0, 0.0, 0.0, 0.0);
 
@@ -269,14 +279,30 @@ float4 ps_main(PSInput input) : SV_TARGET
     }
     else
     {
-        // Mode 0 (Base UI) or Mode 2 (Overlay UI immune to punch-hole)
+        // Mode 0 (Base UI), Mode 2 (Overlay), Mode 3..6 (Liquid), Mode 7..8 (Smooth-Min Metaball Stage)
         float2 center = 0.5 * (input.rect_ltrb.xy + input.rect_ltrb.zw);
         float2 half_size = max(0.5 * (input.rect_ltrb.zw - input.rect_ltrb.xy), float2(0.0, 0.0));
-        float d = sd_rounded_box(p - center, half_size, input.radii);
+        float local_char_r = min(half_size.x, half_size.y);
+        float bridge_w = 0.0;
+        float d;
+        if (is_metaball)
+        {
+            if (metaball_meta.x < 0.5)
+                discard;
+            d = eval_metaball_sdf(p, local_char_r, bridge_w);
+            float max_reach = max(input.params.y * 2.35 + abs(input.params.z) + 4.0, 6.0);
+            if (d > max_reach)
+                discard;
+        }
+        else
+        {
+            d = sd_rounded_box(p - center, half_size, input.radii);
+        }
 
         float fluid_t = fluid_params.x;
         float flow_int = clamp(fluid_params.y, 0.0, 2.0);
         bool live_cap = (fluid_params.z > 0.5);
+        bool fluid_field_active = (fluid_params.w > 0.5);
         float cursor_prox = (cursor_params.z > 0.5)
             ? exp(-dot(p - cursor_params.xy, p - cursor_params.xy) / (2.0 * 115.0 * 115.0))
             : 0.0;
@@ -296,7 +322,7 @@ float4 ps_main(PSInput input) : SV_TARGET
         float refract_scale = opt_unset ? 1.0 : clamp(optical_params.y, 0.0, 2.0);
         float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
 
-        // Soft analytical drop shadow + Optical Caustics in Drop Shadow for Liquid Glass
+        // Soft analytical drop shadow + Optical Caustics in Drop Shadow for Liquid Glass & Metaball Union
         float shadow_blur = input.params.y;
         if (shadow_blur > 0.25 && input.shadow_color.a > 0.001)
         {
@@ -305,11 +331,11 @@ float4 ps_main(PSInput input) : SV_TARGET
                 shadow_blur, input.params.z, input.shadow_color,
                 input.fill_top, input.fill_bottom,
                 is_liquid ? liquid_lens : 0.0,
-                refract_scale, fluid_wave, local_flow
+                refract_scale, fluid_wave, local_flow, is_metaball
             );
         }
 
-        // Fill + Frosted Glass / Analytic 3D Ray-Traced Liquid Glass + Capillary Shockwave
+        // Fill + Frosted Glass / 7-Band Spectral 3D Ray-Traced Liquid Glass + Capillary Shockwave
         float shape_cov = saturate(0.5 - d);
         if (shape_cov > 0.0005)
         {
@@ -355,13 +381,16 @@ float4 ps_main(PSInput input) : SV_TARGET
             {
                 if (is_liquid && liquid_lens > 0.005)
                 {
+                    float2 grad_2d = is_metaball
+                        ? eval_metaball_normal(p)
+                        : sd_rounded_box_normal(p - center, half_size, input.radii);
                     body_pm = shade_liquid_glass_3d(
-                        p, center, half_size, input.radii, dist_in, fill_pm,
-                        glass_strength, saturate(input.glass_params.y), saturate(input.glass_params.w),
+                        p, center, half_size, input.radii, dist_in, grad_2d, local_char_r, bridge_w,
+                        fill_pm, glass_strength, saturate(input.glass_params.y), saturate(input.glass_params.w),
                         liquid_lens, sat_boost, refract_scale, contrast_boost,
                         local_flow, fluid_t, fluid_wave,
                         ripple_slope, ripple_height, ripple_crest,
-                        optical_params.w, cursor_params, live_cap, irid_col
+                        optical_params.w, cursor_params, live_cap, is_metaball, fluid_field_active, irid_col
                     );
                 }
                 else

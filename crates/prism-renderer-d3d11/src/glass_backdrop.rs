@@ -10,6 +10,7 @@ use crate::device_helpers::{
     create_dummy_1x1_srv, create_dynamic_cb, create_opaque_blend_state, create_ps, create_vs,
     upload_dynamic_buffer,
 };
+use crate::fluid_sim::FluidFieldSim;
 use prism_math::Color;
 use std::sync::Arc;
 use windows::core::Interface;
@@ -223,6 +224,7 @@ pub struct GlassBackdropCache {
     scene_capture: Option<SceneCaptureTexture>,
 
     wallpaper_cache: WallpaperTextureCache,
+    pub(crate) fluid_sim: FluidFieldSim,
     dirty_key: Option<DirtyKey>,
     recompute_count: u64,
     live_capture_count: u64,
@@ -238,6 +240,7 @@ impl GlassBackdropCache {
         let backdrop_cb = create_dynamic_cb(device, core::mem::size_of::<BackdropParamsCpu>())?;
         let blend_opaque = create_opaque_blend_state(device)?;
         let dummy_srv = create_dummy_1x1_srv(device)?;
+        let fluid_sim = FluidFieldSim::new(device)?;
 
         Ok(Self {
             backdrop_vs,
@@ -257,6 +260,7 @@ impl GlassBackdropCache {
             blur_b: None,
             scene_capture: None,
             wallpaper_cache: WallpaperTextureCache::default(),
+            fluid_sim,
             dirty_key: None,
             recompute_count: 0,
             live_capture_count: 0,

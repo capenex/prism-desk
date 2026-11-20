@@ -3,6 +3,7 @@ mod backdrop_wallpaper;
 pub mod batcher;
 pub mod device;
 mod device_helpers;
+pub mod fluid_sim;
 pub mod glass_backdrop;
 pub mod headless;
 pub mod stage1_contract;
@@ -19,6 +20,8 @@ mod liquid_flow_tests;
 #[cfg(test)]
 mod renderer_tests;
 #[cfg(test)]
+mod spectral_fluid_tests;
+#[cfg(test)]
 mod v07_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
@@ -28,6 +31,7 @@ pub use batcher::{
     TextRunPrimitive,
 };
 pub use device::RendererBackend;
+pub use fluid_sim::{FluidFieldInput, MetaballFieldSpec, MetaballOrb, MAX_METABALLS};
 pub use glass_backdrop::{GlassBackdropCache, SceneBackdrop};
 pub use headless::{
     render_headless_png, render_headless_rgba8, render_headless_transition_rgba8,
@@ -360,6 +364,15 @@ pub(crate) fn execute_passes_on_rtv(
         })
         .unwrap_or([1.0, 1.0, 1.0, 0.0]);
 
+    let (fluid_dc, fluid_field_active) = backdrop_cache.fluid_sim.prepare_and_step(
+        gpu,
+        scene.fluid_field.as_ref(),
+        scene.metaball_field.as_ref(),
+        width,
+        height,
+        scene.fluid_time,
+    )?;
+
     let mut globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
         window_corner_radius: scene.window_corner_clip_px,
@@ -374,7 +387,7 @@ pub(crate) fn execute_passes_on_rtv(
             scene.fluid_time,
             scene.fluid_intensity.clamp(0.0, 2.0),
             0.0,
-            0.0,
+            if fluid_field_active { 1.0 } else { 0.0 },
         ],
     };
     gpu.upload_globals(&globals)?;
@@ -402,7 +415,7 @@ pub(crate) fn execute_passes_on_rtv(
         MaxDepth: 1.0,
     };
 
-    let mut draw_calls = 0u32;
+    let mut draw_calls = fluid_dc;
 
     unsafe {
         gpu.context.ClearRenderTargetView(rtv, &clear_pm_srgb);
@@ -424,6 +437,8 @@ pub(crate) fn execute_passes_on_rtv(
 
     let blurred_srv = backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some());
     let sharp_srv = backdrop_cache.sharp_srv_or_dummy(scene.backdrop.is_some());
+    let fluid_srv = backdrop_cache.fluid_sim.current_srv().clone();
+    let metaball_cb = backdrop_cache.fluid_sim.metaball_cb().clone();
 
     unsafe {
         let ctx = &gpu.context;
@@ -434,10 +449,11 @@ pub(crate) fn execute_passes_on_rtv(
         ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
         ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+        ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
 
         // Pass 1: Base SDF & Frosted/Liquid Glass Primitives (1 DrawCall)
         if batches.base_sdf_count > 0 {
-            bind_sdf_pipeline(gpu, blurred_srv, sharp_srv);
+            bind_sdf_pipeline(gpu, blurred_srv, sharp_srv, &fluid_srv);
             ctx.DrawInstanced(4, batches.base_sdf_count as u32, 0, 0);
             draw_calls += 1;
         }
@@ -449,10 +465,10 @@ pub(crate) fn execute_passes_on_rtv(
             draw_calls += 1;
         }
 
-        // Pass 3: Optional Overlay / F12 Inspector / Live-Refracting Liquid Droplet SDF (0 DrawCalls when closed)
+        // Pass 3: Optional Overlay / F12 Inspector / Live-Refracting Liquid Droplet & Metaball Stage
         if batches.overlay_sdf_count > 0 {
             let live_capture_srv = if batches.overlay_has_liquid_glass {
-                let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
+                let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
                 ctx.PSSetShaderResources(0, Some(&null_srvs));
                 ctx.OMSetRenderTargets(None, None);
                 backdrop_cache.capture_live_scene_from_rtv(gpu, rtv, width, height)?
@@ -471,6 +487,7 @@ pub(crate) fn execute_passes_on_rtv(
                 ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
                 ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
                 ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+                ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
                 (
                     backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()),
                     cap_srv,
@@ -482,7 +499,7 @@ pub(crate) fn execute_passes_on_rtv(
                 )
             };
 
-            bind_sdf_pipeline(gpu, overlay_blurred, overlay_sharp);
+            bind_sdf_pipeline(gpu, overlay_blurred, overlay_sharp, &fluid_srv);
             ctx.DrawInstanced(
                 4,
                 batches.overlay_sdf_count as u32,
@@ -507,7 +524,7 @@ pub(crate) fn execute_passes_on_rtv(
         }
 
         // 每帧绘制完毕立即解绑 BackBuffer RTV 与 SRV，防止 ResizeBuffers 与 SRV/RTV 绑定冲突
-        let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
         ctx.PSSetShaderResources(0, Some(&null_srvs));
         ctx.OMSetRenderTargets(None, None);
     }
@@ -519,6 +536,7 @@ unsafe fn bind_sdf_pipeline(
     gpu: &GpuDeviceContext,
     blurred_srv: &ID3D11ShaderResourceView,
     sharp_srv: &ID3D11ShaderResourceView,
+    fluid_srv: &ID3D11ShaderResourceView,
 ) {
     let ctx = &gpu.context;
     ctx.IASetInputLayout(&gpu.sdf_layout);
@@ -528,7 +546,14 @@ unsafe fn bind_sdf_pipeline(
     ctx.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
     ctx.VSSetShader(&gpu.sdf_vs, None);
     ctx.PSSetShader(&gpu.sdf_ps, None);
-    ctx.PSSetShaderResources(0, Some(&[Some(blurred_srv.clone()), Some(sharp_srv.clone())]));
+    ctx.PSSetShaderResources(
+        0,
+        Some(&[
+            Some(blurred_srv.clone()),
+            Some(sharp_srv.clone()),
+            Some(fluid_srv.clone()),
+        ]),
+    );
     ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
 }
 

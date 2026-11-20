@@ -2,6 +2,7 @@
 
 use crate::atlas::GlyphTextureAtlas;
 use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
+use crate::fluid_sim::{FluidFieldInput, MetaballFieldSpec};
 use crate::glass_backdrop::SceneBackdrop;
 use crate::theme_transition::ThemeTransitionSpec;
 use crate::stage1_contract::{
@@ -46,6 +47,8 @@ pub struct SdfRectPrimitive {
     pub hover_sheen: f32,
     /// `0.0` 为传统磨砂玻璃，`0.01..=1.0` 开启液态玻璃凸透镜强折射、色散与双极菲涅尔高光环（复用 `params.w`，0 额外字节/DC）
     pub liquid_lens: f32,
+    /// 为 `true` 时在矩形区域内求 Smooth-Min 多水滴隐式并集 SDF 与液桥光追（复用 `params.w = 7.0 + liquid`，0 额外字节/DC）
+    pub liquid_metaball_stage: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -150,6 +153,10 @@ pub struct ScenePrimitiveList {
     pub fluid_time: f32,
     /// 液态玻璃流体波动强度倍率（`0.0` 为静态零扰动，`0.01..=2.0` 启用活体流动）
     pub fluid_intensity: f32,
+    /// 可选 GPU 128×128 二维阻尼波动方程 + 冷凝水雾蒸发场输入（`None` 时 0 显存、0 DrawCall）
+    pub fluid_field: Option<FluidFieldInput>,
+    /// 可选 Smooth-Min 多水滴实时液桥拓扑场（`None` 时 0 额外开销）
+    pub metaball_field: Option<MetaballFieldSpec>,
     pub sdf_rects: Vec<SdfRectPrimitive>,
     pub sdf_segments: Vec<SdfSegmentPrimitive>,
     pub texts: Vec<TextRunPrimitive>,
@@ -166,6 +173,8 @@ impl ScenePrimitiveList {
         self.theme_transition = None;
         self.fluid_time = 0.0;
         self.fluid_intensity = 0.0;
+        self.fluid_field = None;
+        self.metaball_field = None;
         self.window_corner_clip_px = 0.0;
         self.sdf_rects.clear();
         self.sdf_segments.clear();
@@ -222,7 +231,7 @@ impl CompiledFrameBatches {
         // 2. Overlay 层 SDF 实例
         self.overlay_has_liquid_glass = false;
         for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Overlay) {
-            if r.liquid_lens > 0.001 {
+            if r.liquid_lens > 0.001 || r.liquid_metaball_stage {
                 self.overlay_has_liquid_glass = true;
             }
             self.all_sdf.push(encode_rect(r, grain_strength));
@@ -460,9 +469,15 @@ fn push_glyph_scratch(
 }
 
 fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
-    let liquid = r.liquid_lens.clamp(0.0, 1.0);
-    let immune = r.immune_to_punch_hole || r.layer == PaintLayer::Overlay;
-    let mode = if liquid > 0.001 {
+    let liquid = if r.liquid_metaball_stage {
+        r.liquid_lens.clamp(0.01, 1.0)
+    } else {
+        r.liquid_lens.clamp(0.0, 1.0)
+    };
+    let immune = r.immune_to_punch_hole || r.layer == PaintLayer::Overlay || r.liquid_metaball_stage;
+    let mode = if r.liquid_metaball_stage {
+        7.0 + liquid
+    } else if liquid > 0.001 {
         if immune {
             5.0 + liquid
         } else {
