@@ -141,10 +141,15 @@ float2 apply_curved_display_uv(float2 uv, float curved)
         return uv;
     float c = clamp(curved, 0.0, 1.5);
     float2 ndc = uv * 2.0 - 1.0;
-    float x2 = ndc.x * ndc.x;
-    float y2 = ndc.y * ndc.y;
-    float sx = 1.0 - c * (0.044 * x2 + 0.015 * y2);
-    float sy = 1.0 - c * (0.074 * x2 + 0.012 * y2);
+
+    // 与 glass_backdrop.hlsl 完全一致的 2.5D 瀑布屏边缘弧面卷折映射
+    float ex = saturate((abs(ndc.x) - 0.66) / 0.34);
+    float ey = saturate((abs(ndc.y) - 0.78) / 0.22);
+    float wx = pow(ex, 2.75);
+    float wy = pow(ey, 2.75);
+
+    float sx = (1.0 - 0.165 * c) + c * (0.135 * wx + 0.030 * wy);
+    float sy = (1.0 - 0.155 * c) + c * (0.095 * wx + 0.060 * wy);
     return saturate(float2(ndc.x * sx, ndc.y * sy) * 0.5 + 0.5);
 }
 

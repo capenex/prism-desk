@@ -265,17 +265,23 @@ float2 apply_curved_display_uv(float2 uv, float curved)
         return uv;
     float c = clamp(curved, 0.0, 1.5);
     float2 ndc = uv * 2.0 - 1.0;
-    float x2 = ndc.x * ndc.x;
-    float y2 = ndc.y * ndc.y;
-    // 1800R 柱面为主 + 轻微垂直弧度的克制曲面屏光学曲率（严格内缩防越界露黑边）
-    float sx = 1.0 - c * (0.044 * x2 + 0.015 * y2);
-    float sy = 1.0 - c * (0.074 * x2 + 0.012 * y2);
+
+    // 中心 ~68% 保持干净平直无畸变；外缘左右 ~16% / 上下 ~10% 呈 2.5D 瀑布屏陡峭弧面卷折与透视压缩
+    float ex = saturate((abs(ndc.x) - 0.66) / 0.34);
+    float ey = saturate((abs(ndc.y) - 0.78) / 0.22);
+    float wx = pow(ex, 2.75);
+    float wy = pow(ey, 2.75);
+
+    // 中心预留采样余量，弧面折弯区采样速率陡增（网格与极光顺弧面自然弯折收紧，严防越界露黑边）
+    float sx = (1.0 - 0.165 * c) + c * (0.135 * wx + 0.030 * wy);
+    float sy = (1.0 - 0.155 * c) + c * (0.095 * wx + 0.060 * wy);
     return saturate(float2(ndc.x * sx, ndc.y * sy) * 0.5 + 0.5);
 }
 
 float3 apply_curved_reflective_glass(float3 col, float2 uv, float2 p, float d_win, float curved)
 {
     float c = clamp(curved, 0.0, 1.5);
+    float c_sat = saturate(c);
     float2 ndc = uv * 2.0 - 1.0;
     float aspect = clamp(extra_params.y, 0.5, 3.0);
 
@@ -283,69 +289,95 @@ float3 apply_curved_reflective_glass(float3 col, float2 uv, float2 p, float d_wi
     float base_lum = dot(base_avg, float3(0.2126, 0.7152, 0.0722));
     float is_light = smoothstep(0.14, 0.36, base_lum);
 
-    // 1800R 曲面玻璃解析 3D 法线（微弧包裹面向观察者）
-    float3 N = normalize(float3(-ndc.x * (0.58 * c), -ndc.y * (0.20 * c), 1.0));
+    // 与 apply_curved_display_uv 同源的 2.5D 瀑布屏凸面玻璃几何与解析 3D 法线
+    float ex = saturate((abs(ndc.x) - 0.66) / 0.34);
+    float ey = saturate((abs(ndc.y) - 0.78) / 0.22);
+    float wx = pow(ex, 2.75);
+    float wy = pow(ey, 2.75);
 
-    // 1. 浅色表层微冷光学玻璃密度 + 曲面两侧光学景深压暗（不发灰、有通透玻璃厚度层次）
-    float3 light_body_tint = lerp(float3(1.0, 1.0, 1.0), float3(0.955, 0.972, 0.996), c * 0.55);
-    col *= lerp(float3(1.0, 1.0, 1.0), light_body_tint, is_light);
+    float slope_x = sign(ndc.x) * (0.055 + 1.52 * pow(ex, 1.80)) * c;
+    float slope_y = sign(ndc.y) * (0.038 + 0.96 * pow(ey, 1.80)) * c;
+    float3 N = normalize(float3(slope_x, slope_y, 1.0));
+    float ndotv = N.z; // 物理视线余弦 dot(N, V)：中央 ~1.0，弧面最外缘 ~0.53
 
-    float side_w = smoothstep(0.38, 1.0, abs(ndc.x));
-    float vert_w = smoothstep(0.58, 1.0, abs(ndc.y));
-    float vig = saturate(side_w * side_w * 0.84 + vert_w * vert_w * 0.28);
-    float3 dark_vig_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.56, 0.62, 0.72), vig * c);
-    float3 light_vig_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.81, 0.87, 0.96), vig * c);
-    col *= lerp(dark_vig_mul, light_vig_mul, is_light);
+    // 1. 物理弧面背光景深压暗（边缘随弧面向后自然沉暗，深邃黑曜石 / 清透冰蓝层次，杜绝灰白泛光）
+    float roll_factor = saturate(1.0 - ndotv);
+    float dark_roll = pow(ndotv, lerp(1.0, 2.65, c_sat));
+    float3 dark_shade = lerp(float3(0.83, 0.91, 1.0), float3(1.0, 1.0, 1.0), ndotv) * dark_roll;
+    float3 light_shade = lerp(float3(1.0, 1.0, 1.0), float3(0.65, 0.76, 0.92), saturate(roll_factor * 1.85) * c_sat);
+    col *= lerp(dark_shade, light_shade, is_light);
 
-    // 2. 沿 1800R 曲面自然弯曲的斜向环境窗玻璃反光带（Pro Display 质感，杜绝左上角发白发雾）
-    float curve_bend = ndc.x * ndc.x * 0.18 * c;
-    float diag = ndc.x * 0.60 + ndc.y * 0.78 - curve_bend;
-    // 主反光带：上沿清晰利落、下沿如丝绸柔渐隐，呈优雅曲面弧线掠过屏幕
-    float primary_onset = smoothstep(-0.58, -0.20, diag);
-    float primary_tail = exp(-pow(max(diag + 0.20, 0.0) / 0.34, 2.0));
-    float sheen_main = primary_onset * primary_tail;
-    // 次级细长玻璃折光带：平行微弱环境窗高光丝带
-    float sheen_ribbon = exp(-pow((diag - 0.38) / 0.09, 2.0));
-    float upper_bias = 0.52 + 0.48 * smoothstep(0.95, -0.85, ndc.y);
-    float studio_glaze = (sheen_main * 0.82 + sheen_ribbon * 0.46) * upper_bias * c;
+    // 2. 极克制、锐利顺滑的抛光玻璃釉面斜向微反光（窄光带低透明，遇弧边顺曲率折弯，绝不泛白起雾）
+    float curve_hook = (wx * 0.28 - wy * 0.08 + ndc.x * ndc.x * 0.04) * c;
+    float diag = ndc.x * 0.56 + ndc.y * 0.83 - curve_hook;
+    float glaze_core = exp(-pow((diag + 0.18) / 0.082, 2.0));
+    float glaze_sub = exp(-pow((diag - 0.24) / 0.036, 2.0)) * 0.45;
+    float glaze_env = smoothstep(0.65, -0.65, ndc.y) * (1.0 - roll_factor * 0.82);
+    float glaze_energy = (glaze_core + glaze_sub) * glaze_env * c;
+    float3 glaze_tint = lerp(float3(0.74, 0.89, 1.00), float3(1.00, 1.00, 1.00), is_light);
+    col = screen_blend(col, glaze_tint, glaze_energy * lerp(0.020, 0.090, is_light));
 
-    // 曲面左右两侧弧面微反光柱（真实柱面玻璃在曲率最大侧翼捕获环境柔光）
-    float flank_catch = exp(-pow((abs(ndc.x) - 0.905) / 0.062, 2.0))
-                      * (0.45 + 0.55 * saturate(1.0 - ndc.y * ndc.y * 0.65)) * c;
-    float fresnel_grazing = pow(saturate((1.0 - N.z) / 0.15), 2.1) * c;
-
-    float3 glaze_tint = lerp(float3(0.76, 0.90, 1.00), float3(1.00, 1.00, 1.00), is_light);
-    float glaze_amt = studio_glaze * lerp(0.072, 0.24, is_light)
-                    + flank_catch * lerp(0.056, 0.15, is_light)
-                    + fresnel_grazing * lerp(0.032, 0.065, is_light);
-    col = screen_blend(col, glaze_tint, glaze_amt);
-
-    // 3. 鼠标随动曲面微反光（Cursor Specular Glint，沿 3D 曲面法线平滑漫游）
+    // 3. 鼠标随动 3D 曲面追光（紧凑小面积高光，沿真实 2.5D 法线移动，不泛白雾）
     if (curved_params.z > 0.5)
     {
         float2 cur_ndc = curved_params.xy * 2.0 - 1.0;
         float2 to_cur = (cur_ndc - ndc) * float2(aspect, 1.0);
         float dist2 = dot(to_cur, to_cur);
-        float3 L_cur = normalize(float3(to_cur.x, to_cur.y, 0.85));
+        float3 L_cur = normalize(float3(to_cur.x, to_cur.y, 0.72));
         float3 H_cur = normalize(L_cur + float3(0.0, 0.0, 1.0));
         float ndh = saturate(dot(N, H_cur));
-        float spec_soft = pow(ndh, 12.0) * exp(-dist2 * 1.15);
-        float spec_core = pow(ndh, 44.0) * exp(-dist2 * 1.90);
-        float spec_sum = (spec_soft * 0.055 + spec_core * 0.082) * c;
-        float3 spec_col = lerp(float3(0.74, 0.91, 1.00), float3(1.00, 1.00, 0.99), is_light);
-        col = screen_blend(col, spec_col, spec_sum * lerp(1.0, 1.85, is_light));
+        float spec_soft = pow(ndh, 24.0) * exp(-dist2 * 3.6);
+        float spec_core = pow(ndh, 76.0) * exp(-dist2 * 6.5);
+        float spec_sum = (spec_soft * 0.015 + spec_core * 0.024) * c;
+        float3 spec_col = lerp(float3(0.70, 0.90, 1.00), float3(1.00, 1.00, 0.99), is_light);
+        col = screen_blend(col, spec_col, spec_sum * lerp(1.0, 3.2, is_light));
     }
 
-    // 4. 曲面玻璃极细 1.5~2px 菲涅尔内反光边 + 3px 玻璃厚度微暗沟
+    // 4. 弧肩外侧真实跌落景深 + 最外缘 ~1.5px 暗色玻璃厚度切边 + 刀锋级弧肩反光丝线（宽 2~4px，非对称自然渐隐）
     float inner_d = (window_corner_radius > 0.5)
         ? max(-d_win, 0.0)
         : min(min(p.x, viewport_size.x - p.x), min(p.y, viewport_size.y - p.y));
-    float rim_line = exp(-pow(max(inner_d - 1.1, 0.0) / 1.35, 2.0));
-    float rim_dir = 0.44 + 0.56 * saturate(-ndc.y * 0.46 + abs(ndc.x) * 0.60);
-    float inner_groove = exp(-pow((inner_d - 3.2) / 1.3, 2.0)) * (0.35 + 0.65 * abs(ndc.x)) * c;
-    col *= (1.0 - inner_groove * lerp(0.06, 0.095, is_light));
-    float3 rim_col = lerp(float3(0.74, 0.90, 1.00), float3(1.00, 1.00, 1.00), is_light);
-    col = screen_blend(col, rim_col, rim_line * rim_dir * c * lerp(0.34, 0.58, is_light));
+
+    float shoulder_pos = clamp(min(viewport_size.x, viewport_size.y) * 0.0145, 9.0, 14.0);
+    // 弧肩外侧（距边缘 0..13px）顺曲面陡落形成的柔和深层阴影，凸显 2.5D 弧面立体隆起感
+    float outer_drop = smoothstep(shoulder_pos + 2.0, 1.5, inner_d);
+    float3 dark_drop_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.76, 0.82, 0.90), outer_drop * outer_drop * c_sat);
+    float3 light_drop_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.84, 0.89, 0.96), outer_drop * outer_drop * c_sat);
+    col *= lerp(dark_drop_mul, light_drop_mul, is_light);
+
+    // 最外缘 ~1.5px 暗色玻璃厚度切边（物理全内反射暗边，彻底取代发白外框）
+    float edge_cut = saturate(1.0 - inner_d / 1.9);
+    float edge_cut2 = edge_cut * edge_cut;
+    float3 dark_cut_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.22, 0.28, 0.38), edge_cut2 * c_sat);
+    float3 light_cut_mul = lerp(float3(1.0, 1.0, 1.0), float3(0.52, 0.64, 0.80), edge_cut2 * c_sat);
+    col *= lerp(dark_cut_mul, light_cut_mul, is_light);
+
+    // 刀锋级弧肩高光丝线：精准落于曲面转折弧肩，线宽 ~2.5~3.5px，由真实 3D 法线与棚拍主/辅光非对称驱动
+    float sd = inner_d - shoulder_pos;
+    float shoulder_razor = exp(-pow(sd / 1.20, 2.0)) * 0.86
+                         + exp(-pow(sd / 2.35, 2.0)) * 0.14;
+
+    float3 H_left  = normalize(normalize(float3(-0.92, -0.24, 0.30)) + float3(0.0, 0.0, 1.0));
+    float3 H_right = normalize(normalize(float3( 0.92, -0.10, 0.37)) + float3(0.0, 0.0, 1.0));
+    float3 H_top   = normalize(normalize(float3(-0.20, -0.86, 0.47)) + float3(0.0, 0.0, 1.0));
+    float spec_l = pow(saturate(dot(N, H_left)),  10.0) * smoothstep(0.02, -0.18, ndc.x);
+    float spec_r = pow(saturate(dot(N, H_right)), 11.0) * smoothstep(-0.02, 0.18, ndc.x) * 0.74;
+    float spec_t = pow(saturate(dot(N, H_top)),   10.0) * smoothstep(0.02, -0.18, ndc.y) * 0.56;
+
+    // 沿左右弧边与顶弧自然渐隐，绝不形成生硬的封闭内描边框
+    float left_taper  = exp(-pow((ndc.y + 0.22) / 0.54, 2.0));
+    float right_taper = exp(-pow((ndc.y - 0.08) / 0.52, 2.0));
+    float top_taper   = exp(-pow((ndc.x + 0.18) / 0.52, 2.0));
+    float side_band   = smoothstep(0.74, 0.95, abs(ndc.x));
+    float top_band    = smoothstep(0.80, 0.96, -ndc.y);
+    float shoulder_vis = saturate(
+        side_band * (spec_l * left_taper + spec_r * right_taper) * 1.65
+      + top_band * spec_t * top_taper * 1.25
+    );
+
+    float3 shoulder_col = lerp(float3(0.78, 0.93, 1.00), float3(1.00, 1.00, 1.00), is_light);
+    float shoulder_amt = shoulder_razor * shoulder_vis * c * lerp(0.24, 0.72, is_light);
+    col = screen_blend(col, shoulder_col, shoulder_amt);
 
     return saturate(col);
 }
