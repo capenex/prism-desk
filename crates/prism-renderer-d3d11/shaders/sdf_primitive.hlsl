@@ -19,6 +19,7 @@ cbuffer SceneGlobals : register(b0)
     float4 click_pulse_params; // xy = origin px, z = progress (0..1), w = strength
     float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
     float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
+    float4 fluid_params;       // x = fluid_time_secs, y = fluid_intensity (0..2), z = live_capture (1/0), w = reserved
 };
 
 Texture2D<float4> g_blurred_backdrop : register(t0);
@@ -119,6 +120,40 @@ float3 apply_optical_grade(float3 lin_rgb, float sat_boost, float contrast_boost
     float lum = dot(s, float3(0.2126, 0.7152, 0.0722));
     s = saturate(lerp(lum.xxx, s, sat_boost));
     return srgb_to_linear3(s);
+}
+
+// 3-harmonic traveling capillary wave field: xy = surface slope, z = height (-1..1)
+float3 eval_fluid_wave(float2 p, float t)
+{
+    float ph1 = dot(p, float2(0.031, 0.020)) - t * 2.15;
+    float ph2 = dot(p, float2(-0.023, 0.035)) + t * 1.65;
+    float ph3 = dot(p, float2(0.015, -0.028)) - t * 1.32;
+    float h = sin(ph1) * 0.45 + sin(ph2) * 0.35 + cos(ph3) * 0.25;
+    float2 g = float2(0.031, 0.020) * cos(ph1) * 0.45
+             + float2(-0.023, 0.035) * cos(ph2) * 0.35
+             - float2(0.015, -0.028) * sin(ph3) * 0.25;
+    return float3(g * 28.0, h);
+}
+
+float4 sample_sharp_linear(float2 uv, bool live_cap)
+{
+    float4 s = g_sharp_backdrop.SampleLevel(g_linear_sampler, uv, 0.0);
+    if (!live_cap)
+        return s;
+    float a = saturate(s.a);
+    float3 straight = (a > 0.001) ? saturate(s.rgb / a) : float3(0.0, 0.0, 0.0);
+    return float4(srgb_to_linear3(straight), a);
+}
+
+float3 sample_live_soft(float2 uv, float2 inv_vp)
+{
+    float2 o = inv_vp * 1.55;
+    float3 c = sample_sharp_linear(uv, true).rgb * 0.40;
+    c += sample_sharp_linear(saturate(uv + float2( o.x,  o.y)), true).rgb * 0.15;
+    c += sample_sharp_linear(saturate(uv + float2(-o.x,  o.y)), true).rgb * 0.15;
+    c += sample_sharp_linear(saturate(uv + float2( o.x, -o.y)), true).rgb * 0.15;
+    c += sample_sharp_linear(saturate(uv + float2(-o.x, -o.y)), true).rgb * 0.15;
+    return c;
 }
 
 float4 finalize_output(float4 pm_linear)
@@ -229,22 +264,36 @@ float4 ps_main(PSInput input) : SV_TARGET
         float2 half_size = max(0.5 * (input.rect_ltrb.zw - input.rect_ltrb.xy), float2(0.0, 0.0));
         float d = sd_rounded_box(p - center, half_size, input.radii);
 
+        float fluid_t = fluid_params.x;
+        float flow_int = clamp(fluid_params.y, 0.0, 2.0);
+        bool live_cap = (fluid_params.z > 0.5);
+        float cursor_prox = (cursor_params.z > 0.5)
+            ? exp(-dot(p - cursor_params.xy, p - cursor_params.xy) / (2.0 * 115.0 * 115.0))
+            : 0.0;
+        float local_flow = (is_liquid && liquid_lens > 0.005) ? (flow_int * (1.0 + cursor_prox * 0.55)) : 0.0;
+        float3 fluid_wave = (local_flow > 0.001) ? eval_fluid_wave(p, fluid_t) : float3(0.0, 0.0, 0.0);
+
+        // Surface-tension organic contour breathing (smooth spatial wave <= 0.80px, AA-safe, zero flat-edge pinch)
+        if (local_flow > 0.001)
+        {
+            float e_wave = sin(p.x * 0.022 + p.y * 0.015 - fluid_t * 2.10) * 0.55
+                         + cos(p.x * 0.014 - p.y * 0.024 + fluid_t * 1.65) * 0.45;
+            d += clamp(e_wave * 0.52 * min(local_flow, 1.5) * liquid_lens, -0.80, 0.80);
+        }
+
         // Soft Gaussian-like analytical drop shadow (Linear Premultiplied)
         float shadow_blur = input.params.y;
         if (shadow_blur > 0.25 && input.shadow_color.a > 0.001)
         {
             float2 shadow_p = p - float2(center.x, center.y + input.params.z);
             float d_shadow = sd_rounded_box(shadow_p, half_size, input.radii);
-            // Smooth Gaussian bell falloff outside & around edge
             float sigma = max(shadow_blur * 0.55, 0.5);
             float s = max(d_shadow, 0.0) / sigma;
             float shadow_cov = exp(-0.55 * s * s) * saturate(1.0 - max(d_shadow, 0.0) / (shadow_blur * 2.2));
-            // Suppress shadow inside opaque fill to avoid darkening semi-transparent interiors
-            float outside_shape = saturate(0.5 + d);
-            out_pm = input.shadow_color * (shadow_cov * outside_shape);
+            out_pm = input.shadow_color * (shadow_cov * saturate(0.5 + d));
         }
 
-        // Fill + Frosted Glass Backdrop + Crisp 1px Inner Border + Directional Specular Glass Rim
+        // Fill + Frosted/Liquid Glass + Capillary Ripple + Flowing Iridescent Specular Rim
         float shape_cov = saturate(0.5 - d);
         if (shape_cov > 0.0005)
         {
@@ -252,61 +301,96 @@ float4 ps_main(PSInput input) : SV_TARGET
             float4 fill_pm = lerp(input.fill_top, input.fill_bottom, grad_y);
             float4 body_pm = fill_pm;
 
-            // Real-time optical parameters from SceneGlobals (0 extra DrawCalls)
             bool opt_unset = (optical_params.x <= 0.001 && optical_params.y <= 0.001 && optical_params.z <= 0.001);
             float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
             float refract_scale = opt_unset ? 1.0 : clamp(optical_params.y, 0.0, 2.0);
             float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
 
-            // Hardware Frosted / Liquid Glass Backdrop + Convex Lens Refraction & Chromatic Dispersion (Linear RGB)
             float glass_strength = saturate(input.glass_params.x);
             float dist_in = max(-d, 0.0);
             float2 liquid_grad = float2(0.0, -1.0);
             bool have_liquid_grad = false;
-            float liquid_backdrop_lum = 0.0;
+            float2 ripple_refract = float2(0.0, 0.0);
+            float2 ripple_disp = float2(0.0, 0.0);
+            float ripple_crest = 0.0;
+
+            // Capillary radial refraction shockwave coupled to ClickPulseSpec
+            if (is_liquid && liquid_lens > 0.005 && click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+            {
+                float2 po = click_pulse_params.xy;
+                bool hit_l = po.x >= (input.rect_ltrb.x - 14.0) && po.x <= (input.rect_ltrb.z + 14.0)
+                          && po.y >= (input.rect_ltrb.y - 14.0) && po.y <= (input.rect_ltrb.w + 14.0);
+                if (hit_l)
+                {
+                    float prog = saturate(click_pulse_params.z);
+                    float inv_p = 1.0 - prog;
+                    float ease_out = 1.0 - inv_p * inv_p * inv_p;
+                    float ring_r = lerp(5.0, max(length(half_size) * 1.55, 22.0), ease_out);
+                    float2 delta_o = p - po;
+                    float dist_o = length(delta_o);
+                    float2 dir_o = (dist_o > 0.001) ? (delta_o / dist_o) : float2(0.0, 0.0);
+                    float band_w = max(lerp(9.0, 18.0, ease_out), 8.0);
+                    float dr = (dist_o - ring_r) / band_w;
+                    float env = exp(-dr * dr * 1.65) * inv_p * inv_p * click_pulse_params.w;
+                    float slope = -sin(clamp(dr, -1.5, 1.5) * 3.14159) * env;
+                    ripple_refract = dir_o * (slope * 26.0 * liquid_lens * refract_scale);
+                    ripple_disp = dir_o * (abs(slope) * 6.2 * liquid_lens * refract_scale);
+                    ripple_crest = saturate(exp(-dr * dr * 5.5) * inv_p * click_pulse_params.w * 1.25);
+                }
+            }
 
             if (glass_strength > 0.005)
             {
-                float2 vp_safe = max(viewport_size, float2(1.0, 1.0));
-                float2 inv_vp = 1.0 / vp_safe;
+                float2 inv_vp = 1.0 / max(viewport_size, float2(1.0, 1.0));
                 float2 screen_uv = p * inv_vp;
                 float4 blur_sample;
 
                 if (is_liquid && liquid_lens > 0.005)
                 {
                     float min_half = max(min(half_size.x, half_size.y), 1.0);
-                    float rim_w = clamp(min_half * 0.64, 9.0, 22.0);
+                    float rim_w = clamp(min_half * 0.64, 9.0, live_cap ? 26.0 : 22.0);
                     float u = saturate(1.0 - dist_in / rim_w);
                     liquid_grad = sd_rounded_box_normal(p - center, half_size, input.radii);
                     have_liquid_grad = true;
 
-                    // Convex droplet lens: steep curved meniscus refraction at edge + gentle interior magnification
-                    float edge_refract_px = pow(u, 1.90) * clamp(min_half * 0.52, 8.0, 18.0) * liquid_lens * refract_scale;
-                    float2 rel_norm = (p - center) / max(half_size, float2(1.0, 1.0));
-                    float dome_pull_px = (1.0 - u) * 2.8 * liquid_lens * refract_scale;
-                    float2 refr_px = liquid_grad * edge_refract_px + rel_norm * dome_pull_px;
+                    float edge_px = pow(u, 1.85) * clamp(min_half * (live_cap ? 0.50 : 0.52), 9.0, live_cap ? 21.0 : 18.0) * liquid_lens * refract_scale;
+                    float2 rel = p - center;
+                    float2 dome_pull = live_cap
+                        ? clamp(rel * (0.135 * (1.0 - u * 0.42)), -min_half * 0.26, min_half * 0.26) * liquid_lens * min(refract_scale, 1.6)
+                        : (rel / max(half_size, float2(1.0, 1.0))) * ((1.0 - u) * 3.0 * liquid_lens * refract_scale);
+                    float2 fluid_px = fluid_wave.xy * (5.4 * local_flow * liquid_lens * refract_scale) * (0.55 + 0.45 * u);
+                    float2 refr_px = liquid_grad * edge_px + dome_pull + fluid_px + ripple_refract;
                     float2 base_uv = saturate(screen_uv - refr_px * inv_vp);
 
-                    // Prismatic chromatic dispersion concentrated on curved glass bevel (n_B > n_G > n_R)
-                    float disp_px = pow(u, 2.30) * 3.6 * liquid_lens * refract_scale;
-                    float2 disp_uv = liquid_grad * (disp_px * inv_vp);
+                    float disp_px = (pow(u, 2.25) * (live_cap ? 4.2 : 3.7) + abs(fluid_wave.z) * 0.95 * local_flow) * liquid_lens * refract_scale;
+                    float2 disp_uv = liquid_grad * (disp_px * inv_vp) + ripple_disp * inv_vp;
 
-                    float4 sh_g = g_sharp_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
-                    float  sh_r = g_sharp_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).r;
-                    float  sh_b = g_sharp_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).b;
+                    float4 sh_g = sample_sharp_linear(base_uv, live_cap);
+                    float  sh_r = sample_sharp_linear(saturate(base_uv + disp_uv), live_cap).r;
+                    float  sh_b = sample_sharp_linear(saturate(base_uv - disp_uv), live_cap).b;
 
-                    float4 bl_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
-                    float  bl_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).r;
-                    float  bl_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).b;
+                    float3 mixed_rgb;
+                    float sample_a = sh_g.a;
+                    if (live_cap)
+                    {
+                        float3 soft_rgb = sample_live_soft(base_uv, inv_vp);
+                        float frost_mix = lerp(0.06, 0.0, smoothstep(0.06, 0.65, u));
+                        mixed_rgb = lerp(float3(sh_r, sh_g.g, sh_b), soft_rgb, frost_mix);
+                    }
+                    else
+                    {
+                        float4 bl_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
+                        float  bl_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).r;
+                        float  bl_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).b;
+                        float frost_mix = lerp(0.24, 0.02, smoothstep(0.08, 0.84, u));
+                        mixed_rgb = lerp(float3(sh_r, sh_g.g, sh_b), float3(bl_r, bl_g.g, bl_b), frost_mix);
+                        sample_a = max(sample_a, bl_g.a);
+                    }
 
-                    // Crystal-clear optical bevel (razor-sharp refracted lines) + gently softened luminous interior
-                    float frost_mix = lerp(0.26, 0.03, smoothstep(0.08, 0.84, u));
-                    float3 mixed_rgb = lerp(float3(sh_r, sh_g.g, sh_b), float3(bl_r, bl_g.g, bl_b), frost_mix);
-
-                    // Subtle internal meniscus caustic brightness + optical vibrancy
-                    float caustic = pow(u, 2.8) * (1.0 - pow(u, 12.0)) * 0.14 * liquid_lens * refract_scale;
-                    mixed_rgb = saturate(mixed_rgb * (1.0 + caustic) + caustic * 0.06);
-                    blur_sample = float4(mixed_rgb, max(sh_g.a, bl_g.a));
+                    float caustic = pow(u, 2.8) * (1.0 - pow(u, 12.0)) * 0.14 * liquid_lens * refract_scale
+                                  + pow(saturate(fluid_wave.z * 0.5 + 0.5), 3.8) * 0.095 * min(local_flow, 1.5) * liquid_lens;
+                    mixed_rgb = saturate(mixed_rgb * (1.0 + caustic) + caustic * 0.055);
+                    blur_sample = float4(mixed_rgb, sample_a);
                 }
                 else
                 {
@@ -318,7 +402,6 @@ float4 ps_main(PSInput input) : SV_TARGET
                         float refract_px = (bevel * bevel) * 4.2 * glass_strength * refract_scale;
                         float2 base_uv = saturate(screen_uv - grad * (refract_px * inv_vp));
                         float2 disp_uv = grad * (0.9 * bevel * glass_strength * refract_scale * inv_vp);
-
                         float4 s_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
                         float  s_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).r;
                         float  s_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).b;
@@ -334,27 +417,24 @@ float4 ps_main(PSInput input) : SV_TARGET
                 if (eff_glass > 0.001)
                 {
                     float eff_sat = is_liquid
-                        ? min(sat_boost * 1.12, 1.92)
+                        ? min(sat_boost * (live_cap ? 1.06 : 1.12), 1.92)
                         : ((fill_pm.a > 0.01) ? min(sat_boost * 1.05, 1.90) : sat_boost);
-                    float3 backdrop_rgb = apply_optical_grade(blur_sample.rgb, eff_sat, contrast_boost);
-                    liquid_backdrop_lum = dot(backdrop_rgb, float3(0.2126, 0.7152, 0.0722));
+                    float3 backdrop_rgb = apply_optical_grade(blur_sample.rgb, eff_sat, live_cap ? 1.02 : contrast_boost);
                     float3 frosted_rgb = backdrop_rgb;
                     if (!is_liquid)
                     {
-                        float grain_strength = saturate(input.glass_params.z);
                         float n = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
-                        float grain_amp = grain_strength * lerp(0.011, 0.006, saturate(fill_pm.a));
+                        float grain_amp = saturate(input.glass_params.z) * lerp(0.011, 0.006, saturate(fill_pm.a));
                         frosted_rgb = saturate(backdrop_rgb + n * grain_amp);
                     }
                     else
                     {
-                        // Light-background refractive edge groove so clear liquid pills stay crisply sculpted on bright surfaces
-                        float bright_bg = smoothstep(0.42, 0.78, liquid_backdrop_lum);
+                        float bg_lum = dot(backdrop_rgb, float3(0.2126, 0.7152, 0.0722));
+                        float bright_bg = smoothstep(0.42, 0.78, bg_lum);
                         float edge_groove = saturate(1.0 - dist_in / 3.2) * (1.0 - saturate(1.0 - dist_in / 1.1));
                         frosted_rgb = saturate(frosted_rgb * (1.0 - bright_bg * edge_groove * 0.16 * liquid_lens));
                     }
                     float4 glass_pm = float4(frosted_rgb * eff_glass, eff_glass);
-                    // Linear Premultiplied Source-Over: pure tint over frosted/liquid backdrop
                     body_pm = fill_pm + glass_pm * (1.0 - fill_pm.a);
                 }
             }
@@ -362,78 +442,69 @@ float4 ps_main(PSInput input) : SV_TARGET
             float border_w = input.params.x;
             if (border_w > 0.05 && input.border_color.a > 0.001)
             {
-                // Crisp 1px hairline inner border without forced outer glare
                 float border_mix = saturate(0.5 + (d + border_w));
                 float4 b = input.border_color;
-                float4 over_body = b + body_pm * (1.0 - b.a);
-                body_pm = lerp(body_pm, over_body, border_mix);
+                body_pm = lerp(body_pm, b + body_pm * (1.0 - b.a), border_mix);
             }
 
-            // Dual-surface specular glass rim:
-            // - Liquid glass mode: dual-angle Fresnel specular ring (top-left key + bottom-right bounce + curved inner meniscus + subtle dome sheen)
-            // - Standard frosted glass mode: crisp 1.25px top lip + soft 1.5px bottom bounce (100% backward compatible)
+            // Dual-surface specular glass rim + flowing iridescent caustic tint
             float specular_rim = saturate(input.glass_params.y) * refract_scale;
+            float3 irid_col = float3(1.0, 1.0, 1.0);
             if (specular_rim > 0.005)
             {
                 if (is_liquid && liquid_lens > 0.005)
                 {
-                    float2 grad = have_liquid_grad
-                        ? liquid_grad
-                        : sd_rounded_box_normal(p - center, half_size, input.radii);
+                    float2 grad = have_liquid_grad ? liquid_grad : sd_rounded_box_normal(p - center, half_size, input.radii);
+                    float2 spec_grad = normalize(grad + fluid_wave.xy * (0.36 * local_flow) + ripple_refract * 0.045);
 
-                    float2 key_dir = normalize(float2(-0.56, -0.83));
-                    float2 bounce_dir = normalize(float2(0.56, 0.83));
-                    float k1 = pow(saturate(dot(grad, key_dir) * 0.96 + 0.14), 2.4);
-                    float k2 = pow(saturate(dot(grad, bounce_dir) * 0.94 + 0.10), 2.6);
+                    float k1 = pow(saturate(dot(spec_grad, normalize(float2(-0.56, -0.83))) * 0.96 + 0.14), 2.4);
+                    float k2 = pow(saturate(dot(spec_grad, normalize(float2(0.56, 0.83))) * 0.94 + 0.10), 2.6);
 
-                    float outer_lip = saturate(1.0 - dist_in / 2.25);
+                    float outer_lip = saturate(1.0 - dist_in / 2.35);
                     outer_lip *= outer_lip;
-                    float inner_meniscus = pow(saturate(1.0 - dist_in / 7.2), 2.4);
+                    float inner_meniscus = pow(saturate(1.0 - dist_in / 7.5), 2.4);
 
                     float y_frac = saturate((p.y - input.rect_ltrb.y) / max(half_size.y * 2.0, 1.0));
-                    float dome_glaze = pow(saturate(1.0 - y_frac * 2.3), 2.3) * (1.0 - outer_lip * 0.45) * 0.10;
+                    float dome_glaze = pow(saturate(1.0 - y_frac * 2.3), 2.3) * (1.0 - outer_lip * 0.45) * 0.11;
 
                     float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                     float rim_gain = lerp(0.84, 1.0, smoothstep(0.18, 0.62, body_lum));
 
-                    // Delicate cool refractive outer contour on bright light backgrounds to anchor the bright specular lip
                     float bright_body = smoothstep(0.42, 0.76, body_lum);
-                    float outer_contour = saturate(1.0 - dist_in / 1.45) * bright_body * 0.20 * liquid_lens;
+                    float outer_contour = saturate(1.0 - dist_in / 1.45) * bright_body * 0.22 * liquid_lens;
                     if (outer_contour > 0.001)
                     {
                         float4 dark_edge = float4(float3(0.03, 0.08, 0.18) * outer_contour, outer_contour);
                         body_pm = dark_edge + body_pm * (1.0 - dark_edge.a);
                     }
 
-                    float rim_energy = (k1 * 1.02 + k2 * 0.64 + 0.10) * outer_lip
-                                     + (k1 * 0.26 + k2 * 0.16) * inner_meniscus
+                    // Restrained flowing thin-film pearl iridescence along liquid meniscus
+                    float irid_phase = atan2(spec_grad.y, spec_grad.x) * 1.5 - fluid_t * 1.25 + fluid_wave.z * 0.75;
+                    irid_col = 0.83 + 0.17 * cos(irid_phase + float3(0.0, 2.094, 4.188));
+                    float irid_mix = (local_flow > 0.001 || ripple_crest > 0.005)
+                        ? saturate(0.24 + 0.34 * min(local_flow, 1.5) + ripple_crest * 0.38) * liquid_lens
+                        : 0.0;
+                    float3 spec_rgb = lerp(float3(1.0, 1.0, 1.0), irid_col, irid_mix);
+
+                    float rim_energy = (k1 * 1.04 + k2 * 0.66 + 0.10) * outer_lip
+                                     + (k1 * 0.28 + k2 * 0.18) * inner_meniscus
                                      + dome_glaze;
                     float spec_alpha = saturate(rim_energy * specular_rim * rim_gain);
                     if (spec_alpha > 0.001)
                     {
-                        float4 spec_pm = float4(float3(1.0, 1.0, 1.0) * spec_alpha, spec_alpha);
+                        float4 spec_pm = float4(spec_rgb * spec_alpha, spec_alpha);
                         body_pm = spec_pm + body_pm * (1.0 - spec_pm.a);
                     }
                 }
                 else
                 {
-                    float rim_h = 1.25;
-                    float d_shift = sd_rounded_box(
-                        p - float2(center.x, center.y + rim_h),
-                        half_size,
-                        input.radii
-                    );
-                    float up_facing = saturate((d_shift - d) / rim_h);
-                    float top_band = saturate(0.5 + d_shift) * up_facing * up_facing;
+                    float d_top = sd_rounded_box(p - float2(center.x, center.y + 1.25), half_size, input.radii);
+                    float up_f = saturate((d_top - d) / 1.25);
+                    float top_band = saturate(0.5 + d_top) * up_f * up_f;
 
-                    float bot_h = 1.5;
-                    float d_shift_bot = sd_rounded_box(
-                        p - float2(center.x, center.y - bot_h),
-                        half_size,
-                        input.radii
-                    );
-                    float down_facing = saturate((d_shift_bot - d) / bot_h);
-                    float bottom_band = saturate(0.5 + d_shift_bot) * down_facing * down_facing;
+                    float d_bot = sd_rounded_box(p - float2(center.x, center.y - 1.5), half_size, input.radii);
+                    float dn_f = saturate((d_bot - d) / 1.5);
+                    float bottom_band = saturate(0.5 + d_bot) * dn_f * dn_f;
 
                     float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                     float rim_gain = lerp(0.36, 0.82, smoothstep(0.14, 0.58, body_lum));
@@ -446,67 +517,63 @@ float4 ps_main(PSInput input) : SV_TARGET
                 }
             }
 
-            // Mouse-tracking Liquid Glass / Fluent Reveal light edge (0 extra DrawCalls):
-            // Soft interior light pool + focused flowing highlight ribbon along rounded border.
+            // Mouse-tracking Mercury / Fluent Reveal light edge (0 extra DrawCalls)
             float hover_sheen = saturate(input.glass_params.w) * refract_scale;
             if (hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
-                float2 delta_c = p - cursor_params.xy;
+                float2 delta_c = (p - cursor_params.xy) + fluid_wave.xy * (6.5 * local_flow);
                 float dist_sq = dot(delta_c, delta_c);
-                float sheen_r = is_liquid ? 165.0 : 150.0;
+                float sheen_r = is_liquid ? 168.0 : 150.0;
+                float border_r = is_liquid ? 128.0 : 96.0;
                 float radial = exp(-dist_sq / (2.0 * sheen_r * sheen_r));
-                float border_r = is_liquid ? 124.0 : 96.0;
                 float border_radial = exp(-dist_sq / (2.0 * border_r * border_r));
-                float edge_w = is_liquid ? 3.2 : 2.0;
-                float edge_band = saturate(1.0 - dist_in / edge_w);
-                float edge_ribbon = edge_band * edge_band;
+                float edge_band = saturate(1.0 - dist_in / (is_liquid ? 3.4 : 2.0));
                 float top_bias = 1.0 + 0.28 * saturate(1.0 - (p.y - input.rect_ltrb.y) / 6.0);
                 float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                 float lum_t = smoothstep(0.12, 0.60, body_lum);
-                float fill_sheen = radial * hover_sheen * lerp(is_liquid ? 0.10 : 0.065, is_liquid ? 0.24 : 0.18, lum_t);
-                float rim_sheen = border_radial * edge_ribbon * top_bias * hover_sheen * lerp(is_liquid ? 0.46 : 0.32, is_liquid ? 0.74 : 0.54, lum_t);
+                float fill_sheen = radial * hover_sheen * lerp(is_liquid ? 0.11 : 0.065, is_liquid ? 0.26 : 0.18, lum_t);
+                float rim_sheen = border_radial * (edge_band * edge_band) * top_bias * hover_sheen * lerp(is_liquid ? 0.48 : 0.32, is_liquid ? 0.76 : 0.54, lum_t);
                 float sheen_alpha = saturate(fill_sheen + rim_sheen);
                 if (sheen_alpha > 0.001)
                 {
-                    float4 sheen_pm = float4(float3(1.0, 1.0, 1.0) * sheen_alpha, sheen_alpha);
+                    float3 sheen_rgb = is_liquid ? lerp(float3(1.0, 1.0, 1.0), irid_col, 0.25 * min(local_flow, 1.0)) : float3(1.0, 1.0, 1.0);
+                    float4 sheen_pm = float4(sheen_rgb * sheen_alpha, sheen_alpha);
                     body_pm = sheen_pm + body_pm * (1.0 - sheen_pm.a);
                 }
             }
 
-            // Soft 280ms glass click highlight pulse (strictly clipped inside shape_cov, 0 extra DrawCalls)
+            // Click highlight pulse + iridescent capillary shockwave crest ring
             if (click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
             {
                 float2 pulse_origin = click_pulse_params.xy;
                 bool hit_rect =
-                    pulse_origin.x >= (input.rect_ltrb.x - 10.0) &&
-                    pulse_origin.x <= (input.rect_ltrb.z + 10.0) &&
-                    pulse_origin.y >= (input.rect_ltrb.y - 10.0) &&
-                    pulse_origin.y <= (input.rect_ltrb.w + 10.0);
-                bool visible_surface = (body_pm.a > 0.02 || glass_strength > 0.005);
-                if (hit_rect && visible_surface)
+                    pulse_origin.x >= (input.rect_ltrb.x - 12.0) &&
+                    pulse_origin.x <= (input.rect_ltrb.z + 12.0) &&
+                    pulse_origin.y >= (input.rect_ltrb.y - 12.0) &&
+                    pulse_origin.y <= (input.rect_ltrb.w + 12.0);
+                if (hit_rect && (body_pm.a > 0.02 || glass_strength > 0.005))
                 {
                     float prog = saturate(click_pulse_params.z);
                     float inv_p = 1.0 - prog;
                     float ease_out = 1.0 - inv_p * inv_p * inv_p;
-                    float max_r = max(max(half_size.x, half_size.y) * 1.45, 6.0);
-                    float ring_r = lerp(6.0, max_r, ease_out);
+                    float ring_r = lerp(6.0, max(max(half_size.x, half_size.y) * 1.45, 6.0), ease_out);
                     float dist_o = length(p - pulse_origin);
                     float band_w = max(ring_r * 0.34, 14.0);
                     float ring_off = (dist_o - ring_r) / band_w;
                     float ring = exp(-(ring_off * ring_off));
-                    float core_bloom = (1.0 - smoothstep(0.0, ring_r + band_w * 0.5, dist_o)) * 0.32;
+                    float core_bloom = (1.0 - smoothstep(0.0, ring_r + band_w * 0.5, dist_o)) * 0.30;
                     float fade = inv_p * inv_p * click_pulse_params.w;
-                    float pulse_alpha = saturate((ring * 0.78 + core_bloom) * fade);
+                    float pulse_alpha = saturate((ring * 0.72 + core_bloom) * fade + ripple_crest * 0.68);
                     if (pulse_alpha > 0.001)
                     {
-                        float4 pulse_pm = float4(click_pulse_color.rgb * pulse_alpha, pulse_alpha);
+                        float3 p_rgb = is_liquid ? lerp(click_pulse_color.rgb, float3(1.0, 1.0, 1.0) * irid_col, 0.55) : click_pulse_color.rgb;
+                        float4 pulse_pm = float4(p_rgb * pulse_alpha, pulse_alpha);
                         body_pm = pulse_pm + body_pm * (1.0 - pulse_pm.a);
                     }
                 }
             }
 
             float4 shape_pm = body_pm * shape_cov;
-            // Composite shape over shadow in Linear Premultiplied space
             out_pm = shape_pm + out_pm * (1.0 - shape_pm.a);
         }
     }

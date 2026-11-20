@@ -139,6 +139,8 @@ pub trait PrismApplication: 'static {
     fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> { None }
     /// 可选纯 GPU 点击高光脉冲参数（默认 `None` 时稳态 0 开销、0 额外 DrawCall）。
     fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> { None }
+    /// 可选液态玻璃流体动效参数 `(time_secs, flow_intensity)`（默认 `(0.0, 0.0)` 静态零扰动）。
+    fn fluid_params(&self, _ctx: &UiContext) -> (f32, f32) { (0.0, 0.0) }
     /// 按需唤醒硬件 VSync 动效帧：返回 `true` 时直走 DXGI `Present(1, 0)` 锁步推进；返回 `false` 立即 `WaitMessage` 休眠（0.000% 空闲 CPU）。
     fn needs_animation_frame(&self) -> bool { false }
 }
@@ -357,6 +359,9 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
             .map(|pt| pt.to_physical(scale_factor));
         scene.theme_transition = app.theme_transition(&ui_ctx);
         scene.click_pulse = app.click_pulse(&ui_ctx);
+        let (fluid_time, fluid_intensity) = app.fluid_params(&ui_ctx);
+        scene.fluid_time = fluid_time;
+        scene.fluid_intensity = fluid_intensity;
 
         let layout_start = Instant::now();
         let mut artifacts = layout_pipe.evaluate_and_emit(

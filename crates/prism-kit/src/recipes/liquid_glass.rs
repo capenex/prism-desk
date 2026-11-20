@@ -40,6 +40,74 @@ pub enum LiquidGlassPreviewState {
     Pressed,
 }
 
+/// 带果冻弹性过冲的液态玻璃二阶弹簧配置（松手微颤回弹、收敛后精确停泵 0% CPU）
+pub const LIQUID_JELLY_SPRING: SpringConfig = SpringConfig {
+    mass: 1.0,
+    stiffness: 360.0,
+    damping: 18.0,
+    rest_displacement: 0.002,
+    rest_velocity: 0.01,
+};
+
+/// 液态玻璃按压/拖拽形变与弹性过冲参数（100% 零重排合成，不影响 Taffy 布局）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiquidGlassMotion {
+    pub preview_state: LiquidGlassPreviewState,
+    pub visual_offset: (f32, f32),
+    pub visual_scale: f32,
+    pub spring: SpringConfig,
+    pub liquid_lens_override: Option<f32>,
+}
+
+impl Default for LiquidGlassMotion {
+    fn default() -> Self {
+        Self {
+            preview_state: LiquidGlassPreviewState::Auto,
+            visual_offset: (0.0, 0.0),
+            visual_scale: 1.0,
+            spring: SpringConfig::MICRO_HOVER,
+            liquid_lens_override: None,
+        }
+    }
+}
+
+impl LiquidGlassMotion {
+    pub const fn jelly() -> Self {
+        Self {
+            preview_state: LiquidGlassPreviewState::Auto,
+            visual_offset: (0.0, 0.0),
+            visual_scale: 1.0,
+            spring: LIQUID_JELLY_SPRING,
+            liquid_lens_override: None,
+        }
+    }
+
+    pub const fn offset(mut self, dx: f32, dy: f32) -> Self {
+        self.visual_offset = (dx, dy);
+        self
+    }
+
+    pub const fn scale(mut self, scale: f32) -> Self {
+        self.visual_scale = scale;
+        self
+    }
+
+    pub const fn spring(mut self, spring: SpringConfig) -> Self {
+        self.spring = spring;
+        self
+    }
+
+    pub const fn preview(mut self, state: LiquidGlassPreviewState) -> Self {
+        self.preview_state = state;
+        self
+    }
+
+    pub const fn liquid_lens(mut self, lens: f32) -> Self {
+        self.liquid_lens_override = Some(lens);
+        self
+    }
+}
+
 /// `liquid_glass_pill_bar` 单枚分段项描述
 #[derive(Debug, Clone, Copy)]
 pub struct LiquidGlassPillItem<'a> {
@@ -193,6 +261,7 @@ fn evaluate_motion(
     ctx: &mut UiContext,
     id: WidgetId,
     preview_state: LiquidGlassPreviewState,
+    spring: SpringConfig,
 ) -> (f32, f32, bool) {
     match preview_state {
         LiquidGlassPreviewState::Hovered => (1.0, 1.035, false),
@@ -202,16 +271,8 @@ fn evaluate_motion(
             let is_pressed = ctx.is_captured(id) && is_hovered;
             let energy_target = if is_pressed { 1.25 } else if is_hovered { 1.0 } else { 0.0 };
             let scale_target = if is_pressed { 0.96 } else if is_hovered { 1.035 } else { 1.0 };
-            let energy = ctx.spring_value(
-                spring_subkey(id, 0x4C41),
-                energy_target,
-                SpringConfig::MICRO_HOVER,
-            );
-            let scale = ctx.spring_value(
-                spring_subkey(id, 0x4C42),
-                scale_target,
-                SpringConfig::MICRO_HOVER,
-            );
+            let energy = ctx.spring_value(spring_subkey(id, 0x4C41), energy_target, spring);
+            let scale = ctx.spring_value(spring_subkey(id, 0x4C42), scale_target, spring);
             (energy, scale, is_pressed)
         }
     }
@@ -276,9 +337,32 @@ pub fn liquid_glass_button_with_state(
     size: LiquidGlassSize,
     preview_state: LiquidGlassPreviewState,
 ) -> Div {
+    liquid_glass_button_with_motion(
+        ctx, theme, id, action_tag, label, icon, variant, size,
+        LiquidGlassMotion::default().preview(preview_state),
+    )
+}
+
+/// 支持自定义按压/拖拽形变与弹性果冻弹簧的液态玻璃胶囊按钮
+#[allow(clippy::too_many_arguments)]
+pub fn liquid_glass_button_with_motion(
+    ctx: &mut UiContext,
+    theme: &DesignTheme,
+    id: WidgetId,
+    action_tag: u32,
+    label: impl Into<String>,
+    icon: Option<KitIcon>,
+    variant: LiquidGlassVariant,
+    size: LiquidGlassSize,
+    motion: LiquidGlassMotion,
+) -> Div {
     let m = size.metrics();
-    let spec = resolve_style(variant, theme.is_light);
-    let (energy, scale, pressed) = evaluate_motion(ctx, id, preview_state);
+    let mut spec = resolve_style(variant, theme.is_light);
+    if let Some(lens) = motion.liquid_lens_override {
+        spec.liquid_lens = lens.clamp(0.0, 1.0);
+    }
+    let (energy, base_scale, pressed) = evaluate_motion(ctx, id, motion.preview_state, motion.spring);
+    let eff_scale = (base_scale * motion.visual_scale).clamp(0.01, 4.0);
 
     let base = row()
         .height(m.height)
@@ -288,13 +372,78 @@ pub fn liquid_glass_button_with_state(
         .align(Align::Center)
         .justify(Justify::Center)
         .radius(999.0)
+        .visual_offset(motion.visual_offset.0, motion.visual_offset.1)
         .on_click(id, action_tag);
 
-    let mut btn = apply_glass_surface(base, spec, energy, scale, pressed);
+    let mut btn = apply_glass_surface(base, spec, energy, eff_scale, pressed);
     if let Some(ic) = icon {
         btn = btn.child(kit_icon(ic, m.icon_size, spec.text));
     }
     btn.child(Text::new(label).size(m.font_size).medium().color(spec.text))
+}
+
+/// 可自由拖拽的「活体水滴透镜」按钮（超低遮罩清透折射，专供 `PaintLayer::Overlay` 划过文字实时弯曲放大）
+#[allow(clippy::too_many_arguments)]
+pub fn liquid_glass_droplet(
+    ctx: &mut UiContext,
+    theme: &DesignTheme,
+    id: WidgetId,
+    drag_tag: u32,
+    click_tag: Option<u32>,
+    width_px: f32,
+    height_px: f32,
+    label: impl Into<String>,
+    icon: Option<KitIcon>,
+    motion: LiquidGlassMotion,
+) -> Div {
+    let mut spec = if theme.is_light {
+        GlassStyleSpec {
+            fill_top: c(255, 255, 255, 22), fill_bottom: c(232, 246, 255, 8),
+            hover_top: c(255, 255, 255, 38), hover_bottom: c(236, 248, 255, 16),
+            press_top: c(220, 240, 255, 52), press_bottom: c(200, 228, 252, 26),
+            border: c(255, 255, 255, 146), hover_border: c(255, 255, 255, 218),
+            text: c(10, 28, 56, 236), shadow: c(12, 38, 82, 54),
+            glass_strength: 0.99, liquid_lens: 1.0, specular_rim: 1.0, hover_sheen: 1.0,
+        }
+    } else {
+        GlassStyleSpec {
+            fill_top: c(255, 255, 255, 11), fill_bottom: c(210, 234, 255, 4),
+            hover_top: c(255, 255, 255, 20), hover_bottom: c(220, 240, 255, 9),
+            press_top: c(192, 224, 255, 30), press_bottom: c(168, 206, 255, 15),
+            border: c(255, 255, 255, 62), hover_border: c(255, 255, 255, 132),
+            text: c(246, 252, 255, 238), shadow: c(0, 6, 22, 132),
+            glass_strength: 0.99, liquid_lens: 1.0, specular_rim: 1.0, hover_sheen: 1.0,
+        }
+    };
+    if let Some(lens) = motion.liquid_lens_override {
+        spec.liquid_lens = lens.clamp(0.0, 1.0);
+    }
+    let (energy, base_scale, pressed) = evaluate_motion(ctx, id, motion.preview_state, motion.spring);
+    let eff_scale = (base_scale * motion.visual_scale).clamp(0.01, 4.0);
+
+    let mut base = row()
+        .width(width_px.max(48.0))
+        .height(height_px.max(40.0))
+        .padding_xy(16.0, 0.0)
+        .gap(7.0)
+        .flex_shrink(0.0)
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .radius(999.0)
+        .visual_offset(motion.visual_offset.0, motion.visual_offset.1)
+        .on_drag(id, drag_tag);
+    if let Some(act) = click_tag {
+        base = base.on_click(id, act);
+    }
+    let mut btn = apply_glass_surface(base, spec, energy, eff_scale, pressed);
+    let label_str = label.into();
+    if let Some(ic) = icon {
+        btn = btn.child(kit_icon(ic, 15.0, spec.text));
+    }
+    if !label_str.is_empty() {
+        btn = btn.child(Text::new(label_str).size(12.5).semibold().color(spec.text));
+    }
+    btn
 }
 
 /// 正圆液态玻璃图标按钮（等宽高全圆胶囊 + 凸透镜折射 + 悬停弹簧浮起）
@@ -309,7 +458,9 @@ pub fn liquid_glass_icon_button(
 ) -> Div {
     let m = size.metrics();
     let spec = resolve_style(variant, theme.is_light);
-    let (energy, scale, pressed) = evaluate_motion(ctx, id, LiquidGlassPreviewState::Auto);
+    let (energy, scale, pressed) = evaluate_motion(
+        ctx, id, LiquidGlassPreviewState::Auto, SpringConfig::MICRO_HOVER,
+    );
 
     let base = row()
         .width(m.height)
@@ -489,5 +640,15 @@ mod tests {
                 assert!((d.visual_scale - 1.0).abs() < 1e-4);
             }
         }
+
+        let droplet = liquid_glass_droplet(
+            &mut ctx, &dark, WidgetId::raw(99), 700, Some(701), 184.0, 68.0, "活体水滴",
+            Some(KitIcon::Sparkles), LiquidGlassMotion::jelly().offset(12.0, -6.0).scale(1.06),
+        );
+        assert_eq!(droplet.drag_tag, Some(700));
+        assert_eq!(droplet.action_tag, Some(701));
+        assert_eq!(droplet.visual_offset, (12.0, -6.0));
+        assert!((droplet.visual_scale - 1.06).abs() < 1e-4);
+        assert!((droplet.liquid_lens - 1.0).abs() < 1e-4);
     }
 }

@@ -146,6 +146,10 @@ pub struct ScenePrimitiveList {
     pub cursor_pos: Option<Point<PhysicalPx>>,
     pub click_pulse: Option<ClickPulseSpec>,
     pub theme_transition: Option<ThemeTransitionSpec>,
+    /// 液态玻璃流体动效时间轴（秒）
+    pub fluid_time: f32,
+    /// 液态玻璃流体波动强度倍率（`0.0` 为静态零扰动，`0.01..=2.0` 启用活体流动）
+    pub fluid_intensity: f32,
     pub sdf_rects: Vec<SdfRectPrimitive>,
     pub sdf_segments: Vec<SdfSegmentPrimitive>,
     pub texts: Vec<TextRunPrimitive>,
@@ -160,6 +164,8 @@ impl ScenePrimitiveList {
         self.cursor_pos = None;
         self.click_pulse = None;
         self.theme_transition = None;
+        self.fluid_time = 0.0;
+        self.fluid_intensity = 0.0;
         self.window_corner_clip_px = 0.0;
         self.sdf_rects.clear();
         self.sdf_segments.clear();
@@ -173,6 +179,7 @@ impl ScenePrimitiveList {
 pub struct CompiledFrameBatches {
     pub base_sdf_count: usize,
     pub overlay_sdf_count: usize,
+    pub overlay_has_liquid_glass: bool,
     pub all_sdf: Vec<SdfInstanceGpu>,
 
     pub base_glyph_count: usize,
@@ -213,7 +220,11 @@ impl CompiledFrameBatches {
         self.base_sdf_count = self.all_sdf.len();
 
         // 2. Overlay 层 SDF 实例
+        self.overlay_has_liquid_glass = false;
         for r in scene.sdf_rects.iter().filter(|x| x.layer == PaintLayer::Overlay) {
+            if r.liquid_lens > 0.001 {
+                self.overlay_has_liquid_glass = true;
+            }
             self.all_sdf.push(encode_rect(r, grain_strength));
         }
         for seg in scene.sdf_segments.iter().filter(|x| x.layer == PaintLayer::Overlay) {

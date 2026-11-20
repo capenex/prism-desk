@@ -70,7 +70,7 @@ pub fn render_element_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, &[], None, None, ctx, width, height, scale, force_warp, out_path,
+        root, &[], None, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -81,7 +81,7 @@ pub fn render_element_with_overlays_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, None, None, ctx, width, height, scale, force_warp, out_path,
+        root, overlays, None, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -92,15 +92,15 @@ pub fn render_element_with_backdrop_headless_png(
     width: u32, height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, backdrop, None, ctx, width, height, scale, force_warp, out_path,
+        root, overlays, backdrop, None, (0.0, 0.0), ctx, width, height, scale, force_warp, out_path,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn render_element_with_backdrop_and_pulse_headless_png(
     root: &Element, overlays: &[Element], backdrop: Option<SceneBackdrop>,
-    click_pulse: Option<ClickPulseSpec>, ctx: &mut UiContext, width: u32, height: u32,
-    scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
+    click_pulse: Option<ClickPulseSpec>, fluid_params: (f32, f32), ctx: &mut UiContext, width: u32,
+    height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     let mut pipe = LayoutPipeline::new();
     let mut interaction = InteractionSystem::default();
@@ -109,6 +109,8 @@ fn render_element_with_backdrop_and_pulse_headless_png(
         backdrop,
         cursor_pos: ctx.pointer_pos.map(|pt| pt.to_physical(scale)),
         click_pulse,
+        fluid_time: fluid_params.0,
+        fluid_intensity: fluid_params.1,
         ..Default::default()
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
@@ -162,6 +164,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
     ctx.scale_factor = scale;
     let backdrop = app.backdrop(ctx);
     let click_pulse = app.click_pulse(ctx);
+    let fluid_params = app.fluid_params(ctx);
     let metrics = EngineFrameMetrics {
         draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,
@@ -171,7 +174,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
     let root = app.view(ctx, &metrics);
     let overlays = app.overlays(ctx, &metrics);
     render_element_with_backdrop_and_pulse_headless_png(
-        &root, &overlays, backdrop, click_pulse, ctx, width, height, scale, force_warp, out_path,
+        &root, &overlays, backdrop, click_pulse, fluid_params, ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -316,6 +319,9 @@ impl HeadlessAppDriver {
             .map(|pt| pt.to_physical(self.scale));
         self.scene.theme_transition = app.theme_transition(ctx);
         self.scene.click_pulse = app.click_pulse(ctx);
+        let (fluid_time, fluid_intensity) = app.fluid_params(ctx);
+        self.scene.fluid_time = fluid_time;
+        self.scene.fluid_intensity = fluid_intensity;
 
         let layout_start = std::time::Instant::now();
         let mut artifacts = self.layout_pipe.evaluate_and_emit(

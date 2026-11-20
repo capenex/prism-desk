@@ -22,8 +22,9 @@ pub use controls::{
     segmented_tabs, segmented_tabs_sliding, sidebar_file_row, sidebar_file_row_with_hover, TabItem,
 };
 pub use liquid_glass::{
-    liquid_glass_button, liquid_glass_button_with_state, liquid_glass_icon_button,
-    liquid_glass_pill_bar, LiquidGlassPillItem, LiquidGlassPreviewState, LiquidGlassSize,
-    LiquidGlassVariant,
+    liquid_glass_button, liquid_glass_button_with_motion, liquid_glass_button_with_state,
+    liquid_glass_droplet, liquid_glass_icon_button, liquid_glass_pill_bar, LiquidGlassMotion,
+    LiquidGlassPillItem, LiquidGlassPreviewState, LiquidGlassSize, LiquidGlassVariant,
+    LIQUID_JELLY_SPRING,
 };
 pub use splitter::{splitter_handle, SplitterAxis, SplitterState};

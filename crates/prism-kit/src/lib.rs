@@ -27,9 +27,10 @@ pub use motion::{
     CLICK_PULSE_DURATION_SECS, RIPPLE_DURATION_SECS,
 };
 pub use recipes::{
-    liquid_glass_button, liquid_glass_button_with_state, liquid_glass_icon_button,
-    liquid_glass_pill_bar, splitter_handle, LiquidGlassPillItem, LiquidGlassPreviewState,
-    LiquidGlassSize, LiquidGlassVariant, SplitterAxis, SplitterState,
+    liquid_glass_button, liquid_glass_button_with_motion, liquid_glass_button_with_state,
+    liquid_glass_droplet, liquid_glass_icon_button, liquid_glass_pill_bar, splitter_handle,
+    LiquidGlassMotion, LiquidGlassPillItem, LiquidGlassPreviewState, LiquidGlassSize,
+    LiquidGlassVariant, SplitterAxis, SplitterState, LIQUID_JELLY_SPRING,
 };
 pub use syntax::{
     highlight_code_block, highlight_code_block_by_hint, highlight_code_line,

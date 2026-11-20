@@ -12,10 +12,11 @@ use crate::device_helpers::{
 };
 use prism_math::Color;
 use std::sync::Arc;
+use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 
 const BACKDROP_VS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/backdrop_vs.cso"));
@@ -153,6 +154,45 @@ impl RenderTexture {
     }
 }
 
+struct SceneCaptureTexture {
+    tex: ID3D11Texture2D,
+    srv: ID3D11ShaderResourceView,
+    width: u32,
+    height: u32,
+}
+
+impl SceneCaptureTexture {
+    fn create(device: &ID3D11Device, width: u32, height: u32) -> Result<Self, String> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut tex: Option<ID3D11Texture2D> = None;
+        let mut srv: Option<ID3D11ShaderResourceView> = None;
+        unsafe {
+            device
+                .CreateTexture2D(&desc, None, Some(&mut tex))
+                .map_err(|e| format!("SceneCapture CreateTexture2D({width}x{height}) failed: {e}"))?;
+            let tex = tex.ok_or_else(|| "SceneCapture texture is None".to_string())?;
+            device
+                .CreateShaderResourceView(&tex, None, Some(&mut srv))
+                .map_err(|e| format!("SceneCapture CreateSRV failed: {e}"))?;
+            let srv = srv.ok_or_else(|| "SceneCapture SRV is None".to_string())?;
+            Ok(Self { tex, srv, width, height })
+        }
+    }
+}
+
 type DirtyKey = (u32, u32, [u32; 21], u64, bool);
 
 pub struct GlassBackdropCache {
@@ -172,10 +212,12 @@ pub struct GlassBackdropCache {
     sharp: Option<RenderTexture>,
     blur_a: Option<RenderTexture>,
     blur_b: Option<RenderTexture>,
+    scene_capture: Option<SceneCaptureTexture>,
 
     wallpaper_cache: WallpaperTextureCache,
     dirty_key: Option<DirtyKey>,
     recompute_count: u64,
+    live_capture_count: u64,
 }
 
 impl GlassBackdropCache {
@@ -205,14 +247,69 @@ impl GlassBackdropCache {
             sharp: None,
             blur_a: None,
             blur_b: None,
+            scene_capture: None,
             wallpaper_cache: WallpaperTextureCache::default(),
             dirty_key: None,
             recompute_count: 0,
+            live_capture_count: 0,
         })
     }
 
     pub fn recompute_count(&self) -> u64 {
         self.recompute_count
+    }
+
+    pub fn live_capture_count(&self) -> u64 {
+        self.live_capture_count
+    }
+
+    pub fn has_live_scene_capture(&self) -> bool {
+        self.scene_capture.is_some()
+    }
+
+    pub fn release_live_scene_capture(&mut self) {
+        self.scene_capture = None;
+    }
+
+    /// 跨层实时场景捕获（纯 GPU `CopyResource`，零 CPU 同步）：
+    /// 仅在 `Overlay` 层存在 `liquid_lens > 0.0` 图元时按需懒分配并拷贝当前 RT 纹理供液态玻璃实时折射底层文字与 UI。
+    pub fn capture_live_scene_from_rtv(
+        &mut self,
+        gpu: &GpuDeviceContext,
+        rtv: &ID3D11RenderTargetView,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<ID3D11ShaderResourceView>, String> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let needs_alloc = match self.scene_capture {
+            Some(ref cap) => cap.width != width || cap.height != height,
+            None => true,
+        };
+        if needs_alloc {
+            self.scene_capture = Some(SceneCaptureTexture::create(&gpu.device, width, height)?);
+        }
+        let cap = self
+            .scene_capture
+            .as_ref()
+            .ok_or_else(|| "scene_capture target missing".to_string())?;
+        unsafe {
+            let src_res = rtv.GetResource().map_err(|e| format!("LiveCapture GetResource failed: {e}"))?;
+            let src_tex: ID3D11Texture2D = src_res
+                .cast()
+                .map_err(|e| format!("LiveCapture cast RTV resource failed: {e}"))?;
+            let mut src_desc = D3D11_TEXTURE2D_DESC::default();
+            src_tex.GetDesc(&mut src_desc);
+            if src_desc.Width == width
+                && src_desc.Height == height
+                && src_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+            {
+                gpu.context.CopyResource(&cap.tex, &src_tex);
+                self.live_capture_count = self.live_capture_count.saturating_add(1);
+                return Ok(Some(cap.srv.clone()));
+            }
+        }
+        Ok(None)
     }
 
     pub fn wallpaper_decode_count(&self) -> u64 {

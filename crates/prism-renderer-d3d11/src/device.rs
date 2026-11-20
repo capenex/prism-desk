@@ -56,9 +56,11 @@ pub struct SceneGlobalsCpu {
     pub click_pulse_color: [f32; 4],
     /// x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
     pub optical_params: [f32; 4],
+    /// x = fluid_time_secs, y = fluid_intensity (0..2), z = live_scene_capture (1/0), w = reserved
+    pub fluid_params: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<SceneGlobalsCpu>() == 112);
+const _: () = assert!(core::mem::size_of::<SceneGlobalsCpu>() == 128);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

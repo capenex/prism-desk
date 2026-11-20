@@ -15,6 +15,8 @@ pub mod wic_image;
 #[cfg(test)]
 mod glass_tests;
 #[cfg(test)]
+mod liquid_flow_tests;
+#[cfg(test)]
 mod renderer_tests;
 #[cfg(test)]
 mod v07_fx_tests;
@@ -358,7 +360,7 @@ pub(crate) fn execute_passes_on_rtv(
         })
         .unwrap_or([1.0, 1.0, 1.0, 0.0]);
 
-    let globals = SceneGlobalsCpu {
+    let mut globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
         window_corner_radius: scene.window_corner_clip_px,
         enable_srgb_manual_encode: 1.0,
@@ -368,6 +370,12 @@ pub(crate) fn execute_passes_on_rtv(
         click_pulse_params,
         click_pulse_color,
         optical_params,
+        fluid_params: [
+            scene.fluid_time,
+            scene.fluid_intensity.clamp(0.0, 2.0),
+            0.0,
+            0.0,
+        ],
     };
     gpu.upload_globals(&globals)?;
     gpu.upload_sdf_instances(&batches.all_sdf)?;
@@ -432,9 +440,40 @@ pub(crate) fn execute_passes_on_rtv(
             draw_calls += 1;
         }
 
-        // Pass 3: Optional Overlay / F12 Inspector SDF (0 DrawCalls when closed)
+        // Pass 3: Optional Overlay / F12 Inspector / Live-Refracting Liquid Droplet SDF (0 DrawCalls when closed)
         if batches.overlay_sdf_count > 0 {
-            bind_sdf_pipeline(gpu, blurred_srv, sharp_srv);
+            let live_capture_srv = if batches.overlay_has_liquid_glass {
+                let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
+                ctx.PSSetShaderResources(0, Some(&null_srvs));
+                ctx.OMSetRenderTargets(None, None);
+                backdrop_cache.capture_live_scene_from_rtv(gpu, rtv, width, height)?
+            } else {
+                backdrop_cache.release_live_scene_capture();
+                None
+            };
+
+            let (overlay_blurred, overlay_sharp) = if let Some(ref cap_srv) = live_capture_srv {
+                globals.fluid_params[2] = 1.0;
+                gpu.upload_globals(&globals)?;
+                ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+                ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
+                ctx.RSSetState(&gpu.rasterizer_state);
+                ctx.RSSetViewports(Some(&[vp]));
+                ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+                ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+                (
+                    backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()),
+                    cap_srv,
+                )
+            } else {
+                (
+                    backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()),
+                    backdrop_cache.sharp_srv_or_dummy(scene.backdrop.is_some()),
+                )
+            };
+
+            bind_sdf_pipeline(gpu, overlay_blurred, overlay_sharp);
             ctx.DrawInstanced(
                 4,
                 batches.overlay_sdf_count as u32,
@@ -442,6 +481,8 @@ pub(crate) fn execute_passes_on_rtv(
                 batches.base_sdf_count as u32,
             );
             draw_calls += 1;
+        } else if backdrop_cache.has_live_scene_capture() {
+            backdrop_cache.release_live_scene_capture();
         }
 
         // Pass 4: Optional Overlay / F12 Inspector Text (0 DrawCalls when closed)
