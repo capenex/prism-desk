@@ -200,7 +200,7 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
         .take()
         .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
 
-    let total_frames = 288u32;
+    let total_frames = 300u32;
     let dt = 1.0 / 60.0;
     let mut events = Vec::with_capacity(4);
     let mut saved_ripple_still = false;
@@ -282,21 +282,24 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
             events.push(ev_move(btn_theme));
         } else if f == 226 {
             events.push(ev_up(btn_theme));
-        } else if f < 252 {
-            // 浅色主题下平滑移动光标回水滴中心，准备回拖一段展示浅色折射
+        } else if f < 244 {
+            // 停留于点击点附近展示径向波纹由按钮处清晰向外扩散（第 238 帧 progress ≈ 43.5% 抓取验收中段静帧）
+            events.push(ev_move(btn_theme));
+        } else if f < 262 {
+            // 浅色主题下平滑移动光标回水滴中心，准备回拖一段展示浅色曲面屏与折射
             let cur_drop = driver
                 .hit_center_by_id(WidgetId::raw(ID_DROPLET))
                 .unwrap_or_else(|| pt(620.0, 174.0));
-            let t = smoothstep((f - 227) as f32 / 24.0);
+            let t = smoothstep((f - 244) as f32 / 17.0);
             last_cursor = pt(lerp(btn_theme.x.0, cur_drop.x.0, t), lerp(btn_theme.y.0, cur_drop.y.0, t));
             events.push(ev_move(last_cursor));
-        } else if f == 252 {
+        } else if f == 262 {
             events.push(ev_down(last_cursor));
-        } else if f < 284 {
-            let t = smoothstep((f - 252) as f32 / 31.0);
+        } else if f < 294 {
+            let t = smoothstep((f - 262) as f32 / 31.0);
             last_cursor = pt(lerp(last_cursor.x.0, 390.0, t * 0.14), lerp(last_cursor.y.0, 172.0, t * 0.14));
             events.push(ev_move(last_cursor));
-        } else if f == 284 {
+        } else if f == 294 {
             events.push(ev_up(last_cursor));
         }
 
@@ -305,8 +308,8 @@ pub fn record_demo_mp4(mp4_path: &Path, ripple_png_path: Option<&Path>) -> Resul
             .write_all(bgra)
             .map_err(|e| format!("write video frame {f} failed: {e}"))?;
 
-        // 在第 174 帧（Clear 按钮点击后 ~100ms，毛细折射冲击波正值波峰）抓取中段验收静帧！
-        if f == 174 && !saved_ripple_still {
+        // 在第 238 帧（点击右上角主题切换按钮后 ~200ms，progress ≈ 43.5%）抓取径向波纹切主题中段验收静帧！
+        if f == 238 && !saved_ripple_still {
             if let Some(rip_path) = ripple_png_path {
                 save_bgra_frame_png(rip_path, bgra, WP_W, WP_H)?;
                 saved_ripple_still = true;

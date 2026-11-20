@@ -44,6 +44,8 @@ pub struct SceneBackdrop {
     pub refraction_scale: f32,
     /// 实时光学底图与磨砂玻璃微对比度倍率（默认 `1.18`，范围 `0.70..=1.60`）
     pub contrast_boost: f32,
+    /// 曲面微反光玻璃屏背景强度（默认 `0.0` 关闭，保持向后兼容；`1.0` 开启 1800R 曲面玻璃光学着色）
+    pub curved_glass: f32,
     pub wallpaper_bytes: Option<Arc<[u8]>>,
     pub wallpaper_key: u64,
 }
@@ -69,6 +71,7 @@ impl PartialEq for SceneBackdrop {
             && self.saturation_boost == other.saturation_boost
             && self.refraction_scale == other.refraction_scale
             && self.contrast_boost == other.contrast_boost
+            && self.curved_glass == other.curved_glass
             && self.wallpaper_key == other.wallpaper_key
             && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
     }
@@ -88,6 +91,7 @@ impl Default for SceneBackdrop {
             saturation_boost: 1.28,
             refraction_scale: 1.20,
             contrast_boost: 1.18,
+            curved_glass: 0.0,
             wallpaper_bytes: None,
             wallpaper_key: 0,
         }
@@ -104,7 +108,11 @@ struct BackdropParamsCpu {
     orb_c: [f32; 4],
     blur_dir_step: [f32; 4],
     extra_params: [f32; 4],
+    /// xy = normalized cursor_uv (0..1), z = cursor_active (1.0 / 0.0), w = fluid_time_secs
+    curved_params: [f32; 4],
 }
+
+const _: () = assert!(core::mem::size_of::<BackdropParamsCpu>() == 128);
 
 struct RenderTexture {
     _tex: ID3D11Texture2D,
@@ -340,6 +348,7 @@ impl GlassBackdropCache {
 
     /// 按需更新全分辨率氛围底图与半分辨率 13-tap 双程高斯模糊纹理，并将清晰底图 Blit 至主 RTV。
     /// 缓存命中时仅执行 1 次全屏 Blit DrawCall（零重复模糊）。
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_and_blit(
         &mut self,
         gpu: &GpuDeviceContext,
@@ -347,6 +356,8 @@ impl GlassBackdropCache {
         backdrop: &SceneBackdrop,
         width: u32,
         height: u32,
+        cursor_pos: Option<[f32; 2]>,
+        fluid_time: f32,
     ) -> Result<u32, String> {
         let width = width.max(1);
         let height = height.max(1);
@@ -360,8 +371,8 @@ impl GlassBackdropCache {
             self.recompute_count = self.recompute_count.saturating_add(1);
         }
 
-        // 将全分辨率清晰氛围底图 Blit 到主 RTV（应用外窗口圆角裁剪 + 穿透孔洞 + 整体透明度）
-        self.blit_sharp_to_main(gpu, main_rtv, backdrop, width, height)?;
+        // 将全分辨率清晰氛围底图 Blit 到主 RTV（应用曲面微反光玻璃 + 外窗口圆角裁剪 + 穿透孔洞 + 整体透明度）
+        self.blit_sharp_to_main(gpu, main_rtv, backdrop, width, height, cursor_pos, fluid_time)?;
         draw_calls += 1;
 
         Ok(draw_calls)
@@ -401,7 +412,7 @@ impl GlassBackdropCache {
 
         let ctx = &gpu.context;
         let mut passes = 0u32;
-        let mut params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0]);
+        let mut params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], None, 0.0);
         let full_vp = make_viewport(width, height);
         let half_vp = make_viewport(self.blur_width, self.blur_height);
         let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
@@ -479,6 +490,7 @@ impl GlassBackdropCache {
         Ok(passes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn blit_sharp_to_main(
         &self,
         gpu: &GpuDeviceContext,
@@ -486,13 +498,15 @@ impl GlassBackdropCache {
         backdrop: &SceneBackdrop,
         width: u32,
         height: u32,
+        cursor_pos: Option<[f32; 2]>,
+        fluid_time: f32,
     ) -> Result<(), String> {
         let sharp = self
             .sharp
             .as_ref()
             .ok_or_else(|| "sharp backdrop target missing for blit".to_string())?;
         let ctx = &gpu.context;
-        let params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0]);
+        let params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], cursor_pos, fluid_time);
         let full_vp = make_viewport(width, height);
         let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
 
@@ -538,8 +552,16 @@ fn encode_backdrop_params(
     width: u32,
     height: u32,
     dir_step: [f32; 2],
+    cursor_pos: Option<[f32; 2]>,
+    fluid_time: f32,
 ) -> BackdropParamsCpu {
-    let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+    let w_f = width.max(1) as f32;
+    let h_f = height.max(1) as f32;
+    let aspect = w_f / h_f;
+    let (cx, cy, c_active) = match cursor_pos {
+        Some([px, py]) => ((px / w_f).clamp(0.0, 1.0), (py / h_f).clamp(0.0, 1.0), 1.0),
+        None => (0.5, 0.5, 0.0),
+    };
     BackdropParamsCpu {
         base_top: color_to_linear_straight(b.base_top),
         base_bottom: color_to_linear_straight(b.base_bottom),
@@ -552,7 +574,13 @@ fn encode_backdrop_params(
             b.blur_radius_px.clamp(0.0, 64.0),
             b.window_opacity.clamp(0.0, 1.0),
         ],
-        extra_params: [b.grain_strength.clamp(0.0, 1.0), aspect, 0.0, 0.0],
+        extra_params: [
+            b.grain_strength.clamp(0.0, 1.0),
+            aspect,
+            0.0,
+            b.curved_glass.clamp(0.0, 1.5),
+        ],
+        curved_params: [cx, cy, c_active, fluid_time],
     }
 }
 

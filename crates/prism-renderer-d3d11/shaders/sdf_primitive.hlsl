@@ -18,7 +18,7 @@ cbuffer SceneGlobals : register(b0)
     float4 cursor_params;      // xy = physical mouse px, z = active (1.0 / 0.0), w = reserved
     float4 click_pulse_params; // xy = origin px, z = progress (0..1), w = strength
     float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
-    float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
+    float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = curved_glass (0..1.5)
     float4 fluid_params;       // x = fluid_time_secs, y = fluid_intensity (0..2), z = live_capture (1/0), w = reserved
 };
 
@@ -133,6 +133,19 @@ float3 eval_fluid_wave(float2 p, float t)
              + float2(-0.023, 0.035) * cos(ph2) * 0.35
              - float2(0.015, -0.028) * sin(ph3) * 0.25;
     return float3(g * 28.0, h);
+}
+
+float2 apply_curved_display_uv(float2 uv, float curved)
+{
+    if (curved <= 0.001)
+        return uv;
+    float c = clamp(curved, 0.0, 1.5);
+    float2 ndc = uv * 2.0 - 1.0;
+    float x2 = ndc.x * ndc.x;
+    float y2 = ndc.y * ndc.y;
+    float sx = 1.0 - c * (0.044 * x2 + 0.015 * y2);
+    float sy = 1.0 - c * (0.074 * x2 + 0.012 * y2);
+    return saturate(float2(ndc.x * sx, ndc.y * sy) * 0.5 + 0.5);
 }
 
 float4 sample_sharp_linear(float2 uv, bool live_cap)
@@ -342,7 +355,8 @@ float4 ps_main(PSInput input) : SV_TARGET
             if (glass_strength > 0.005)
             {
                 float2 inv_vp = 1.0 / max(viewport_size, float2(1.0, 1.0));
-                float2 screen_uv = p * inv_vp;
+                float2 raw_uv = p * inv_vp;
+                float2 screen_uv = live_cap ? raw_uv : apply_curved_display_uv(raw_uv, optical_params.w);
                 float4 blur_sample;
 
                 if (is_liquid && liquid_lens > 0.005)

@@ -218,3 +218,73 @@ fn fluid_flow_time_and_capillary_ripple_shockwave_warp() {
         "ClickPulse capillary shockwave must visibly refract & illuminate droplet (max_diff={rip_diff}, changed={rip_changed})"
     );
 }
+
+#[test]
+fn curved_reflective_glass_backdrop_zero_regression_and_cursor_glint_warp() {
+    let (w, h) = (360u32, 220u32);
+    let scale = ScaleFactor::new(1.0);
+
+    // 1. 默认 curved_glass == 0.0 零退化：不同鼠标位置渲染结果逐比特一致，且零额外 DrawCall / 重算
+    let base_bd = SceneBackdrop {
+        blur_radius_px: 16.0,
+        grain_strength: 0.0,
+        window_opacity: 1.0,
+        curved_glass: 0.0,
+        ..Default::default()
+    };
+    let mut flat_a = ScenePrimitiveList {
+        clear_color: Color::TRANSPARENT,
+        backdrop: Some(base_bd.clone()),
+        cursor_pos: Some(Point::new(PhysicalPx(72.0), PhysicalPx(54.0))),
+        ..Default::default()
+    };
+    let mut flat_b = flat_a.clone();
+    flat_b.cursor_pos = Some(Point::new(PhysicalPx(288.0), PhysicalPx(168.0)));
+    let px_flat_a = render_headless_rgba8(&flat_a, w, h, scale, true).expect("flat a");
+    let px_flat_b = render_headless_rgba8(&flat_b, w, h, scale, true).expect("flat b");
+    assert_eq!(
+        px_flat_a, px_flat_b,
+        "curved_glass == 0.0 must stay 100% bit-identical across cursor moves"
+    );
+
+    // 2. 开启 curved_glass == 1.0 后产生可见曲面折射/反光变化，且移动鼠标驱动曲面镜面追光变化
+    let mut curved_bd = base_bd;
+    curved_bd.curved_glass = 1.0;
+    flat_a.backdrop = Some(curved_bd.clone());
+    flat_b.backdrop = Some(curved_bd.clone());
+    let px_curved_a = render_headless_rgba8(&flat_a, w, h, scale, true).expect("curved a");
+    let px_curved_b = render_headless_rgba8(&flat_b, w, h, scale, true).expect("curved b");
+
+    let (curve_diff, curve_changed) = max_rgb_diff_in_rect(&px_flat_a, &px_curved_a, w, 0, 0, w, h);
+    assert!(
+        curve_diff >= 12 && curve_changed >= 2000,
+        "curved_glass == 1.0 must visibly apply curved glass optics (max_diff={curve_diff}, changed={curve_changed})"
+    );
+
+    let (cur_diff, cur_changed) = max_rgb_diff_in_rect(&px_curved_a, &px_curved_b, w, 16, 16, w - 16, h - 16);
+    assert!(
+        cur_diff >= 4 && cur_changed >= 400,
+        "Cursor movement must shift curved glass specular glint (max_diff={cur_diff}, changed={cur_changed})"
+    );
+
+    // 3. 稳态门禁：开启曲面玻璃屏 + 移动鼠标严格 0 重复模糊、0 额外 DrawCall（仅 1 Blit DrawCall）
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
+    let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
+    let mut batches = CompiledFrameBatches::default();
+    let rtv = make_test_rtv(&gpu.device, w, h);
+
+    batches.compile(&flat_a, scale, 1, &gpu, &mut atlas, &mut text_engine);
+    let _cold = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut backdrop_cache, &flat_a, &batches, w, h)
+        .expect("cold curved");
+    assert_eq!(backdrop_cache.recompute_count(), 1);
+    let dc_moved = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut backdrop_cache, &flat_b, &batches, w, h)
+        .expect("steady curved");
+    assert_eq!(
+        backdrop_cache.recompute_count(),
+        1,
+        "Curved glass cursor updates must trigger ZERO blur cache recomputations"
+    );
+    assert_eq!(dc_moved, 1, "Curved glass backdrop blit must stay strictly 1 DrawCall");
+}

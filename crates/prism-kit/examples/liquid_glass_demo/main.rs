@@ -11,7 +11,8 @@ use backdrop::{generate_optical_wallpaper_bmp, WP_H, WP_W};
 use prism_core::{
     col, overlay_at, row, run_app, spacer, Align, AppCommandSink, AppEvent, ClickPulseSpec,
     DispatchedAction, Div, DragPhase, Element, EngineFrameMetrics, Justify, PrismApplication,
-    SceneBackdrop, SpanStyle, Text, TextSpan, UiContext, WidgetId, WindowConfig,
+    SceneBackdrop, SpanStyle, Text, TextSpan, ThemeTransitionSpec, UiContext, WidgetId,
+    WindowConfig,
 };
 use prism_kit::{
     kit_icon, liquid_glass_button, liquid_glass_button_with_motion, liquid_glass_droplet,
@@ -106,9 +107,15 @@ impl LiquidGlassDemo {
     }
 
     fn toggle_theme(&mut self, ctx: &mut UiContext) {
+        let origin = ctx.pointer_pos_physical().unwrap_or_else(|| {
+            Point::new(
+                PhysicalPx((self.viewport_logical.0 - 172.0).max(40.0) * ctx.scale_factor.0),
+                PhysicalPx(38.0 * ctx.scale_factor.0),
+            )
+        });
         self.is_light = !self.is_light;
         self.theme_engine
-            .switch_preset(Self::preset_for(self.is_light), ctx.pointer_pos_physical());
+            .switch_preset(Self::preset_for(self.is_light), Some(origin));
         self.theme_engine.sync_ui_context(ctx);
     }
 
@@ -136,6 +143,7 @@ impl LiquidGlassDemo {
             saturation_boost: 1.14,
             refraction_scale: self.refraction_scale,
             contrast_boost: 1.05,
+            curved_glass: 1.0,
             ..Default::default()
         }
         .with_wallpaper(key, Some(bytes))
@@ -400,6 +408,10 @@ impl PrismApplication for LiquidGlassDemo {
 
     fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
         Some(self.build_backdrop())
+    }
+
+    fn theme_transition(&self, _ctx: &UiContext) -> Option<ThemeTransitionSpec> {
+        self.theme_engine.theme_transition()
     }
 
     fn click_pulse(&self, _ctx: &UiContext) -> Option<ClickPulseSpec> {

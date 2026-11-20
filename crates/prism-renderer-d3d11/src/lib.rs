@@ -355,7 +355,7 @@ pub(crate) fn execute_passes_on_rtv(
                 b.saturation_boost.clamp(0.70, 1.80),
                 b.refraction_scale.clamp(0.0, 2.0),
                 b.contrast_boost.clamp(0.70, 1.60),
-                0.0,
+                b.curved_glass.clamp(0.0, 1.5),
             ]
         })
         .unwrap_or([1.0, 1.0, 1.0, 0.0]);
@@ -410,7 +410,16 @@ pub(crate) fn execute_passes_on_rtv(
 
     // Pass 0 (Optional): 氛围底图与双程高斯模糊缓存 + 清晰底图 Blit（稳态缓存命中仅 1 DrawCall）
     if let Some(ref backdrop) = scene.backdrop {
-        draw_calls += backdrop_cache.prepare_and_blit(gpu, rtv, backdrop, width, height)?;
+        let cursor_xy = scene.cursor_pos.map(|p| [p.x.0, p.y.0]);
+        draw_calls += backdrop_cache.prepare_and_blit(
+            gpu,
+            rtv,
+            backdrop,
+            width,
+            height,
+            cursor_xy,
+            scene.fluid_time,
+        )?;
     }
 
     let blurred_srv = backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some());
