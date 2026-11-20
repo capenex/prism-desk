@@ -5,6 +5,7 @@ mod appearance_tuning;
 pub mod chat;
 pub mod composer;
 pub mod controls;
+pub mod liquid_glass;
 pub mod splitter;
 
 pub use appearance::{
@@ -19,5 +20,10 @@ pub use composer::{prompt_composer, ComposerProps};
 pub use controls::{
     ghost_button, ghost_icon_button, primary_button, search_input, secondary_button,
     segmented_tabs, segmented_tabs_sliding, sidebar_file_row, sidebar_file_row_with_hover, TabItem,
+};
+pub use liquid_glass::{
+    liquid_glass_button, liquid_glass_button_with_state, liquid_glass_icon_button,
+    liquid_glass_pill_bar, LiquidGlassPillItem, LiquidGlassPreviewState, LiquidGlassSize,
+    LiquidGlassVariant,
 };
 pub use splitter::{splitter_handle, SplitterAxis, SplitterState};

@@ -44,6 +44,8 @@ pub struct SdfRectPrimitive {
     pub specular_rim: f32,
     /// `0.0..=1.0` 鼠标追光玻璃微反光强度（复用 `glass_params.w`，0 额外 DrawCall）
     pub hover_sheen: f32,
+    /// `0.0` 为传统磨砂玻璃，`0.01..=1.0` 开启液态玻璃凸透镜强折射、色散与双极菲涅尔高光环（复用 `params.w`，0 额外字节/DC）
+    pub liquid_lens: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -447,7 +449,15 @@ fn push_glyph_scratch(
 }
 
 fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
-    let mode = if r.immune_to_punch_hole || r.layer == PaintLayer::Overlay {
+    let liquid = r.liquid_lens.clamp(0.0, 1.0);
+    let immune = r.immune_to_punch_hole || r.layer == PaintLayer::Overlay;
+    let mode = if liquid > 0.001 {
+        if immune {
+            5.0 + liquid
+        } else {
+            3.0 + liquid
+        }
+    } else if immune {
         2.0
     } else {
         0.0

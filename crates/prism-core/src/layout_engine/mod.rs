@@ -394,12 +394,16 @@ impl LayoutPipeline {
         let glass_strength = div_comp.modulate_alpha(div.glass_strength);
         let specular_rim = div_comp.modulate_alpha(div.specular_rim);
         let hover_sheen = div_comp.modulate_alpha(div.hover_sheen);
+        let liquid_lens = div_comp.modulate_alpha(div.liquid_lens);
 
         let has_fill = fill_top.map(|c| c.a > 0.001).unwrap_or(false)
             || fill_bottom.map(|c| c.a > 0.001).unwrap_or(false);
         let has_border = div.border_width.0 > 0.0 && border_color.a > 0.001;
         let has_shadow = div.shadow_blur.0 > 0.0 && shadow_color.a > 0.001;
-        let has_glass = glass_strength > 0.005 || specular_rim > 0.005 || hover_sheen > 0.005;
+        let has_glass = glass_strength > 0.005
+            || specular_rim > 0.005
+            || hover_sheen > 0.005
+            || liquid_lens > 0.005;
 
         if is_overlay && (has_fill || has_glass || is_interactive) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
@@ -432,6 +436,7 @@ impl LayoutPipeline {
                 glass_strength,
                 specular_rim,
                 hover_sheen,
+                liquid_lens,
             });
         }
 

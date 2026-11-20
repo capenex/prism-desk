@@ -406,6 +406,7 @@ pub(crate) fn execute_passes_on_rtv(
     }
 
     let blurred_srv = backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some());
+    let sharp_srv = backdrop_cache.sharp_srv_or_dummy(scene.backdrop.is_some());
 
     unsafe {
         let ctx = &gpu.context;
@@ -417,9 +418,9 @@ pub(crate) fn execute_passes_on_rtv(
         ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
         ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
 
-        // Pass 1: Base SDF & Frosted Glass Primitives (1 DrawCall)
+        // Pass 1: Base SDF & Frosted/Liquid Glass Primitives (1 DrawCall)
         if batches.base_sdf_count > 0 {
-            bind_sdf_pipeline(gpu, blurred_srv);
+            bind_sdf_pipeline(gpu, blurred_srv, sharp_srv);
             ctx.DrawInstanced(4, batches.base_sdf_count as u32, 0, 0);
             draw_calls += 1;
         }
@@ -433,7 +434,7 @@ pub(crate) fn execute_passes_on_rtv(
 
         // Pass 3: Optional Overlay / F12 Inspector SDF (0 DrawCalls when closed)
         if batches.overlay_sdf_count > 0 {
-            bind_sdf_pipeline(gpu, blurred_srv);
+            bind_sdf_pipeline(gpu, blurred_srv, sharp_srv);
             ctx.DrawInstanced(
                 4,
                 batches.overlay_sdf_count as u32,
@@ -456,7 +457,7 @@ pub(crate) fn execute_passes_on_rtv(
         }
 
         // 每帧绘制完毕立即解绑 BackBuffer RTV 与 SRV，防止 ResizeBuffers 与 SRV/RTV 绑定冲突
-        let null_srvs: [Option<ID3D11ShaderResourceView>; 1] = [None];
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
         ctx.PSSetShaderResources(0, Some(&null_srvs));
         ctx.OMSetRenderTargets(None, None);
     }
@@ -464,7 +465,11 @@ pub(crate) fn execute_passes_on_rtv(
     Ok(draw_calls)
 }
 
-unsafe fn bind_sdf_pipeline(gpu: &GpuDeviceContext, blurred_srv: &ID3D11ShaderResourceView) {
+unsafe fn bind_sdf_pipeline(
+    gpu: &GpuDeviceContext,
+    blurred_srv: &ID3D11ShaderResourceView,
+    sharp_srv: &ID3D11ShaderResourceView,
+) {
     let ctx = &gpu.context;
     ctx.IASetInputLayout(&gpu.sdf_layout);
     let buffers = [Some(gpu.quad_vb.clone()), Some(gpu.sdf_instance_vb.clone())];
@@ -473,7 +478,7 @@ unsafe fn bind_sdf_pipeline(gpu: &GpuDeviceContext, blurred_srv: &ID3D11ShaderRe
     ctx.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
     ctx.VSSetShader(&gpu.sdf_vs, None);
     ctx.PSSetShader(&gpu.sdf_ps, None);
-    ctx.PSSetShaderResources(0, Some(&[Some(blurred_srv.clone())]));
+    ctx.PSSetShaderResources(0, Some(&[Some(blurred_srv.clone()), Some(sharp_srv.clone())]));
     ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
 }
 

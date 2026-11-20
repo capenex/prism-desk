@@ -596,3 +596,58 @@ fn v092_optical_params_contrast_saturation_refraction_zero_reblur_warp() {
     assert_eq!(backdrop_cache.recompute_count(), 1, "Live optical tuning must NOT trigger reblur");
     assert_eq!(dc, 2);
 }
+
+#[test]
+fn liquid_lens_refraction_dual_fresnel_rim_and_steady_3dc_warp() {
+    let (w, h) = (360u32, 200u32);
+    let scale = ScaleFactor::new(1.0);
+    let clip = Rect::<PhysicalPx>::from_xywh(0.0, 0.0, w as f32, h as f32);
+    let pill = Rect::<PhysicalPx>::from_xywh(80.0, 68.0, 200.0, 64.0);
+    let backdrop = SceneBackdrop {
+        blur_radius_px: 16.0,
+        grain_strength: 0.0,
+        window_opacity: 1.0,
+        refraction_scale: 1.4,
+        ..Default::default()
+    };
+    let mut base = ScenePrimitiveList { clear_color: Color::TRANSPARENT, backdrop: Some(backdrop), ..Default::default() };
+    base.sdf_rects.push(SdfRectPrimitive {
+        layer: PaintLayer::Base, rect: pill, clip,
+        radii: Corners::all(LogicalPx(999.0)).to_physical_clamped(scale, pill),
+        fill_top: Color::from_rgba8(255, 255, 255, 28),
+        fill_bottom: Color::from_rgba8(220, 236, 255, 12),
+        glass_strength: 0.98, specular_rim: 0.94, hover_sheen: 0.90, liquid_lens: 1.0,
+        ..Default::default()
+    });
+    let mut no_lens = base.clone();
+    no_lens.sdf_rects[0].liquid_lens = 0.0;
+
+    let px_liquid = render_headless_rgba8(&base, w, h, scale, true).expect("liquid");
+    let px_frosted = render_headless_rgba8(&no_lens, w, h, scale, true).expect("frosted");
+    assert_ne!(px_liquid, px_frosted, "liquid_lens must produce distinct optical lens rendering");
+
+    // Dual-angle Fresnel specular rim: top-left shoulder & bottom-right shoulder shine brighter than interior
+    let tl_rim = sample_luma(&px_liquid, w, 140, 69);
+    let br_rim = sample_luma(&px_liquid, w, 220, 130);
+    let center_l = sample_luma(&px_liquid, w, 180, 100);
+    assert!(tl_rim > center_l + 24.0, "Top-left Fresnel arc must shine (tl={tl_rim:.1}, center={center_l:.1})");
+    assert!(br_rim > center_l + 10.0, "Bottom-right Fresnel bounce must shine (br={br_rim:.1}, center={center_l:.1})");
+
+    // Verify steady-state strictly 3 DrawCalls with liquid_lens + sharp_srv bound on t1
+    base.texts.push(TextRunPrimitive {
+        layer: PaintLayer::Base, origin: Point::new(PhysicalPx(120.0), PhysicalPx(90.0)), clip,
+        text: "Liquid Glass".to_string(), font_role: FontRole::UiMedium,
+        logical_font_size: LogicalPx(14.0), color: Color::WHITE, max_logical_width: None, ellipsis: false,
+    });
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut bd_cache = GlassBackdropCache::new(&gpu.device).expect("bd");
+    let mut tr_cache = ThemeTransitionCache::new(&gpu.device).expect("tr");
+    let mut te = DirectWriteTextEngine::new().expect("DW");
+    let mut batches = CompiledFrameBatches::default();
+    let rtv = make_rtv(&gpu.device, w, h);
+    batches.compile(&base, scale, 1, &gpu, &mut atlas, &mut te);
+    let _ = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &base, &batches, w, h).expect("cold");
+    let dc = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &base, &batches, w, h).expect("steady");
+    assert_eq!(dc, 3, "Liquid lens + sharp_srv (t1) must add ZERO extra DrawCalls");
+}

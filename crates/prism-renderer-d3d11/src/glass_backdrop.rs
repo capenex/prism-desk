@@ -232,6 +232,15 @@ impl GlassBackdropCache {
         &self.dummy_srv
     }
 
+    pub fn sharp_srv_or_dummy(&self, has_backdrop: bool) -> &ID3D11ShaderResourceView {
+        if has_backdrop {
+            if let Some(ref s) = self.sharp {
+                return &s.srv;
+            }
+        }
+        &self.dummy_srv
+    }
+
     /// 按需更新全分辨率氛围底图与半分辨率 13-tap 双程高斯模糊纹理，并将清晰底图 Blit 至主 RTV。
     /// 缓存命中时仅执行 1 次全屏 Blit DrawCall（零重复模糊）。
     pub fn prepare_and_blit(
