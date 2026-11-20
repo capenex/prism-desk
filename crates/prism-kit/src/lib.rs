@@ -38,13 +38,15 @@ pub use syntax::{
 };
 pub use text_edit::{hit_test_char_index, EditKind, TextEditState, UndoStack};
 pub use theme::{
-    apply_visual_tuning, cached_liquid_backdrop_bmp, generate_optical_wallpaper_bmp,
-    ContrastProfile, DesignTheme, GlassTier, LiquidPalette, LiuliPalette, MetricsTokens,
-    SemanticTokens, StylePreset, SurfaceTokens, SyntaxTokens, VisualTuning, BLUR_PRESETS_PX,
-    CONTRAST_RANGE, EDGE_REFRACTION_RANGE, LIQUID_AURORA_WALLPAPER_KEY,
-    LIQUID_DAYLIGHT_WALLPAPER_KEY, LIQUID_DEFAULT_BLUR_PX, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
-    PANEL_OPACITY_RANGE, PRESET_OPTICAL_WP_H, PRESET_OPTICAL_WP_W, SATURATION_RANGE,
-    TEXT_CONTRAST_RANGE,
+    apply_visual_tuning, cached_gallery_backdrop_bmp, cached_liquid_backdrop_bmp,
+    generate_gallery_wallpaper_bmp, generate_gallery_wallpaper_bmp_sized,
+    generate_optical_wallpaper_bmp, ContrastProfile, DesignTheme, GlassTier, LiquidPalette,
+    LiuliPalette, MetricsTokens, SemanticTokens, StylePreset, SurfaceTokens, SyntaxTokens,
+    VisualTuning, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE,
+    LIQUID_AURORA_WALLPAPER_KEY, LIQUID_DAYLIGHT_WALLPAPER_KEY, LIQUID_DEFAULT_BLUR_PX,
+    LIQUID_GALLERY_WALLPAPER_KEY, LIQUID_SLATE_WALLPAPER_KEY, MAX_BLUR_RADIUS_PX,
+    MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, PRESET_OPTICAL_WP_H, PRESET_OPTICAL_WP_W,
+    SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
 pub use tooltip::{Placement, TooltipStyle};

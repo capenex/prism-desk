@@ -79,6 +79,8 @@ pub struct AppearanceActions {
     pub blur_drag: u32,
     pub liquid_aurora: u32,
     pub liquid_daylight: u32,
+    pub liquid_slate: u32,
+    pub liquid_gallery: u32,
 }
 
 /// 外观浮窗处理 `action_tag` 后返回的领域事件
@@ -143,6 +145,8 @@ impl AppearanceActions {
             blur_drag: base + 73,
             liquid_aurora: base + 74,
             liquid_daylight: base + 75,
+            liquid_slate: base + 76,
+            liquid_gallery: base + 77,
         }
     }
 
@@ -150,6 +154,8 @@ impl AppearanceActions {
         match pal {
             LiquidPalette::Aurora => self.liquid_aurora,
             LiquidPalette::Daylight => self.liquid_daylight,
+            LiquidPalette::ObsidianSlate => self.liquid_slate,
+            LiquidPalette::GalleryWhite => self.liquid_gallery,
         }
     }
 
@@ -436,6 +442,12 @@ fn build_presets_body(
                 .gap(6.0)
                 .child(liquid_option(ctx, theme, LiquidPalette::Aurora, active_liquid, actions))
                 .child(liquid_option(ctx, theme, LiquidPalette::Daylight, active_liquid, actions)),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .child(liquid_option(ctx, theme, LiquidPalette::ObsidianSlate, active_liquid, actions))
+                .child(liquid_option(ctx, theme, LiquidPalette::GalleryWhite, active_liquid, actions)),
         );
 
     let liuli_section = col()

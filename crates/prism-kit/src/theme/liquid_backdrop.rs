@@ -1,7 +1,9 @@
-//! 轻量零依赖光学极光 / 晨曦程序化底图生成器（`OnceLock<Arc<[u8]>>` 单次生成缓存复用）
+//! 轻量零依赖光学极光 / 晨曦 & 极简石板 / 画廊程序化底图生成器（`OnceLock<Arc<[u8]>>` 单次生成缓存复用）
 //!
-//! - 供 `StylePreset::LiquidCrystal`（「极光光追」深色 / 「晨曦光追」浅色）默认装配 2.5D 曲面微反光底图；
-//! - 供 `liquid_glass_demo` 复用（开启 `with_calibration_grid = true` 输出 54px 折射校准参考网格）。
+//! - 供 `StylePreset::LiquidCrystal` 四套预设默认装配 2.5D 曲面微反光底图：
+//!   - `Aurora` / `Daylight`：丝绸极光 / 晨曦光学流光；
+//!   - `ObsidianSlate` / `GalleryWhite`：极简深石板（`#0B0F17 -> #121824`）/ 纯净画廊白（`#F4F6FA -> #E9EEF6`）；
+//! - 供 `liquid_glass_demo` 实验室直接复用同一公共函数，保持单一真源。
 
 use std::sync::{Arc, OnceLock};
 
@@ -9,6 +11,10 @@ use std::sync::{Arc, OnceLock};
 pub const LIQUID_AURORA_WALLPAPER_KEY: u64 = 0x5052_4C51_0001;
 /// 「晨曦光追」内置光学底图稳定缓存键（供 D3D11 纹理缓存去重）
 pub const LIQUID_DAYLIGHT_WALLPAPER_KEY: u64 = 0x5052_4C51_0002;
+/// 「曜石石板」内置极简深石板底图稳定缓存键
+pub const LIQUID_SLATE_WALLPAPER_KEY: u64 = 0x5052_4C51_0003;
+/// 「画廊白璃」内置纯净画廊白底图稳定缓存键
+pub const LIQUID_GALLERY_WALLPAPER_KEY: u64 = 0x5052_4C51_0004;
 
 /// 预设内置光学流光底图默认缓存分辨率（16:10，连续平滑光带无硬边，约 2.3 MB）
 pub const PRESET_OPTICAL_WP_W: u32 = 960;
@@ -16,6 +22,8 @@ pub const PRESET_OPTICAL_WP_H: u32 = 600;
 
 static CACHED_AURORA_BMP: OnceLock<Arc<[u8]>> = OnceLock::new();
 static CACHED_DAYLIGHT_BMP: OnceLock<Arc<[u8]>> = OnceLock::new();
+static CACHED_SLATE_BMP: OnceLock<Arc<[u8]>> = OnceLock::new();
+static CACHED_GALLERY_BMP: OnceLock<Arc<[u8]>> = OnceLock::new();
 
 /// 获取缓存的「液态光追」内置光学极光/晨曦 32-bit BMP 底图（只生成一次，后续 `O(1)` 零拷贝复用）
 pub fn cached_liquid_backdrop_bmp(is_light: bool) -> (u64, Arc<[u8]>) {
@@ -32,6 +40,31 @@ pub fn cached_liquid_backdrop_bmp(is_light: bool) -> (u64, Arc<[u8]>) {
     }
 }
 
+/// 获取缓存的「曜石石板 / 画廊白璃」极简摄影棚 32-bit BMP 底图（`dark = true` 为深石板，`false` 为画廊白）
+pub fn cached_gallery_backdrop_bmp(dark: bool) -> (u64, Arc<[u8]>) {
+    if dark {
+        let bmp = CACHED_SLATE_BMP.get_or_init(|| generate_gallery_wallpaper_bmp(true));
+        (LIQUID_SLATE_WALLPAPER_KEY, Arc::clone(bmp))
+    } else {
+        let bmp = CACHED_GALLERY_BMP.get_or_init(|| generate_gallery_wallpaper_bmp(false));
+        (LIQUID_GALLERY_WALLPAPER_KEY, Arc::clone(bmp))
+    }
+}
+
+/// 生成默认预设分辨率的极简石板/画廊 32-bit BMP 底图（`dark = true` 为 `#0B0F17 -> #121824`，`false` 为 `#F4F6FA -> #E9EEF6`）
+pub fn generate_gallery_wallpaper_bmp(dark: bool) -> Arc<[u8]> {
+    generate_gallery_wallpaper_bmp_sized(PRESET_OPTICAL_WP_W, PRESET_OPTICAL_WP_H, dark)
+}
+
+/// 生成指定尺寸的极简深石板/纯净画廊白 32-bit BMP 底图（供预设缓存与 `liquid_glass_demo` 实验室复用）
+pub fn generate_gallery_wallpaper_bmp_sized(w: u32, h: u32, dark: bool) -> Arc<[u8]> {
+    let wf = w.max(1) as f32;
+    let hf = h.max(1) as f32;
+    encode_bmp32(w, h, |u, v, px, py, aspect| {
+        eval_gallery_pixel(u, v, px, py, wf, hf, aspect, dark)
+    })
+}
+
 /// 生成含丝绸极光光带与光学环的 32-bit BMP 字节流
 ///
 /// - `with_calibration_grid = false`：面向专业工具预设的纯净丝绸光学流光底图（0 干扰网格）；
@@ -42,6 +75,15 @@ pub fn generate_optical_wallpaper_bmp(
     is_light: bool,
     with_calibration_grid: bool,
 ) -> Arc<[u8]> {
+    encode_bmp32(w, h, |u, v, px, py, aspect| {
+        eval_pixel(u, v, px, py, aspect, is_light, with_calibration_grid)
+    })
+}
+
+fn encode_bmp32<F>(w: u32, h: u32, eval: F) -> Arc<[u8]>
+where
+    F: Fn(f32, f32, f32, f32, f32) -> [f32; 3],
+{
     let w = w.max(1);
     let h = h.max(1);
     let pixel_bytes = (w as usize) * (h as usize) * 4;
@@ -67,15 +109,7 @@ pub fn generate_optical_wallpaper_bmp(
         let v = (y as f32 + 0.5) * inv_h;
         for x in 0..w {
             let u = (x as f32 + 0.5) * inv_w;
-            let [r, g, b] = eval_pixel(
-                u,
-                v,
-                x as f32,
-                y as f32,
-                aspect,
-                is_light,
-                with_calibration_grid,
-            );
+            let [r, g, b] = eval(u, v, x as f32, y as f32, aspect);
             buf.push((b.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
             buf.push((g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
             buf.push((r.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
@@ -83,6 +117,70 @@ pub fn generate_optical_wallpaper_bmp(
         }
     }
     Arc::from(buf)
+}
+
+#[inline]
+fn smooth_falloff(dist: f32, radius: f32) -> f32 {
+    let r = (dist / radius.max(1e-4)).clamp(0.0, 1.0);
+    let inv = 1.0 - r * r;
+    inv * inv
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_gallery_pixel(
+    u: f32,
+    v: f32,
+    px: f32,
+    py: f32,
+    w_f: f32,
+    h_f: f32,
+    aspect: f32,
+    dark: bool,
+) -> [f32; 3] {
+    // 极细极克制的摄影台排版微点（54px 间距，1.0px 软点）+ 极淡单根居中参考暗线
+    let gx = ((px + 27.0) % 54.0) - 27.0;
+    let gy = ((py + 27.0) % 54.0) - 27.0;
+    let dot_r = (gx * gx + gy * gy).sqrt();
+    let micro_dot = (1.0 - (dot_r / 1.35).min(1.0)).powi(2);
+
+    let h_axis = (1.0 - (((v - 0.34).abs() * h_f) / 1.1).min(1.0)).powi(2);
+    let v_axis = (1.0 - (((u - 0.50).abs() * w_f) / 1.1).min(1.0)).powi(2);
+    let hairline = (h_axis + v_axis * 0.75).min(1.0);
+
+    // 单道克制的顶棚柔光雾面层次（绝无多余彩斑）
+    let dx_key = (u - 0.48) * aspect * 0.68;
+    let dy_key = (v - 0.14) * 1.15;
+    let key_softbox = smooth_falloff((dx_key * dx_key + dy_key * dy_key).sqrt(), 0.78);
+
+    // 轻柔的四角摄影棚自然暗角，增强画面纵深与高级感
+    let cx = (u - 0.5) * 1.85;
+    let cy = (v - 0.5) * 1.85;
+    let vignette = ((cx * cx + cy * cy) * 0.28).clamp(0.0, 0.35);
+
+    // 极轻度斜向雾面折光柔带（仅 3~5% 亮度差，绝不花哨）
+    let diag_veil = (-((v - 0.32 + (u - 0.50) * 0.24) / 0.26).powi(2)).exp();
+
+    if dark {
+        // 深色暗调高级石板/曜石微光：#0B0F17 -> #121824
+        let top_col = [11.0 / 255.0, 15.0 / 255.0, 23.0 / 255.0];
+        let bot_col = [18.0 / 255.0, 24.0 / 255.0, 36.0 / 255.0];
+        let mut col = lerp3(top_col, bot_col, (v * 0.74 + u * 0.26).clamp(0.0, 1.0));
+        col = lerp3(col, [0.115, 0.155, 0.228], key_softbox * 0.42);
+        col = lerp3(col, [0.105, 0.140, 0.202], diag_veil * 0.16);
+        col = lerp3(col, [0.025, 0.036, 0.058], vignette * 0.56);
+        col = lerp3(col, [0.30, 0.39, 0.54], micro_dot * 0.12);
+        lerp3(col, [0.24, 0.32, 0.46], hairline * 0.08)
+    } else {
+        // 浅色美术馆暖白/银灰摄影台：#F4F6FA -> #E9EEF6
+        let top_col = [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0];
+        let bot_col = [233.0 / 255.0, 238.0 / 255.0, 246.0 / 255.0];
+        let mut col = lerp3(top_col, bot_col, (v * 0.78 + u * 0.22).clamp(0.0, 1.0));
+        col = lerp3(col, [0.992, 0.996, 1.000], key_softbox * 0.42);
+        col = lerp3(col, [0.965, 0.975, 0.992], diag_veil * 0.14);
+        col = lerp3(col, [0.875, 0.900, 0.938], vignette * 0.48);
+        col = lerp3(col, [0.64, 0.70, 0.79], micro_dot * 0.13);
+        lerp3(col, [0.72, 0.77, 0.85], hairline * 0.09)
+    }
 }
 
 #[inline]

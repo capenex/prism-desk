@@ -446,7 +446,8 @@ mod tests {
             let cli = CliArgs { preset: Some(liquid), open_popover: true, ..Default::default() };
             let mut app = PrismCoderApp::new_with_cli(&cli);
             let mut ctx = UiContext::new(app.state.preferred_theme_id());
-            assert_eq!(app.backdrop(&ctx).map(|b| b.curved_glass), Some(1.0));
+            let expected_curve = app.state.active_theme().surface.curved_glass;
+            assert!(expected_curve > 0.3 && app.backdrop(&ctx).map(|b| b.curved_glass) == Some(expected_curve));
             assert!(matches!(app.view(&mut ctx, &metrics), Element::Div(_)));
             assert_eq!(app.overlays(&mut ctx, &metrics).len(), 1);
         }
@@ -488,6 +489,8 @@ mod tests {
         assert_eq!(cli.wallpaper, Some(PathBuf::from("bg.png")));
         assert_eq!(cli.headless_png, Some(PathBuf::from("out.png")));
         assert_eq!(cli.demo_ripple, Some(PathBuf::from("ripple.png")));
+        assert_eq!(parse_cli_args_from(&["--preset".into(), "liquid-slate".into()]).preset, StylePreset::from_slug("liquid-slate"));
+        assert_eq!(parse_cli_args_from(&["--preset".into(), "liquid-gallery".into()]).preset, StylePreset::from_slug("liquid-gallery"));
     }
 
     #[test]

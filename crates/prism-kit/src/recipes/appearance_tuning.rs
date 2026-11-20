@@ -4,9 +4,9 @@ use crate::motion::ThemeEngine;
 use crate::recipes::appearance::AppearanceActions;
 use crate::recipes::controls::{ghost_button, secondary_button, segmented_tabs, TabItem};
 use crate::theme::{
-    ContrastProfile, DesignTheme, BLUR_PRESETS_PX, CONTRAST_RANGE, EDGE_REFRACTION_RANGE,
-    MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, SATURATION_RANGE,
-    TEXT_CONTRAST_RANGE,
+    ContrastProfile, DesignTheme, LiquidPalette, StylePreset, BLUR_PRESETS_PX, CONTRAST_RANGE,
+    EDGE_REFRACTION_RANGE, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE,
+    SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
 use prism_core::{col, divider, row, Align, CursorIcon, Div, Justify, Text, UiContext, WidgetId};
 use prism_math::{Color, Corners, LogicalPx};
@@ -277,8 +277,12 @@ pub(crate) fn build_wallpaper_section(
     let has_wp = engine.has_custom_wallpaper();
     let status = if has_wp {
         "背景壁纸：自定义壁纸"
-    } else if engine.preset().is_liquid_crystal() {
-        "背景壁纸：默认光学流光"
+    } else if let StylePreset::LiquidCrystal { palette } = engine.preset() {
+        match palette {
+            LiquidPalette::ObsidianSlate => "背景壁纸：默认极简石板",
+            LiquidPalette::GalleryWhite => "背景壁纸：默认画廊白璃",
+            LiquidPalette::Aurora | LiquidPalette::Daylight => "背景壁纸：默认光学流光",
+        }
     } else {
         "背景壁纸：默认三层山脊"
     };

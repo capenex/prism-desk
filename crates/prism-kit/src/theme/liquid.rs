@@ -6,6 +6,7 @@
 //! - 交互焦点（主按钮 / 次级按钮 / 分段激活胶囊 / 顶栏外观胶囊）：启用 3D 解析光追水滴透镜折射。
 
 use crate::theme::liquid_backdrop::cached_liquid_backdrop_bmp;
+use crate::theme::liquid_gallery::{resolve_liquid_gallery, resolve_liquid_slate};
 use crate::theme::tokens::{
     hex, rgba, DesignTheme, MetricsTokens, SemanticTokens, SurfaceTokens, SyntaxTokens,
     MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
@@ -16,37 +17,56 @@ use prism_math::Color;
 /// 液态光追预设默认高斯模糊半径（保留 2.5D 曲面光学流光层次，同时不干扰前景文字阅读）
 pub const LIQUID_DEFAULT_BLUR_PX: f32 = 16.0;
 
-/// 2 套液态光追色阶（「极光光追」深色 / 「晨曦光追」浅色）
+/// 4 套液态光追色阶（「极光光追」「晨曦光追」「曜石石板」「画廊白璃」）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LiquidPalette {
     /// 极光光追（深色午夜极光流光 + 冰蓝/钴蓝 3D 光追水滴）
     Aurora,
     /// 晨曦光追（浅色清透晨曦流光 + 水晶白/湛蓝 3D 光追水滴）
     Daylight,
+    /// 曜石石板（极简深石板摄影台 + 中性高对比玻璃 + 7 波段柯西色散光追）
+    ObsidianSlate,
+    /// 画廊白璃（纯净美术馆银白台面 + 轻盈画廊玻璃 + 7 波段柯西色散光追）
+    GalleryWhite,
 }
 
 impl LiquidPalette {
-    pub const ALL: [Self; 2] = [Self::Aurora, Self::Daylight];
+    pub const ALL: [Self; 4] = [
+        Self::Aurora,
+        Self::Daylight,
+        Self::ObsidianSlate,
+        Self::GalleryWhite,
+    ];
 
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Aurora => "liquid-aurora",
             Self::Daylight => "liquid-daylight",
+            Self::ObsidianSlate => "liquid-slate",
+            Self::GalleryWhite => "liquid-gallery",
         }
     }
 
     pub const fn is_light(self) -> bool {
-        matches!(self, Self::Daylight)
+        matches!(self, Self::Daylight | Self::GalleryWhite)
     }
 
     pub const fn is_dark(self) -> bool {
         !self.is_light()
     }
 
+    /// 是否使用极简石板/画廊摄影棚共享底图（`cached_gallery_backdrop_bmp`）
+    #[inline]
+    pub const fn uses_gallery_backdrop(self) -> bool {
+        matches!(self, Self::ObsidianSlate | Self::GalleryWhite)
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Aurora => "极光光追",
             Self::Daylight => "晨曦光追",
+            Self::ObsidianSlate => "曜石石板",
+            Self::GalleryWhite => "画廊白璃",
         }
     }
 
@@ -54,6 +74,8 @@ impl LiquidPalette {
         match self {
             Self::Aurora => "光追·极光",
             Self::Daylight => "光追·晨曦",
+            Self::ObsidianSlate => "光追·石板",
+            Self::GalleryWhite => "光追·白璃",
         }
     }
 
@@ -61,6 +83,8 @@ impl LiquidPalette {
         match self {
             Self::Aurora => (hex(56, 189, 248), hex(109, 40, 217), rgba(147, 197, 253, 0.62)),
             Self::Daylight => (hex(224, 246, 255), hex(147, 197, 253), rgba(56, 189, 248, 0.58)),
+            Self::ObsidianSlate => (hex(30, 41, 59), hex(11, 15, 23), rgba(103, 216, 249, 0.56)),
+            Self::GalleryWhite => (hex(250, 252, 255), hex(226, 234, 244), rgba(56, 152, 214, 0.52)),
         }
     }
 
@@ -70,6 +94,11 @@ impl LiquidPalette {
             | "liquid-crystal-dark" | "liquid" => Some(Self::Aurora),
             "liquid-daylight" | "liquid:daylight" | "daylight" | "liquid-light"
             | "liquid-crystal-light" => Some(Self::Daylight),
+            "liquid-slate" | "liquid:slate" | "obsidian-slate" | "liquid-obsidian" | "slate"
+            | "曜石石板" => Some(Self::ObsidianSlate),
+            "liquid-gallery" | "liquid:gallery" | "gallery-white" | "gallery" | "画廊白璃" => {
+                Some(Self::GalleryWhite)
+            }
             _ => None,
         }
     }
@@ -83,6 +112,8 @@ pub fn resolve_liquid_theme(palette: LiquidPalette, blur_override: Option<f32>) 
     match palette {
         LiquidPalette::Aurora => resolve_liquid_aurora(blur),
         LiquidPalette::Daylight => resolve_liquid_daylight(blur),
+        LiquidPalette::ObsidianSlate => resolve_liquid_slate(blur),
+        LiquidPalette::GalleryWhite => resolve_liquid_gallery(blur),
     }
 }
 
@@ -340,7 +371,7 @@ mod tests {
     #[test]
     fn liquid_crystal_presets_metadata_roundtrip_and_surface_tokens() {
         let presets = StylePreset::all_liquid_presets();
-        assert_eq!(presets.len(), 2);
+        assert_eq!(presets.len(), 4);
 
         for preset in presets {
             assert!(preset.is_glass());
@@ -353,16 +384,22 @@ mod tests {
             let theme = preset.resolve(None);
             assert!(theme.is_glass);
             assert_eq!(theme.surface.window_opacity, 1.0);
-            assert_eq!(theme.surface.curved_glass, 1.0);
+            let expected_curve = match preset {
+                StylePreset::LiquidCrystal { palette } if palette.uses_gallery_backdrop() => 0.38,
+                _ => 1.0,
+            };
+            assert_eq!(theme.surface.curved_glass, expected_curve);
             assert!(theme.surface.liquid_lens > 0.5 && theme.surface.liquid_lens <= 1.0);
             let bd = theme.backdrop().expect("liquid preset must have optical backdrop");
-            assert_eq!(bd.curved_glass, 1.0);
+            assert_eq!(bd.curved_glass, expected_curve);
             assert!(bd.wallpaper_bytes.is_some());
             assert_eq!(bd.blur_radius_px, LIQUID_DEFAULT_BLUR_PX);
         }
 
         assert!(StylePreset::LiquidCrystal { palette: LiquidPalette::Aurora }.is_dark());
         assert!(StylePreset::LiquidCrystal { palette: LiquidPalette::Daylight }.is_light());
+        assert!(StylePreset::LiquidCrystal { palette: LiquidPalette::ObsidianSlate }.is_dark());
+        assert!(StylePreset::LiquidCrystal { palette: LiquidPalette::GalleryWhite }.is_light());
         assert_eq!(
             StylePreset::from_slug("aurora"),
             Some(StylePreset::LiquidCrystal { palette: LiquidPalette::Aurora })
@@ -370,6 +407,30 @@ mod tests {
         assert_eq!(
             StylePreset::from_slug("daylight"),
             Some(StylePreset::LiquidCrystal { palette: LiquidPalette::Daylight })
+        );
+        assert_eq!(
+            StylePreset::from_slug("liquid-slate"),
+            Some(StylePreset::LiquidCrystal { palette: LiquidPalette::ObsidianSlate })
+        );
+        assert_eq!(
+            StylePreset::from_cli_name("slate"),
+            Some(StylePreset::LiquidCrystal { palette: LiquidPalette::ObsidianSlate })
+        );
+        assert_eq!(
+            StylePreset::from_slug("liquid-gallery"),
+            Some(StylePreset::LiquidCrystal { palette: LiquidPalette::GalleryWhite })
+        );
+        assert_eq!(
+            StylePreset::from_cli_name("gallery"),
+            Some(StylePreset::LiquidCrystal { palette: LiquidPalette::GalleryWhite })
+        );
+        assert_eq!(
+            StylePreset::LiquidCrystal { palette: LiquidPalette::ObsidianSlate }.display_name(),
+            "曜石石板"
+        );
+        assert_eq!(
+            StylePreset::LiquidCrystal { palette: LiquidPalette::GalleryWhite }.display_name(),
+            "画廊白璃"
         );
 
         // 既有 8 套预设保持 curved_glass == 0.0 / liquid_lens == 0.0 零回归
@@ -392,28 +453,46 @@ mod tests {
         assert_eq!(k1, k2);
         assert!(Arc::ptr_eq(&b1, &b2), "optical backdrop bmp must be cached once");
 
+        let (sk1, sb1) = crate::theme::cached_gallery_backdrop_bmp(true);
+        let (sk2, sb2) = crate::theme::cached_gallery_backdrop_bmp(true);
+        let (gk1, gb1) = crate::theme::cached_gallery_backdrop_bmp(false);
+        assert_eq!(sk1, sk2);
+        assert_ne!(sk1, gk1);
+        assert!(Arc::ptr_eq(&sb1, &sb2), "gallery slate backdrop bmp must be cached once");
+        assert!(gb1.starts_with(b"BM"));
+
         let mut engine = ThemeEngine::new(StylePreset::LiquidCrystal {
-            palette: LiquidPalette::Aurora,
+            palette: LiquidPalette::ObsidianSlate,
         });
-        let default_bd = engine.scene_backdrop().expect("liquid backdrop");
-        assert_eq!(default_bd.curved_glass, 1.0);
-        assert_eq!(default_bd.wallpaper_key, k1);
+        let default_bd = engine.scene_backdrop().expect("slate backdrop");
+        assert_eq!(default_bd.curved_glass, 0.38);
+        assert_eq!(default_bd.wallpaper_key, sk1);
 
         let custom: Arc<[u8]> = Arc::from([0x42u8, 0x4Du8, 0x00, 0x01]);
         engine.set_custom_wallpaper(777, Some(custom));
         let override_bd = engine.backdrop().expect("custom wallpaper backdrop");
         assert_eq!(override_bd.wallpaper_key, 777);
-        assert_eq!(override_bd.curved_glass, 1.0);
+        assert_eq!(override_bd.curved_glass, 0.38);
 
         engine.clear_custom_wallpaper();
-        let restored = engine.backdrop().expect("restored optical backdrop");
-        assert_eq!(restored.wallpaper_key, k1);
+        let restored = engine.backdrop().expect("restored slate backdrop");
+        assert_eq!(restored.wallpaper_key, sk1);
+
+        engine.switch_preset(
+            StylePreset::LiquidCrystal { palette: LiquidPalette::GalleryWhite },
+            None,
+        );
+        let gallery_bd = engine.scene_backdrop().expect("gallery white backdrop");
+        assert_eq!(gallery_bd.wallpaper_key, gk1);
+        assert_eq!(gallery_bd.curved_glass, 0.38);
     }
 
     #[test]
     fn appearance_actions_and_standard_controls_adapt_to_liquid_crystal() {
         let actions = AppearanceActions::from_base(9000);
-        assert!(actions.liquid_daylight < 9096, "AppearanceActions must stay within 96 reserved slots");
+        assert!(actions.liquid_gallery < 9096, "AppearanceActions must stay within 96 reserved slots");
+        assert_eq!(actions.liquid_slate, 9076);
+        assert_eq!(actions.liquid_gallery, 9077);
 
         let mut engine = ThemeEngine::default();
         let origin = Point::new(PhysicalPx(880.0), PhysicalPx(44.0));
@@ -482,6 +561,27 @@ mod tests {
         );
         assert!(engine.theme().is_light);
         assert!(engine.theme().surface.liquid_lens > 0.5);
+
+        assert_eq!(
+            actions.handle_action(actions.liquid_slate, &mut engine, Some(origin)),
+            Some(AppearanceEvent::PresetChanged(StylePreset::LiquidCrystal {
+                palette: LiquidPalette::ObsidianSlate
+            }))
+        );
+        assert!(engine.needs_animation_frame(), "switching to liquid-slate triggers ripple");
+        assert!(!engine.theme().is_light);
+        assert_eq!(engine.theme().surface.curved_glass, 0.38);
+
+        assert_eq!(
+            actions.handle_action(actions.liquid_gallery, &mut engine, Some(origin)),
+            Some(AppearanceEvent::PresetChanged(StylePreset::LiquidCrystal {
+                palette: LiquidPalette::GalleryWhite
+            }))
+        );
+        assert!(engine.theme().is_light);
+        assert_eq!(engine.theme().surface.curved_glass, 0.38);
+        let pop_gallery = appearance_popover(&ctx, &engine, 1.0, &actions);
+        assert!(!has_liquid_lens_div(&Element::Div(pop_gallery)));
 
         // 既有预设按钮不启用 liquid_lens
         let solid_theme = StylePreset::NordicClean.resolve(None);

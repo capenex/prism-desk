@@ -1,4 +1,4 @@
-//! 5 大开箱即用风格预设家族（2 套液态光追 + 1 套琉璃磨砂 5×3 + 3 套纯色极简 2 DrawCalls 风格）
+//! 5 大开箱即用风格预设家族（4 套液态光追 + 1 套琉璃磨砂 5×3 + 3 套纯色极简 2 DrawCalls 风格）
 
 use crate::theme::liquid::{resolve_liquid_theme, LiquidPalette, LIQUID_DEFAULT_BLUR_PX};
 use crate::theme::liuli::{resolve_liuli_theme, GlassTier, LiuliPalette};
@@ -11,7 +11,7 @@ use prism_math::Color;
 /// Prism-Desk 开箱设计系统风格预设（5 大家族）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StylePreset {
-    /// 液态光追家族（2 套光学极光/晨曦：2.5D 曲面微反光玻璃背景 + 3D 解析光追交互按钮）
+    /// 液态光追家族（4 套光学极光/晨曦/曜石石板/画廊白璃：2.5D 曲面微反光玻璃背景 + 3D 解析光追交互按钮）
     LiquidCrystal {
         palette: LiquidPalette,
     },
@@ -38,11 +38,13 @@ impl Default for StylePreset {
 }
 
 impl StylePreset {
-    /// 2 套液态光追一等公民预设（极光光追深色 / 晨曦光追浅色）
-    pub const fn all_liquid_presets() -> [Self; 2] {
+    /// 4 套液态光追一等公民预设（极光光追 / 晨曦光追 / 曜石石板 / 画廊白璃）
+    pub const fn all_liquid_presets() -> [Self; 4] {
         [
             Self::LiquidCrystal { palette: LiquidPalette::Aurora },
             Self::LiquidCrystal { palette: LiquidPalette::Daylight },
+            Self::LiquidCrystal { palette: LiquidPalette::ObsidianSlate },
+            Self::LiquidCrystal { palette: LiquidPalette::GalleryWhite },
         ]
     }
 

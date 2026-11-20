@@ -165,8 +165,10 @@ mod tests {
             assert!(p.ends_with("visual_tuning.ini"));
         }
 
-        // 验证两套液态光追预设（liquid-aurora / liquid-daylight）完整 INI 持久化往返
-        for liquid in StylePreset::all_liquid_presets() {
+        // 验证全部 4 套液态光追预设（liquid-aurora / liquid-daylight / liquid-slate / liquid-gallery）完整 INI 持久化往返
+        let liquids = StylePreset::all_liquid_presets();
+        assert_eq!(liquids.len(), 4);
+        for liquid in liquids {
             let text = serialize_visual_prefs(liquid, Some(20.0), tuning);
             assert!(text.contains(&format!("preset={}", liquid.slug())));
             let back = parse_visual_prefs(&text);

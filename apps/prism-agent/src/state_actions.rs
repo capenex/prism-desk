@@ -334,10 +334,12 @@ impl AgentAppState {
                 self.trigger_click_pulse(origin_phys);
             }
             AppearanceEvent::WallpaperCleared => {
-                let msg = if self.theme_engine.preset().is_liquid_crystal() {
-                    "已恢复默认光学流光壁纸"
-                } else {
-                    "已恢复默认三层山脊壁纸"
+                let msg = match self.theme_engine.preset() {
+                    StylePreset::LiquidCrystal { palette } if palette.uses_gallery_backdrop() => {
+                        "已恢复默认极简石板/画廊壁纸"
+                    }
+                    StylePreset::LiquidCrystal { .. } => "已恢复默认光学流光壁纸",
+                    _ => "已恢复默认三层山脊壁纸",
                 };
                 self.toasts.push(ToastKind::Info, msg);
                 self.trigger_click_pulse(origin_phys);
@@ -459,6 +461,36 @@ mod tests {
         );
         assert!(state.active_theme().is_light);
         assert_eq!(state.active_theme().surface.curved_glass, 1.0);
+
+        state.handle_actions(
+            &[DispatchedAction {
+                widget_id: WidgetId::from_label("kit_pop_liquid-slate"),
+                action_tag: APPEARANCE_ACTIONS.liquid_slate,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(!state.active_theme().is_light);
+        assert_eq!(state.active_theme().surface.curved_glass, 0.38);
+        assert_eq!(state.active_backdrop().map(|b| b.curved_glass), Some(0.38));
+        assert!(state.needs_animation_frame());
+        for _ in 0..80 {
+            state.tick(0.016, &mut sink);
+        }
+        assert!(!state.needs_animation_frame(), "idle liquid-slate must stop animation pump");
+
+        state.handle_actions(
+            &[DispatchedAction {
+                widget_id: WidgetId::from_label("kit_pop_liquid-gallery"),
+                action_tag: APPEARANCE_ACTIONS.liquid_gallery,
+            }],
+            &mut ctx,
+            &mut sink,
+        );
+        assert!(state.active_theme().is_light);
+        assert_eq!(state.active_theme().surface.curved_glass, 0.38);
+        assert_eq!(state.active_backdrop().map(|b| b.curved_glass), Some(0.38));
+
         let metrics = prism_core::EngineFrameMetrics::default();
         let _view = crate::ui_view::build_main_view(&state, &mut ctx, &metrics);
         state.popover_open = true;
