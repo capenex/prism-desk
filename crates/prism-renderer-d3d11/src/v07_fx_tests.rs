@@ -397,7 +397,7 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
 
 #[test]
 fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
-    assert_eq!(core::mem::size_of::<crate::device::SceneGlobalsCpu>(), 128);
+    assert_eq!(core::mem::size_of::<crate::device::SceneGlobalsCpu>(), 144);
 
     let (w, h) = (480u32, 320u32);
     let scale = ScaleFactor::new(1.0);

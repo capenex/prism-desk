@@ -1,18 +1,18 @@
 //! 极光流彩（Aurora Curtain）实时 GPU 氛围与交互展示页 —— 冰岛极夜音乐 & 专注桌面
 
 use crate::{
-    StyleShowcaseApp, ACT_AURORA_FOLLOW_SW, ACT_AURORA_SPATIAL_SW, ACT_FLOW_TOGGLE,
+    StyleShowcaseApp, ACT_AURORA_SOLAR_SW, ACT_AURORA_SPATIAL_SW, ACT_FLOW_TOGGLE,
     ACT_FOCUS_RESET, ACT_FOCUS_TOGGLE, ACT_LIKE_TOGGLE, ACT_MOOD_BASE, ACT_NEXT_TRACK,
-    ACT_PLAY_TOGGLE, ACT_PREV_TRACK, DRAG_AURORA_BRIGHT, DRAG_WAVE_PROGRESS,
-    ID_AURORA_BRIGHT_SLIDER, ID_AURORA_FOLLOW_SW, ID_AURORA_SPATIAL_SW, ID_FLOW_TOGGLE,
+    ACT_PLAY_TOGGLE, ACT_PREV_TRACK, DRAG_AURORA_KP, DRAG_WAVE_PROGRESS,
+    ID_AURORA_KP_SLIDER, ID_AURORA_SOLAR_SW, ID_AURORA_SPATIAL_SW, ID_FLOW_TOGGLE,
     ID_FOCUS_RESET, ID_FOCUS_TOGGLE, ID_LIKE_TOGGLE, ID_MOOD_BASE, ID_NEXT_TRACK, ID_PLAY_TOGGLE,
     ID_PREV_TRACK, ID_WAVE_PROGRESS,
 };
 use prism_core::{col, row, Align, Div, Justify, ShaderCanvas, Text, UiContext};
 use prism_kit::{
-    aurora_beam_card, aurora_glow_slider, aurora_glow_switch, aurora_icon_circle,
-    aurora_mood_switcher, aurora_pill_button, aurora_wave_progress, kit_icon, AuroraMood,
-    AuroraWaveProps, KitIcon,
+    aurora_beam_card, aurora_geomagnetic_slider, aurora_icon_circle, aurora_mood_switcher,
+    aurora_pill_button, aurora_plasma_readout, aurora_reconnection_switch, aurora_wave_progress,
+    kit_icon, AuroraMood, AuroraWaveProps, KitIcon,
 };
 use prism_math::{Color, LogicalPx, Point, Rect};
 
@@ -253,7 +253,7 @@ fn build_music_card(
         )
         .child(like_btn);
 
-    let beam_s = (0.45 + 0.55 * app.aurora_brightness).clamp(0.25, 1.0);
+    let beam_s = (0.58 + 0.42 * app.aurora_kp).clamp(0.45, 1.0);
     aurora_beam_card(mood, 26.0, beam_s)
         .padding_xy(26.0, 24.0)
         .justify(Justify::SpaceBetween)
@@ -403,10 +403,10 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
         );
 
     let timer_block = col()
-        .gap(4.0)
-        .child(Text::new(time_text).mono().size(48.0).color(Color::WHITE))
+        .gap(6.0)
+        .child(aurora_plasma_readout(time_text, mood, app.fluid_time, app.aurora_kp))
         .child(
-            Text::new("沉浸在旋转极光光束与微星尘之中，安静完成这一轮专注。")
+            Text::new("3D 体积电离层极光与太阳风粒子在卡片四周实时绕流，伴你完成本轮专注。")
                 .size(12.0)
                 .color(Color::from_rgba8(216, 228, 248, 218))
                 .wrap(),
@@ -442,7 +442,7 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
             false,
         ));
 
-    let beam_s = (0.42 + 0.54 * app.aurora_brightness).clamp(0.25, 1.0);
+    let beam_s = (0.58 + 0.42 * app.aurora_kp).clamp(0.45, 1.0);
     aurora_beam_card(mood, 24.0, beam_s)
         .padding_xy(20.0, 18.0)
         .justify(Justify::SpaceBetween)
@@ -453,10 +453,17 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
 
 fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMood) -> Div {
     let [c0, _, _] = mood.swatches();
+    let kp_val = 2.0 + app.aurora_kp * 7.0;
+    let kp_col = if kp_val >= 6.5 {
+        Color::from_rgba8(255, 118, 198, 255)
+    } else {
+        c0.lerp_linear(Color::WHITE, 0.35)
+    };
+
     let header = row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new("高动态极光色盘与光束").size(15.0).semibold().color(Color::WHITE))
+        .child(Text::new("3D 体积极光与地磁暴控制").size(15.0).semibold().color(Color::WHITE))
         .child(aurora_pill_button(
             ctx,
             ID_FLOW_TOGGLE,
@@ -482,11 +489,12 @@ fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: Au
                 .align(Align::Center)
                 .gap(8.0)
                 .child(Text::new("空间环绕").size(12.5).semibold().color(Color::WHITE))
-                .child(aurora_glow_switch(
+                .child(aurora_reconnection_switch(
                     ctx,
                     ID_AURORA_SPATIAL_SW,
                     ACT_AURORA_SPATIAL_SW,
                     app.spatial_audio,
+                    app.spatial_reconn_t,
                     mood,
                 )),
         )
@@ -494,43 +502,45 @@ fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: Au
             row()
                 .align(Align::Center)
                 .gap(8.0)
-                .child(Text::new("极光追随").size(12.5).semibold().color(Color::WHITE))
-                .child(aurora_glow_switch(
+                .child(Text::new("太阳风绕卡").size(12.5).semibold().color(Color::WHITE))
+                .child(aurora_reconnection_switch(
                     ctx,
-                    ID_AURORA_FOLLOW_SW,
-                    ACT_AURORA_FOLLOW_SW,
-                    app.aurora_follow,
+                    ID_AURORA_SOLAR_SW,
+                    ACT_AURORA_SOLAR_SW,
+                    app.solar_wind_enabled,
+                    app.solar_wind_reconn_t,
                     mood,
                 )),
         );
 
-    let brightness_row = row()
+    let kp_row = row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
         .gap(10.0)
-        .child(Text::new("光幕亮度").size(12.5).semibold().color(Color::WHITE))
-        .child(aurora_glow_slider(
+        .child(Text::new("地磁暴").size(12.5).semibold().color(Color::WHITE))
+        .child(aurora_geomagnetic_slider(
             ctx,
-            ID_AURORA_BRIGHT_SLIDER,
-            DRAG_AURORA_BRIGHT,
-            app.aurora_brightness,
+            ID_AURORA_KP_SLIDER,
+            DRAG_AURORA_KP,
+            app.aurora_kp,
             mood,
-            232.0,
+            224.0,
+            app.fluid_time,
         ))
         .child(
-            Text::new(format!("{}%", (app.aurora_brightness * 100.0).round() as u32))
+            Text::new(format!("Kp {:.1}", kp_val))
                 .mono()
                 .size(12.0)
                 .semibold()
-                .color(c0.lerp_linear(Color::WHITE, 0.35)),
+                .color(kp_col),
         );
 
-    let beam_s = (0.45 + 0.55 * app.aurora_brightness).clamp(0.25, 1.0);
+    let beam_s = (0.58 + 0.42 * app.aurora_kp).clamp(0.45, 1.0);
     aurora_beam_card(mood, 24.0, beam_s)
         .padding_xy(20.0, 18.0)
         .justify(Justify::SpaceBetween)
         .child(header)
         .child(switcher)
         .child(toggles_row)
-        .child(brightness_row)
+        .child(kp_row)
 }

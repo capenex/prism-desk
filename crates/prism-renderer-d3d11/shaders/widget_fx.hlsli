@@ -48,7 +48,7 @@ float3 aurora_boost_vivid(float3 c)
     return (peak > 0.02) ? saturate(sat / max(peak, 0.65)) : float3(0.08, 0.95, 0.68);
 }
 
-// Returns premultiplied additive/emissive aurora beam light (rgb + alpha) around rounded contour
+// Returns premultiplied additive/emissive chromatic Fresnel aurora rim + cursor magnetic storm arcs + button hover curtain ripple
 float4 eval_aurora_beam_overlay(
     float2 p,
     float2 center,
@@ -59,9 +59,14 @@ float4 eval_aurora_beam_overlay(
     float  fluid_t,
     float  fx_s,
     float4 cursor_p,
-    float  ds
+    float  ds,
+    float4 aurora_fx,
+    float  hover_sheen
 )
 {
+    float kp = clamp(aurora_fx.x, 0.0, 1.0);
+    int mood = (int)round(clamp(aurora_fx.z, 0.0, 2.0));
+
     // Derive harmonious 3-color aurora triad directly from widget border/fill hue!
     float3 b_rgb = (border_pm.a > 0.015) ? saturate(border_pm.rgb / border_pm.a) : float3(0.08, 0.95, 0.68);
     float3 f_rgb = (fill_pm.a > 0.02) ? saturate(fill_pm.rgb / fill_pm.a) : b_rgb;
@@ -72,9 +77,11 @@ float4 eval_aurora_beam_overlay(
         : ((f_sat > 0.08) ? f_rgb : float3(0.06, 0.94, 0.66));
 
     float3 col_a = aurora_boost_vivid(seed);
-    // Distinct multi-color aurora triad (e.g., Emerald -> Electric Blue -> Glacier Star-Violet!)
+    // Distinct multi-color aurora triad: Emerald Cyan -> Indigo Blue -> Magenta Violet!
     float3 col_b = aurora_boost_vivid(aurora_hue_shift(col_a, 1.18));
     float3 col_c = aurora_boost_vivid(aurora_hue_shift(col_a, 2.38));
+    float3 col_mag = (mood == 2) ? float3(1.00, 0.30, 0.45) : float3(0.96, 0.14, 0.64);
+    col_c = lerp(col_c, col_mag, 0.45 + 0.35 * kp);
 
     // Aspect-normalized perimeter angle so beams glide at steady speed along wide cards & pill buttons
     float2 rel = p - center;
@@ -82,51 +89,123 @@ float4 eval_aurora_beam_overlay(
     float theta = atan2(norm_rel.y, norm_rel.x);
 
     // Beam 1: Primary sculpted emerald/accent silk comet rotating clockwise with blue transition tail
-    float a1 = theta - fluid_t * 1.20;
-    float beam1 = pow(0.5 + 0.5 * cos(a1), 7.2);
-    float tail1 = pow(0.5 + 0.5 * cos(a1 + 0.62), 3.6) * 0.55;
+    float speed_mul = lerp(1.0, 1.55, kp);
+    float a1 = theta - fluid_t * 1.18 * speed_mul;
+    float beam1 = pow(0.5 + 0.5 * cos(a1), 6.8);
+    float tail1 = pow(0.5 + 0.5 * cos(a1 + 0.62), 3.4) * 0.58;
 
-    // Beam 2: Counter-rotating contrasting star-violet/magenta comet on opposite perimeter arc
-    float a2 = theta + fluid_t * 0.84 - 2.45;
-    float beam2 = pow(0.5 + 0.5 * cos(a2), 7.6);
-    float tail2 = pow(0.5 + 0.5 * cos(a2 - 0.58), 3.8) * 0.52;
+    // Beam 2: Counter-rotating contrasting magenta-violet comet on opposite perimeter arc
+    float a2 = theta + fluid_t * 0.86 * speed_mul - 2.45;
+    float beam2 = pow(0.5 + 0.5 * cos(a2), 7.2);
+    float tail2 = pow(0.5 + 0.5 * cos(a2 - 0.58), 3.6) * 0.54;
 
-    // Restrained iridescent rim floor so the 2 racing multi-color comets pop in bold contrast!
+    // Iridescent chromatic Fresnel floor along the entire rounded contour
     float floor_mix = 0.5 + 0.5 * sin(theta * 2.0 - fluid_t * 0.95);
-    float3 floor_col = lerp(col_b, col_c, floor_mix) * 0.14;
+    float3 floor_col = lerp(col_b, col_c, floor_mix) * lerp(0.16, 0.28, kp);
 
     float3 beam_rgb =
         floor_col +
         col_a * (beam1 * 1.48) +
-        col_b * (tail1 * 1.15 + beam2 * 0.35) +
-        col_c * (beam2 * 1.55 + tail2 * 1.05);
+        col_b * (tail1 * 1.18 + beam2 * 0.38) +
+        col_c * (beam2 * 1.58 + tail2 * 1.08);
 
-    float energy = saturate(0.14 + beam1 * 1.15 + tail1 * 0.55 + beam2 * 1.10 + tail2 * 0.50);
+    float energy = saturate(0.16 + beam1 * 1.15 + tail1 * 0.55 + beam2 * 1.10 + tail2 * 0.50);
 
-    // Cursor proximity spotlight arc right along the nearest border segment!
+    // Distance in logical pixels + zero-clip quad fade
+    float d_l = d / max(ds, 0.5);
+    float quad_fade = 1.0 - smoothstep(9.0, 14.5, d_l);
+
+    // 1. Chromatic Aberration Fresnel Rim (R/G/B slightly offset along normal for prism edge shimmer!)
+    float ca_shift = lerp(0.42, 0.85, kp) * (0.75 + 0.25 * sin(theta * 3.0 + fluid_t * 1.2));
+    float core_r = exp(-pow((d_l + 0.65 - ca_shift) / 1.08, 2.0));
+    float core_g = exp(-pow((d_l + 0.65) / 1.02, 2.0));
+    float core_b = exp(-pow((d_l + 0.65 + ca_shift) / 1.08, 2.0));
+    float3 ca_profile = float3(core_r, core_g, core_b);
+    float core_line = max(core_g, max(core_r, core_b) * 0.82);
+
+    // 2. Cursor proximity HDR boost + crackling Magnetic Storm Arcs leaping off the card rim!
     float cur_arc = 0.0;
+    float3 storm_arc_rgb = float3(0.0, 0.0, 0.0);
+    float storm_arc_a = 0.0;
     if (cursor_p.z > 0.5)
     {
-        float d_cur = length((p - cursor_p.xy) / max(ds, 0.5));
-        cur_arc = exp(-(d_cur * d_cur) / (2.0 * 88.0 * 88.0));
-        float3 cur_col = lerp(col_a, float3(1.0, 1.0, 1.0), 0.56);
-        beam_rgb += cur_col * (cur_arc * 1.85);
-        energy = saturate(energy + cur_arc * 1.20);
+        float2 d_cur_l = (p - cursor_p.xy) / max(ds, 0.5);
+        float d_cur = length(d_cur_l);
+        cur_arc = exp(-(d_cur * d_cur) / (2.0 * 92.0 * 92.0));
+        float3 cur_col = lerp(col_a, float3(1.0, 1.0, 1.0), 0.54);
+        beam_rgb += cur_col * (cur_arc * lerp(1.75, 2.60, kp));
+        energy = saturate(energy + cur_arc * 1.35);
+
+        // Magnetic Storm Arc filaments crackling outward from rim near cursor!
+        if (d_cur < 155.0 && d_l > -3.5 && d_l < 14.3)
+        {
+            float arc_prox = exp(-(d_cur * d_cur) / (2.0 * 66.0 * 66.0));
+            float out_t = saturate((d_l + 0.8) / 12.2);
+            float tang = atan2(d_cur_l.y, d_cur_l.x);
+            float perim_s = theta * (length(half_size) / max(ds, 0.5)) * 0.072;
+
+            float arc_acc = 0.0;
+            [unroll]
+            for (int k = 0; k < 3; ++k)
+            {
+                float fk = (float)k;
+                float freq = 2.05 + fk * 0.95;
+                float phase = fluid_t * (9.2 + fk * 3.4) + fk * 4.7;
+                float jag1 = (xuan_vnoise(float2(d_l * 0.62 + fk * 11.3, phase)) - 0.5) * 2.4;
+                float jag2 = (xuan_vnoise(float2(d_l * 1.45 - fk * 7.1, phase * 1.35)) - 0.5) * 1.1;
+                float branch_wave = sin(perim_s * freq + tang * 2.5 + (jag1 + jag2) * 2.6 - phase * 0.32);
+                float filament = exp(-abs(branch_wave) * lerp(15.0, 9.5, out_t));
+                float reach = (1.0 - smoothstep(2.0, 12.6 + fk * 0.6, max(d_l, 0.0))) * smoothstep(-2.4, 0.1, d_l);
+                arc_acc += filament * reach * (1.0 - fk * 0.18);
+            }
+            float arc_energy = arc_acc * arc_prox * quad_fade * lerp(1.05, 2.35, kp);
+            float3 arc_col = lerp(col_a, col_c, smoothstep(0.10, 0.80, out_t));
+            arc_col = lerp(arc_col, float3(1.0, 1.0, 1.0), saturate(arc_acc * 0.72));
+            storm_arc_rgb = arc_col * (arc_energy * 2.10);
+            storm_arc_a = saturate(arc_energy * 0.86);
+        }
     }
 
-    // Distance profile: crisp incandescent core filament on rim + clean jewel-like outer bloom (zero quad cutoff!)
-    float d_l = d / max(ds, 0.5);
-    float quad_fade = 1.0 - smoothstep(8.5, 14.5, d_l);
-    float core_line = exp(-pow((d_l + 0.65) / 1.08, 2.0));
-    float inner_glow = (d_l <= 0.4) ? exp(-max(-d_l, 0.0) / 2.8) * 0.36 : 0.0;
-    float outer_glow = (d_l > -1.0) ? exp(-max(d_l, 0.0) / 3.2) * 0.56 * quad_fade : 0.0;
+    float inner_glow = (d_l <= 0.4) ? exp(-max(-d_l, 0.0) / 2.6) * 0.28 : 0.0;
+    float outer_glow = (d_l > -1.0) ? exp(-max(d_l, 0.0) / 2.8) * lerp(0.44, 0.62, kp) * quad_fade : 0.0;
 
-    float3 core_col = lerp(beam_rgb, float3(1.0, 1.0, 1.0), 0.42 * saturate(beam1 + beam2 + cur_arc));
-    float3 glow_rgb = core_col * (core_line * (1.02 + 0.58 * cur_arc))
-                    + beam_rgb * ((inner_glow + outer_glow) * (0.70 + 0.50 * energy));
+    float3 core_col = lerp(beam_rgb, float3(1.0, 1.0, 1.0), 0.30 * saturate(beam1 + beam2 + cur_arc));
+    // Apply chromatic Fresnel profile per RGB channel!
+    float3 ca_tint = lerp(float3(1.0, 1.0, 1.0), float3(1.16, 1.02, 1.22), saturate(0.45 + 0.55 * kp));
+    float3 glow_rgb = (core_col * ca_profile * ca_tint) * (0.95 + 0.58 * cur_arc)
+                    + beam_rgb * ((inner_glow + outer_glow) * (0.58 + 0.42 * energy))
+                    + storm_arc_rgb;
+
+    // 3. Button Hover Vertical Ionized Curtain Ripple (rises from bottom inside hovered compact aurora buttons!)
+    float ripple_a = 0.0;
+    float half_h_l = half_size.y / max(ds, 0.5);
+    if (d_l < -0.5 && hover_sheen > 0.30 && half_h_l <= 34.0)
+    {
+        float v_up = saturate(1.0 - (p.y - (center.y - half_size.y)) / max(half_size.y * 2.0, 1.0));
+        float x_l = (p.x - center.x) / max(ds, 0.5);
+        float hover_gate = saturate((hover_sheen - 0.30) / 0.55);
+        if (cursor_p.z > 0.5)
+        {
+            float2 cd = abs(p - cursor_p.xy);
+            float inside_cur = (1.0 - smoothstep(half_size.x * 0.8, half_size.x + 28.0 * ds, cd.x))
+                             * (1.0 - smoothstep(half_size.y * 0.8, half_size.y + 20.0 * ds, cd.y));
+            hover_gate = max(hover_gate * 0.35, inside_cur * saturate(hover_sheen * 1.35));
+        }
+        if (hover_gate > 0.01)
+        {
+            float wave = 0.5 + 0.5 * sin(v_up * 6.5 - fluid_t * 6.2);
+            float rays = pow(0.5 + 0.5 * sin(x_l * 0.34 + fluid_t * 3.4 + wave * 1.6), 2.4);
+            float env = smoothstep(0.0, 0.22, v_up) * pow(1.0 - v_up, 0.85) * saturate(-d_l / 2.2);
+            float3 cur_c = lerp(col_c, col_a, smoothstep(0.05, 0.55, v_up));
+            float curtain_e = (0.35 + 0.65 * rays) * (0.45 + 0.55 * wave) * env * hover_gate * (0.48 + 0.36 * kp);
+            glow_rgb += cur_c * curtain_e;
+            ripple_a = saturate(curtain_e * 0.55);
+        }
+    }
 
     glow_rgb *= fx_s;
-    float glow_a = saturate((core_line * 0.72 + outer_glow * 0.32 + inner_glow * 0.22) * fx_s * (0.42 + 0.58 * energy));
+    float glow_a = saturate((core_line * 0.72 + outer_glow * 0.34 + inner_glow * 0.22 + storm_arc_a + ripple_a)
+                            * fx_s * (0.42 + 0.58 * energy));
     return float4(glow_rgb, glow_a);
 }
 

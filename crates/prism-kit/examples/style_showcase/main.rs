@@ -42,8 +42,8 @@ pub const ID_FOCUS_TOGGLE: WidgetId = WidgetId(0x9020);
 pub const ID_FOCUS_RESET: WidgetId = WidgetId(0x9021);
 pub const ID_FLOW_TOGGLE: WidgetId = WidgetId(0x9022);
 pub const ID_AURORA_SPATIAL_SW: WidgetId = WidgetId(0x9023);
-pub const ID_AURORA_FOLLOW_SW: WidgetId = WidgetId(0x9024);
-pub const ID_AURORA_BRIGHT_SLIDER: WidgetId = WidgetId(0x9025);
+pub const ID_AURORA_SOLAR_SW: WidgetId = WidgetId(0x9024);
+pub const ID_AURORA_KP_SLIDER: WidgetId = WidgetId(0x9025);
 pub const ID_MOOD_BASE: u64 = 0x9030;
 pub const ID_XUAN_CANVAS: WidgetId = WidgetId(0x9100);
 pub const ID_XUAN_DROP_BLACK: WidgetId = WidgetId(0x9101);
@@ -78,7 +78,7 @@ pub const ACT_FOCUS_TOGGLE: u32 = 120;
 pub const ACT_FOCUS_RESET: u32 = 121;
 pub const ACT_FLOW_TOGGLE: u32 = 122;
 pub const ACT_AURORA_SPATIAL_SW: u32 = 123;
-pub const ACT_AURORA_FOLLOW_SW: u32 = 124;
+pub const ACT_AURORA_SOLAR_SW: u32 = 124;
 pub const ACT_MOOD_BASE: u32 = 130;
 pub const ACT_XUAN_DROP_BLACK: u32 = 140;
 pub const ACT_XUAN_DROP_RED: u32 = 141;
@@ -98,7 +98,7 @@ pub const ACT_FERRO_RESET: u32 = 158;
 
 pub const DRAG_WAVE_PROGRESS: u32 = 200;
 pub const DRAG_XUAN_BRUSH: u32 = 201;
-pub const DRAG_AURORA_BRIGHT: u32 = 202;
+pub const DRAG_AURORA_KP: u32 = 202;
 pub const DRAG_FERRO_FIELD: u32 = 203;
 pub const DRAG_FERRO_SPIKE: u32 = 204;
 
@@ -123,8 +123,10 @@ pub struct StyleShowcaseApp {
     pub focus_running: bool,
     pub focus_remaining_secs: f32,
     pub spatial_audio: bool,
-    pub aurora_follow: bool,
-    pub aurora_brightness: f32,
+    pub spatial_reconn_t: f32,
+    pub solar_wind_enabled: bool,
+    pub solar_wind_reconn_t: f32,
+    pub aurora_kp: f32,
     pub xuan_brush: XuanBrushState,
     xuan_frame_input: Option<FluidFieldInput>,
     xuan_drop_seq: usize,
@@ -154,8 +156,10 @@ impl StyleShowcaseApp {
             focus_running: true,
             focus_remaining_secs: 24.0 * 60.0 + 50.0,
             spatial_audio: true,
-            aurora_follow: true,
-            aurora_brightness: 0.82,
+            spatial_reconn_t: 0.0,
+            solar_wind_enabled: true,
+            solar_wind_reconn_t: 0.0,
+            aurora_kp: 0.24,
             xuan_brush,
             xuan_frame_input: None,
             xuan_drop_seq: 0,
@@ -246,26 +250,10 @@ impl StyleShowcaseApp {
             (Color::WHITE, Color::from_rgba8(202, 214, 238, 215))
         };
         let (logo_top, logo_bot, subtitle) = match self.mode {
-            ShowcaseMode::Aurora => (
-                self.aurora_mood.swatches()[0],
-                self.aurora_mood.swatches()[1],
-                "极光流彩特效库 · 实时弥散光斑与通透磨砂浮卡",
-            ),
-            ShowcaseMode::Xuan => (
-                Color::from_rgba8(182, 46, 36, 255),
-                Color::from_rgba8(146, 32, 24, 255),
-                "宣纸水墨特效库 · 手工纸纤维毛细晕染与干湿沉淀",
-            ),
-            ShowcaseMode::Ferro => (
-                Color::from_rgba8(96, 118, 148, 255),
-                Color::from_rgba8(32, 40, 56, 255),
-                "液态磁流体特效库 · 3D 磁尖刺与液态铬银水银拉桥",
-            ),
-            ShowcaseMode::Bento => (
-                Color::from_rgba8(37, 99, 235, 255),
-                Color::from_rgba8(29, 78, 216, 255),
-                "便当盒通用库 · 黑白强反差与清晰数据分区",
-            ),
+            ShowcaseMode::Aurora => (self.aurora_mood.swatches()[0], self.aurora_mood.swatches()[1], "3D 体积电离层极光 · 太阳风粒子绕卡与 HDR 磨砂"),
+            ShowcaseMode::Xuan => (Color::from_rgba8(182, 46, 36, 255), Color::from_rgba8(146, 32, 24, 255), "宣纸水墨特效库 · 手工纸纤维毛细晕染与干湿沉淀"),
+            ShowcaseMode::Ferro => (Color::from_rgba8(96, 118, 148, 255), Color::from_rgba8(32, 40, 56, 255), "液态磁流体特效库 · 3D 磁尖刺与液态铬银水银拉桥"),
+            ShowcaseMode::Bento => (Color::from_rgba8(37, 99, 235, 255), Color::from_rgba8(29, 78, 216, 255), "便当盒通用库 · 黑白强反差与清晰数据分区"),
         };
 
         let left = row()
@@ -378,8 +366,8 @@ impl PrismApplication for StyleShowcaseApp {
             AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_WAVE_PROGRESS => {
                 self.wave_progress = drag_ratio(d.position.x.0, d.target_rect, 10.0);
             }
-            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_AURORA_BRIGHT => {
-                self.aurora_brightness = drag_ratio(d.position.x.0, d.target_rect, 9.0);
+            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_AURORA_KP => {
+                self.aurora_kp = drag_ratio(d.position.x.0, d.target_rect, 12.0);
             }
             AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_FERRO_FIELD => {
                 self.ferro.field_strength = 0.40 + drag_ratio(d.position.x.0, d.target_rect, 10.0) * 1.40;
@@ -424,8 +412,14 @@ impl PrismApplication for StyleShowcaseApp {
                 ACT_FOCUS_TOGGLE => self.focus_running = !self.focus_running,
                 ACT_FOCUS_RESET => { self.focus_remaining_secs = 25.0 * 60.0; self.focus_running = true; }
                 ACT_FLOW_TOGGLE => self.flow_enabled = !self.flow_enabled,
-                ACT_AURORA_SPATIAL_SW => self.spatial_audio = !self.spatial_audio,
-                ACT_AURORA_FOLLOW_SW => self.aurora_follow = !self.aurora_follow,
+                ACT_AURORA_SPATIAL_SW => {
+                    self.spatial_audio = !self.spatial_audio;
+                    self.spatial_reconn_t = 0.01;
+                }
+                ACT_AURORA_SOLAR_SW => {
+                    self.solar_wind_enabled = !self.solar_wind_enabled;
+                    self.solar_wind_reconn_t = 0.01;
+                }
                 t if (ACT_MOOD_BASE..ACT_MOOD_BASE + 3).contains(&t) => {
                     let mood = AuroraMood::from_id((t - ACT_MOOD_BASE) as u8);
                     self.aurora_mood = mood;
@@ -472,6 +466,9 @@ impl PrismApplication for StyleShowcaseApp {
                 if self.focus_running && self.focus_remaining_secs > 0.0 {
                     self.focus_remaining_secs = (self.focus_remaining_secs - dt).max(0.0);
                 }
+                for t in [&mut self.spatial_reconn_t, &mut self.solar_wind_reconn_t] {
+                    if *t > 0.0 { *t += dt * 1.95; if *t >= 1.0 { *t = 0.0; } }
+                }
             }
             ShowcaseMode::Xuan => {
                 self.fluid_time = (self.fluid_time + dt) % 600.0;
@@ -490,11 +487,18 @@ impl PrismApplication for StyleShowcaseApp {
             ShowcaseMode::Bento => None,
             ShowcaseMode::Aurora => {
                 let mut bg = self.aurora_mood.scene_backdrop(if self.flow_enabled {
-                    0.55 + 0.75 * self.aurora_brightness
+                    0.72 + 0.68 * self.aurora_kp
                 } else {
                     0.0
                 });
-                bg.saturation_boost = 0.92 + 0.38 * self.aurora_brightness;
+                bg.kp_index = self.aurora_kp;
+                bg.aurora_hdr = true;
+                bg.solar_wind = if self.solar_wind_enabled {
+                    0.75 + 0.65 * self.aurora_kp
+                } else {
+                    0.0
+                };
+                bg.saturation_boost = 1.12 + 0.24 * self.aurora_kp;
                 Some(bg)
             }
             ShowcaseMode::Xuan => Some(xuan_backdrop()),
@@ -562,44 +566,38 @@ struct CliOpts {
     record_widgets_mp4: Option<PathBuf>,
     mode: ShowcaseMode,
     mood: AuroraMood,
+    kp: Option<f32>,
     scale: f32,
 }
 
 fn parse_cli() -> CliOpts {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut opts = CliOpts {
-        headless_png: None,
-        record_mp4: None,
-        record_xuan_ferro_mp4: None,
-        record_widgets_mp4: None,
-        mode: ShowcaseMode::Aurora,
-        mood: AuroraMood::MidnightAurora,
-        scale: 1.5,
+        headless_png: None, record_mp4: None, record_xuan_ferro_mp4: None, record_widgets_mp4: None,
+        mode: ShowcaseMode::Aurora, mood: AuroraMood::MidnightAurora, kp: None, scale: 1.5,
     };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--headless-png" if i + 1 < args.len() => { opts.headless_png = Some(PathBuf::from(&args[i + 1])); i += 2; }
-            "--record-mp4" if i + 1 < args.len() => { opts.record_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
+            "--record-mp4" | "--record-aurora-phase1" if i + 1 < args.len() => { opts.record_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--record-xuan-ferro-mp4" if i + 1 < args.len() => { opts.record_xuan_ferro_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--record-widgets-mp4" if i + 1 < args.len() => { opts.record_widgets_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--mode" if i + 1 < args.len() => {
                 opts.mode = match args[i + 1].to_ascii_lowercase().as_str() {
-                    "bento" => ShowcaseMode::Bento,
-                    "xuan" => ShowcaseMode::Xuan,
-                    "ferro" => ShowcaseMode::Ferro,
-                    _ => ShowcaseMode::Aurora,
+                    "bento" => ShowcaseMode::Bento, "xuan" => ShowcaseMode::Xuan, "ferro" => ShowcaseMode::Ferro, _ => ShowcaseMode::Aurora,
                 };
                 i += 2;
             }
-            "--mood" if i + 1 < args.len() => {
-                if let Ok(v) = args[i + 1].parse::<u8>() { opts.mood = AuroraMood::from_id(v); }
+            "--mood" if i + 1 < args.len() => { if let Ok(v) = args[i + 1].parse::<u8>() { opts.mood = AuroraMood::from_id(v); } i += 2; }
+            "--kp" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<f32>() {
+                    if v.is_finite() { opts.kp = Some(if v > 1.0 { ((v - 2.0) / 7.0).clamp(0.0, 1.0) } else { v.clamp(0.0, 1.0) }); }
+                }
                 i += 2;
             }
             "--scale" if i + 1 < args.len() => {
-                if let Ok(v) = args[i + 1].parse::<f32>() {
-                    if v.is_finite() { opts.scale = v.clamp(1.0, 4.0); }
-                }
+                if let Ok(v) = args[i + 1].parse::<f32>() { if v.is_finite() { opts.scale = v.clamp(1.0, 4.0); } }
                 i += 2;
             }
             _ => i += 1,
@@ -609,10 +607,7 @@ fn parse_cli() -> CliOpts {
 }
 
 fn exit_on_err(label: &str, res: Result<(), String>) {
-    if let Err(err) = res {
-        eprintln!("{label} failed: {err}");
-        std::process::exit(1);
-    }
+    if let Err(err) = res { eprintln!("{label} failed: {err}"); std::process::exit(1); }
 }
 
 fn main() {
@@ -622,7 +617,7 @@ fn main() {
         || opts.record_xuan_ferro_mp4.is_some()
         || opts.record_widgets_mp4.is_some();
 
-    if let Some(p) = opts.headless_png { exit_on_err("headless PNG", recording::export_headless_png(&p, opts.mode, opts.mood, opts.scale)); }
+    if let Some(p) = opts.headless_png { exit_on_err("headless PNG", recording::export_headless_png(&p, opts.mode, opts.mood, opts.kp, opts.scale)); }
     if let Some(p) = opts.record_mp4 { exit_on_err("MP4 recording", recording::record_aurora_mp4(&p, opts.scale)); }
     if let Some(p) = opts.record_xuan_ferro_mp4 { exit_on_err("Xuan+Ferro MP4", recording::record_xuan_ferro_mp4(&p, opts.scale)); }
     if let Some(p) = opts.record_widgets_mp4 { exit_on_err("Widgets MP4", recording::record_widgets_showcase_mp4(&p, opts.scale)); }
@@ -630,13 +625,12 @@ fn main() {
 
     let cfg = WindowConfig {
         title: "Prism-Desk · 四合一视觉风格展台".to_string(),
-        logical_width: WIN_W,
-        logical_height: WIN_H,
-        min_logical_width: 960.0,
-        min_logical_height: 600.0,
+        logical_width: WIN_W, logical_height: WIN_H, min_logical_width: 960.0, min_logical_height: 600.0,
         dark_mode: matches!(opts.mode, ShowcaseMode::Aurora | ShowcaseMode::Ferro),
     };
-    if let Err(err) = run_app(cfg, StyleShowcaseApp::new(opts.mode, opts.mood)) {
+    let mut app = StyleShowcaseApp::new(opts.mode, opts.mood);
+    if let Some(kp) = opts.kp { app.aurora_kp = kp; }
+    if let Err(err) = run_app(cfg, app) {
         eprintln!("style_showcase failed: {err}");
         std::process::exit(1);
     }

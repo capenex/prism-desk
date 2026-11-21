@@ -128,8 +128,7 @@ impl AuroraMood {
             } else {
                 1.0
             },
-            wallpaper_bytes: None,
-            wallpaper_key: 0,
+            ..SceneBackdrop::default()
         }
     }
 

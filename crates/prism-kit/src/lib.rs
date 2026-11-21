@@ -25,7 +25,10 @@ pub use aurora::{
     aurora_card, aurora_icon_circle, aurora_mood_switcher, aurora_pill_button,
     aurora_wave_progress, AuroraMood, AuroraWaveProps,
 };
-pub use aurora_widgets::{aurora_beam_card, aurora_glow_slider, aurora_glow_switch};
+pub use aurora_widgets::{
+    aurora_beam_card, aurora_geomagnetic_slider, aurora_glow_slider, aurora_glow_switch,
+    aurora_plasma_readout, aurora_reconnection_switch,
+};
 pub use bento::{
     bento_col, bento_metric_card, bento_pill_tag, bento_row, bento_spark_card, BentoCard,
     BentoMetricProps, BentoPalette, BentoSparkChart, BentoSparkProps, BentoTone, BENTO_GAP,

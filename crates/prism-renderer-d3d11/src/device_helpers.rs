@@ -29,6 +29,19 @@ pub(crate) fn create_ps(
     ps.ok_or_else(|| "PixelShader is None".to_string())
 }
 
+pub(crate) fn create_cs(
+    device: &ID3D11Device,
+    bytecode: &[u8],
+) -> Result<ID3D11ComputeShader, String> {
+    let mut cs: Option<ID3D11ComputeShader> = None;
+    unsafe {
+        device
+            .CreateComputeShader(bytecode, None, Some(&mut cs))
+            .map_err(|e| format!("CreateComputeShader failed: {e}"))?;
+    }
+    cs.ok_or_else(|| "ComputeShader is None".to_string())
+}
+
 pub(crate) fn create_dynamic_cb(
     device: &ID3D11Device,
     byte_width: usize,

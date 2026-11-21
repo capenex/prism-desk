@@ -18,6 +18,7 @@ cbuffer SceneGlobals : register(b0)
     float4 click_pulse_color;
     float4 optical_params; // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
     float4 fluid_params;   // x = fluid_time_secs, y = fluid_intensity, z = live_capture, w = mode (0=off, 1=wave, 2=xuan_ink)
+    float4 aurora_fx_params; // x = kp_index, y = aurora_hdr, z = mood, w = aurora_mesh
 };
 
 cbuffer BackdropParams : register(b1)
@@ -31,9 +32,11 @@ cbuffer BackdropParams : register(b1)
     float4 extra_params;  // x = grain_strength, y = aspect_ratio (w / h), z = img_aspect (w / h), w = curved_glass (0..1.5)
     float4 curved_params; // xy = cursor_uv (0..1), z = cursor_active (1/0), w = fluid_time_secs
     float4 aurora_params; // x = aurora_mesh (0..1.5), y = mood (0=aurora/1=ocean/2=sunset), z = speed, w = cursor_attract
+    float4 aurora_extra;  // x = kp_index (0..1), y = aurora_hdr (1/0), z = solar_wind (0..1.5), w = reserved
 };
 
 Texture2D<float4> g_src_tex        : register(t0);
+Texture2D<float4> g_blur_tex       : register(t1);
 Texture2D<float4> g_fluid_field    : register(t2);
 SamplerState      g_linear_sampler : register(s0);
 
@@ -270,7 +273,7 @@ float4 ps_gaussian_blur(VSOut input) : SV_TARGET
                 g_src_tex.Sample(g_linear_sampler, uv - off)) * GAUSS_W[i];
     }
 
-    return float4(saturate(sum.rgb), 1.0);
+    return float4(max(sum.rgb, 0.0), 1.0);
 }
 
 float2 apply_curved_display_uv(float2 uv, float curved)
@@ -427,11 +430,15 @@ float4 ps_backdrop_blit(VSOut input) : SV_TARGET
     bool opt_unset = (optical_params.x <= 0.001 && optical_params.y <= 0.001 && optical_params.z <= 0.001);
     float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
     float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
-    sharp_rgb = apply_optical_grade(sharp_rgb, sat_boost, contrast_boost);
 
     if (aurora_params.x > 0.001)
     {
-        sharp_rgb = composite_aurora_details(sharp_rgb, sample_uv, p);
+        float3 blur_hdr = g_blur_tex.Sample(g_linear_sampler, sample_uv).rgb;
+        sharp_rgb = composite_aurora_details(sharp_rgb, blur_hdr, sample_uv, p, sat_boost, contrast_boost);
+    }
+    else
+    {
+        sharp_rgb = apply_optical_grade(sharp_rgb, sat_boost, contrast_boost);
     }
 
     if (fluid_params.w > 1.5)

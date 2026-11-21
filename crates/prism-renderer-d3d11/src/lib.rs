@@ -1,4 +1,5 @@
 pub mod atlas;
+mod backdrop_params;
 mod backdrop_wallpaper;
 pub mod batcher;
 pub mod device;
@@ -6,6 +7,7 @@ mod device_helpers;
 pub mod fluid_sim;
 pub mod glass_backdrop;
 pub mod headless;
+pub mod solar_wind;
 pub mod stage1_contract;
 pub mod svg_raster;
 pub mod swapchain;
@@ -395,6 +397,19 @@ pub(crate) fn execute_passes_on_rtv(
         0.0
     };
 
+    let aurora_fx_params = scene
+        .backdrop
+        .as_ref()
+        .map(|b| {
+            [
+                b.kp_index.clamp(0.0, 1.0),
+                if b.aurora_hdr { 1.0 } else { 0.0 },
+                b.aurora_mood.min(2) as f32,
+                b.aurora_mesh.clamp(0.0, 1.5),
+            ]
+        })
+        .unwrap_or([0.0; 4]);
+
     let mut globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
         window_corner_radius: scene.window_corner_clip_px,
@@ -411,6 +426,7 @@ pub(crate) fn execute_passes_on_rtv(
             0.0,
             fluid_mode_code,
         ],
+        aurora_fx_params,
     };
     gpu.upload_globals(&globals)?;
     gpu.upload_sdf_instances(&batches.all_sdf)?;
@@ -479,6 +495,29 @@ pub(crate) fn execute_passes_on_rtv(
             ctx.DrawInstanced(4, batches.base_sdf_count as u32, 0, 0);
             draw_calls += 1;
         }
+    }
+
+    // Pass 1.5 (Optional): 15,000 GPU Solar Wind Particles + Card SDF Bow-Shock Sparks (0 DC when disabled)
+    draw_calls += backdrop_cache.solar_wind.step_and_draw(
+        gpu,
+        rtv,
+        scene,
+        scene.backdrop.as_ref(),
+        width,
+        height,
+        dpi_scale,
+    )?;
+
+    unsafe {
+        let ctx = &gpu.context;
+        ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+        ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
+        ctx.RSSetState(&gpu.rasterizer_state);
+        ctx.RSSetViewports(Some(&[vp]));
+        ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+        ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+        ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
 
         // Pass 2: Base DirectWrite Glyphs & Atlas Icons (1 DrawCall)
         if batches.base_glyph_count > 0 {

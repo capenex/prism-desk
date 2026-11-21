@@ -175,6 +175,7 @@ fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/aurora_curtain.hlsli");
     println!("cargo:rerun-if-changed=shaders/xuan_paper.hlsli");
     println!("cargo:rerun-if-changed=shaders/theme_transition.hlsl");
+    println!("cargo:rerun-if-changed=shaders/solar_wind.hlsl");
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = PathBuf::from(
@@ -272,6 +273,27 @@ fn run() -> Result<(), String> {
             entry: "ps_fluid_step",
             target: "ps_4_0",
             out_cso: "fluid_sim_ps.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/solar_wind.hlsl",
+            source_name: "solar_wind.hlsl",
+            entry: "cs_solar_wind",
+            target: "cs_5_0",
+            out_cso: "solar_wind_cs.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/solar_wind.hlsl",
+            source_name: "solar_wind.hlsl",
+            entry: "vs_solar_wind",
+            target: "vs_5_0",
+            out_cso: "solar_wind_vs.cso",
+        },
+        ShaderJob {
+            rel_hlsl: "shaders/solar_wind.hlsl",
+            source_name: "solar_wind.hlsl",
+            entry: "ps_solar_wind",
+            target: "ps_5_0",
+            out_cso: "solar_wind_ps.cso",
         },
     ];
 

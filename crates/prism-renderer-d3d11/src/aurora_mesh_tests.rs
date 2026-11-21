@@ -151,3 +151,87 @@ fn aurora_disabled_preserves_zero_overhead_static_cache_warp() {
         .expect("aurora next");
     assert_eq!(a_next, 4, "Advancing fluid_time refreshes aurora sharp+1-round blur");
 }
+
+#[test]
+fn volumetric_hdr_aurora_and_solar_wind_15k_particles_warp() {
+    let (w, h) = (360u32, 240u32);
+    let scale = ScaleFactor::new(1.0);
+    let mut session = HeadlessSession::new(w, h, true).expect("WARP session");
+
+    let make_scene = |kp: f32, solar_wind: f32, t: f32| {
+        let mut s = aurora_scene(0, t, Some([270.0, 62.0]), w, h);
+        if let Some(ref mut bd) = s.backdrop {
+            bd.kp_index = kp;
+            bd.aurora_hdr = true;
+            bd.solar_wind = solar_wind;
+        }
+        s.sdf_rects[0].widget_fx = WidgetFxMode::AuroraBeam(0.92);
+        s.sdf_rects[0].hover_sheen = 0.60;
+        s
+    };
+
+    let s_kp3_no_wind = make_scene(0.15, 0.0, 1.2);
+    let s_kp9_no_wind = make_scene(0.98, 0.0, 1.2);
+    let s_kp9_wind = make_scene(0.98, 1.2, 1.25);
+
+    let px_kp3 = session.render_frame_rgba8(&s_kp3_no_wind, scale).expect("kp3 hdr");
+    let px_kp9 = session.render_frame_rgba8(&s_kp9_no_wind, scale).expect("kp9 hdr");
+    let px_wind = session.render_frame_rgba8(&s_kp9_wind, scale).expect("kp9 solar wind");
+
+    let (kp_max, kp_changed) = rgb_diff_stats(&px_kp3, &px_kp9);
+    assert!(
+        kp_max >= 20 && kp_changed > 3500,
+        "Kp 9 storm must dramatically differ from calm Kp 3 (max={kp_max}, changed={kp_changed})"
+    );
+
+    let (sw_max, sw_changed) = rgb_diff_stats(&px_kp9, &px_wind);
+    assert!(
+        sw_max >= 12 && sw_changed > 200,
+        "15,000 GPU solar wind particles + card sparks must visibly render (max={sw_max}, changed={sw_changed})"
+    );
+
+    // 验证严格惰性显存与 0 DC 释放门禁
+    let mut gpu = GpuDeviceContext::create(true).expect("WARP GPU");
+    let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
+    let mut bd_cache = GlassBackdropCache::new(&gpu.device).expect("bd_cache");
+    let mut te = DirectWriteTextEngine::new().expect("DW");
+    let mut batches = CompiledFrameBatches::default();
+    let rt_desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let rtv = unsafe {
+        let mut tex = None;
+        gpu.device.CreateTexture2D(&rt_desc, None, Some(&mut tex)).expect("tex");
+        let mut rtv = None;
+        gpu.device.CreateRenderTargetView(&tex.expect("tex"), None, Some(&mut rtv)).expect("rtv");
+        rtv.expect("rtv")
+    };
+
+    assert!(!bd_cache.is_solar_wind_allocated(), "Solar wind must start unallocated (0 VRAM)");
+    batches.compile(&s_kp9_no_wind, scale, 1, &gpu, &mut atlas, &mut te);
+    let dc_off = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut bd_cache, &s_kp9_no_wind, &batches, w, h).expect("off");
+    assert!(!bd_cache.is_solar_wind_allocated(), "solar_wind=0 must keep 0 VRAM");
+    assert_eq!(bd_cache.solar_wind_dispatch_count(), 0, "solar_wind=0 must run 0 Compute dispatches");
+
+    batches.compile(&s_kp9_wind, scale, 2, &gpu, &mut atlas, &mut te);
+    let dc_on = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut bd_cache, &s_kp9_wind, &batches, w, h).expect("on");
+    assert!(bd_cache.is_solar_wind_allocated(), "solar_wind>0 must lazily allocate particle buffer");
+    assert!(bd_cache.solar_wind_dispatch_count() >= 1, "solar_wind>0 must run Compute shader");
+    assert_eq!(dc_on, dc_off + 1, "Solar wind adds strictly 1 instanced DrawCall");
+
+    // 关闭太阳风后立即释放显存且不再 Dispatch
+    let dispatches_before = bd_cache.solar_wind_dispatch_count();
+    let dc_released = execute_passes_on_rtv(&mut gpu, &rtv, &atlas, &mut bd_cache, &s_kp9_no_wind, &batches, w, h).expect("released");
+    assert!(!bd_cache.is_solar_wind_allocated(), "Disabling solar_wind must immediately release VRAM");
+    assert_eq!(bd_cache.solar_wind_dispatch_count(), dispatches_before, "Disabled solar_wind must do 0 dispatches");
+    assert_eq!(dc_released, dc_off, "Disabled solar_wind must restore exact DrawCall count");
+}

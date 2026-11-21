@@ -11,32 +11,16 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 fn ev_move(position: Point<LogicalPx>) -> PlatformEvent {
-    PlatformEvent::PointerMoved {
-        position,
-        modifiers: Modifiers::default(),
-    }
+    PlatformEvent::PointerMoved { position, modifiers: Modifiers::default() }
 }
-
 fn ev_down(position: Point<LogicalPx>) -> PlatformEvent {
-    PlatformEvent::PointerDown {
-        position,
-        button: MouseButton::Left,
-        modifiers: Modifiers::default(),
-    }
+    PlatformEvent::PointerDown { position, button: MouseButton::Left, modifiers: Modifiers::default() }
 }
-
 fn ev_up(position: Point<LogicalPx>) -> PlatformEvent {
-    PlatformEvent::PointerUp {
-        position,
-        button: MouseButton::Left,
-        modifiers: Modifiers::default(),
-    }
+    PlatformEvent::PointerUp { position, button: MouseButton::Left, modifiers: Modifiers::default() }
 }
-
 fn env_force_warp() -> bool {
-    std::env::var("PRISM_FORCE_WARP")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
+    std::env::var("PRISM_FORCE_WARP").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
 }
 
 #[inline]
@@ -65,21 +49,7 @@ fn save_bgra_png(path: &Path, bgra: &[u8], w: u32, h: u32) -> Result<(), String>
         }
     }
     let mut child = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgra",
-            "-s",
-            &format!("{w}x{h}"),
-            "-i",
-            "-",
-            "-frames:v",
-            "1",
-        ])
+        .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", &format!("{w}x{h}"), "-i", "-", "-frames:v", "1"])
         .arg(path)
         .stdin(Stdio::piped())
         .spawn()
@@ -106,33 +76,10 @@ fn spawn_ffmpeg_mp4(mp4_path: &Path, w: u32, h: u32) -> Result<(Child, ChildStdi
     }
     let mut child = Command::new("ffmpeg")
         .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgra",
-            "-s",
-            &format!("{w}x{h}"),
-            "-r",
-            "60",
-            "-i",
-            "-",
-            "-c:v",
-            "libx264",
-            "-profile:v",
-            "high",
-            "-level:v",
-            "5.1",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            "18",
-            "-preset",
-            "medium",
-            "-movflags",
-            "+faststart",
+            "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
+            "-s", &format!("{w}x{h}"), "-r", "60", "-i", "-",
+            "-c:v", "libx264", "-profile:v", "high", "-level:v", "5.1",
+            "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium", "-movflags", "+faststart",
         ])
         .arg(mp4_path)
         .stdin(Stdio::piped())
@@ -150,6 +97,7 @@ pub fn export_headless_png(
     out_path: &Path,
     mode: ShowcaseMode,
     mood: AuroraMood,
+    kp_opt: Option<f32>,
     scale_val: f32,
 ) -> Result<(), String> {
     let (w, h, scale) = dims_for_scale(scale_val);
@@ -157,6 +105,9 @@ pub fn export_headless_png(
     driver.set_draw_cursor_overlay(false);
 
     let mut app = StyleShowcaseApp::new(mode, mood);
+    if let Some(kp) = kp_opt {
+        app.aurora_kp = kp.clamp(0.0, 1.0);
+    }
     app.fluid_time = match mood {
         AuroraMood::MidnightAurora => 1.35,
         AuroraMood::DeepOcean => 2.10,
@@ -246,14 +197,15 @@ pub fn export_headless_png(
             }
         }
         ShowcaseMode::Aurora => {
-            // 光标停在左侧播放卡右上沿，同时呈现双束极光流光绕边 + 光标聚光追光弧！
-            for f in 0..14u32 {
+            // 推进 38 帧让 15,000 太阳风粒子完成绕卡弓激波流场演化；高 Kp 磁暴时将光标贴近左侧播放卡右缘缝隙激起磁暴电弧！
+            let storm = app.aurora_kp >= 0.65;
+            for f in 0..38u32 {
                 events.clear();
-                if f == 4 {
-                    events.push(ev_move(pt(650.0, 128.0)));
+                if f == 6 {
+                    events.push(ev_move(if storm { pt(676.0, 215.0) } else { pt(420.0, 96.0) }));
                 }
                 let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
-                if f == 13 {
+                if f == 37 {
                     save_bgra_png(out_path, bgra, w, h)?;
                 }
             }
@@ -275,85 +227,94 @@ pub fn export_headless_png(
     Ok(())
 }
 
-/// 录制 4.5 秒 60fps（270 帧）1.5x HiDPI 极光帷幕翻卷 + 鼠标拨动漩涡 + 三色盘切换 + 频谱跳动动态视频
+/// 录制 5.5 秒 60fps（330 帧）1.5x HiDPI 次世代物理极光 Phase 1 演示视频：
+/// Kp 3 静谧体积极光 -> 拖地磁星芒滑块拉升至 Kp 9 超级磁暴 -> 光标扫卡边炸磁暴电弧与绕卡火花 -> 拨磁重联开关爆能量环 -> 切三色极光
 pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
     let (w, h, scale) = dims_for_scale(scale_val);
     let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
     driver.set_draw_cursor_overlay(true);
 
     let mut app = StyleShowcaseApp::new(ShowcaseMode::Aurora, AuroraMood::MidnightAurora);
-    app.fluid_time = 1.1;
-    app.wave_progress = 0.28;
+    app.aurora_kp = 0.143; // Kp 3.0 起步
+    app.solar_wind_enabled = true;
+    app.fluid_time = 1.2;
+    app.wave_progress = 0.36;
     let mut ctx = UiContext::new(ThemeId::InkNight);
     let (mut ffmpeg, mut stdin) = spawn_ffmpeg_mp4(mp4_path, w, h)?;
 
     let dt = 1.0 / 60.0;
-    let total_frames = 270u32;
+    let total_frames = 330u32;
     let mut events = Vec::with_capacity(4);
-    let mut wave_rect = None;
-    let mut mood_ocean_pt = pt(960.0, 560.0);
-    let mut mood_sunset_pt = pt(1090.0, 560.0);
+    let mut kp_start = pt(820.0, 620.0);
+    let mut kp_end = pt(1060.0, 620.0);
+    let mut solar_sw_pt = pt(1110.0, 575.0);
+    let mut mood_ocean_pt = pt(960.0, 520.0);
+    let mut mood_sunset_pt = pt(1090.0, 520.0);
 
     for f in 0..total_frames {
         events.clear();
         if f == 2 {
-            wave_rect = driver.hit_rect_by_id(crate::ID_WAVE_PROGRESS);
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_KP_SLIDER) {
+                kp_start = pt(r.x.0 + 12.0 + (r.width.0 - 24.0) * 0.143, r.y.0 + r.height.0 * 0.5);
+                kp_end = pt(r.x.0 + r.width.0 - 12.0, r.y.0 + r.height.0 * 0.5);
+            }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_SOLAR_SW) {
+                solar_sw_pt = rect_center(r);
+            }
             if let Some(r) = driver.hit_rect_by_id(WidgetId(crate::ID_MOOD_BASE + 1)) {
-                mood_ocean_pt = pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5);
+                mood_ocean_pt = rect_center(r);
             }
             if let Some(r) = driver.hit_rect_by_id(WidgetId(crate::ID_MOOD_BASE + 2)) {
-                mood_sunset_pt = pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5);
+                mood_sunset_pt = rect_center(r);
             }
         }
 
-        if f < 82 {
-            // 0.0~1.37s：鼠标在午夜北极光主光幕中划出优雅 S 弧，实时拨动激起磁旋涡与追光辉光
-            let u = smoothstep(f as f32 / 81.0);
-            let cx = 210.0 + 720.0 * u;
-            let cy = 320.0 - 145.0 * (u * core::f32::consts::PI * 1.35).sin();
+        if f < 46 {
+            // 0.0~0.77s：静谧 Kp 3 体积极光展示，光标滑向地磁刻度星芒滑块
+            events.push(ev_move(lerp_pt(pt(360.0, 150.0), kp_start, f as f32 / 45.0)));
+        } else if f == 46 {
+            events.push(ev_move(kp_start));
+            events.push(ev_down(kp_start));
+        } else if f <= 132 {
+            // 0.77~2.20s：匀速拉升地磁暴指数 Kp 3 -> Kp 9 超级磁暴！
+            events.push(ev_move(lerp_pt(kp_start, kp_end, (f - 46) as f32 / 86.0)));
+        } else if f == 133 {
+            events.push(ev_up(kp_end));
+        } else if f < 152 {
+            events.push(ev_move(lerp_pt(kp_end, pt(310.0, 88.0), (f - 133) as f32 / 18.0)));
+        } else if f < 212 {
+            // 2.53~3.53s：沿左侧玻璃卡片上沿与右沿慢扫，引爆磁暴电弧 + 太阳风绕卡火花！
+            let u = smoothstep((f - 152) as f32 / 59.0);
+            let (cx, cy) = if u < 0.55 {
+                let s = u / 0.55;
+                (310.0 + 388.0 * s, 88.0 + 18.0 * (s * core::f32::consts::PI).sin())
+            } else {
+                let s = (u - 0.55) / 0.45;
+                (698.0 + 6.0 * (s * core::f32::consts::PI).sin(), 88.0 + 290.0 * s)
+            };
             events.push(ev_move(pt(cx, cy)));
-        } else if let Some(wr) = wave_rect {
-            let y_mid = wr.y.0 + wr.height.0 * 0.5;
-            let x_start = wr.x.0 + wr.width.0 * 0.28;
-            let x_end = wr.x.0 + wr.width.0 * 0.80;
-            if f == 82 {
-                events.push(ev_move(pt(x_start, y_mid)));
-                events.push(ev_down(pt(x_start, y_mid)));
-            } else if f <= 136 {
-                let u = smoothstep((f - 82) as f32 / 54.0);
-                let cx = x_start + (x_end - x_start) * u;
-                events.push(ev_move(pt(cx, y_mid)));
-            } else if f == 137 {
-                events.push(ev_up(pt(x_end, y_mid)));
-            } else if f < 152 {
-                let u = smoothstep((f - 137) as f32 / 14.0);
-                let cx = x_end + (mood_ocean_pt.x.0 - x_end) * u;
-                let cy = y_mid + (mood_ocean_pt.y.0 - y_mid) * u;
-                events.push(ev_move(pt(cx, cy)));
-            } else if f == 152 {
-                events.push(ev_down(mood_ocean_pt));
-                events.push(ev_up(mood_ocean_pt));
-            } else if (162..196).contains(&f) {
-                // 切入深海荧光后轻扫上方极光帷幕展示漩涡互动
-                let u = smoothstep((f - 162) as f32 / 33.0);
-                let cx = mood_ocean_pt.x.0 - 260.0 * (u * core::f32::consts::PI).sin();
-                let cy = mood_ocean_pt.y.0 - 260.0 * (u * core::f32::consts::PI).sin();
-                events.push(ev_move(pt(cx, cy)));
-            } else if (196..208).contains(&f) {
-                let u = smoothstep((f - 196) as f32 / 11.0);
-                let cx = mood_ocean_pt.x.0 + (mood_sunset_pt.x.0 - mood_ocean_pt.x.0) * u;
-                let cy = mood_ocean_pt.y.0 + (mood_sunset_pt.y.0 - mood_ocean_pt.y.0) * u;
-                events.push(ev_move(pt(cx, cy)));
-            } else if f == 208 {
-                events.push(ev_down(mood_sunset_pt));
-                events.push(ev_up(mood_sunset_pt));
-            } else if (216..270).contains(&f) {
-                // 切入鎏金晚霞后缓缓扫过金色丝绸光带收尾
-                let u = smoothstep((f - 216) as f32 / 53.0);
-                let cx = mood_sunset_pt.x.0 - 520.0 * u;
-                let cy = mood_sunset_pt.y.0 - 300.0 * u - 55.0 * (u * core::f32::consts::PI).sin();
-                events.push(ev_move(pt(cx, cy)));
-            }
+        } else if f < 226 {
+            events.push(ev_move(lerp_pt(pt(698.0, 378.0), solar_sw_pt, (f - 212) as f32 / 13.0)));
+        } else if f == 226 {
+            // 3.77s：拨动磁重联开关（关 -> 能量环相变爆发）
+            events.push(ev_down(solar_sw_pt));
+            events.push(ev_up(solar_sw_pt));
+        } else if f == 246 {
+            // 4.10s：再次拨回开启（再次触发磁重联青紫能量环 + 太阳风粒子瞬间重生！）
+            events.push(ev_down(solar_sw_pt));
+            events.push(ev_up(solar_sw_pt));
+        } else if (256..268).contains(&f) {
+            events.push(ev_move(lerp_pt(solar_sw_pt, mood_ocean_pt, (f - 256) as f32 / 11.0)));
+        } else if f == 268 {
+            events.push(ev_down(mood_ocean_pt));
+            events.push(ev_up(mood_ocean_pt));
+        } else if (286..298).contains(&f) {
+            events.push(ev_move(lerp_pt(mood_ocean_pt, mood_sunset_pt, (f - 286) as f32 / 11.0)));
+        } else if f == 298 {
+            events.push(ev_down(mood_sunset_pt));
+            events.push(ev_up(mood_sunset_pt));
+        } else if (304..330).contains(&f) {
+            events.push(ev_move(lerp_pt(mood_sunset_pt, pt(680.0, 210.0), (f - 304) as f32 / 25.0)));
         }
 
         let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
@@ -368,7 +329,7 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
         return Err(format!("ffmpeg MP4 exited with {status}"));
     }
     eprintln!(
-        "[record] encoded {w}x{h} @ 60fps (4.50s, 270 frames) -> {}",
+        "[record] encoded {w}x{h} @ 60fps (5.50s, 330 frames) -> {}",
         mp4_path.display()
     );
     Ok(())
@@ -540,7 +501,7 @@ pub fn record_widgets_showcase_mp4(mp4_path: &Path, scale_val: f32) -> Result<()
         }
         if f == 124 {
             if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_SPATIAL_SW) { p_aurora_sw = rect_center(r); }
-            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_BRIGHT_SLIDER) {
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_KP_SLIDER) {
                 p_aurora_sl_l = pt(r.x.0 + r.width.0 * 0.25, r.y.0 + r.height.0 * 0.5);
                 p_aurora_sl_r = pt(r.x.0 + r.width.0 * 0.96, r.y.0 + r.height.0 * 0.5);
             }

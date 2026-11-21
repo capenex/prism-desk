@@ -20,6 +20,7 @@ cbuffer SceneGlobals : register(b0)
     float4 click_pulse_color;  // rgb = linear color, a = active (1.0 / 0.0)
     float4 optical_params;     // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = curved_glass (0..1.5)
     float4 fluid_params;       // x = fluid_time_secs, y = fluid_intensity (0..2), z = live_capture (1/0), w = fluid_field_active (1/0)
+    float4 aurora_fx_params;   // x = kp_index (0..1), y = aurora_hdr (1/0), z = aurora_mood (0/1/2), w = aurora_mesh (0..1.5)
 };
 
 cbuffer MetaballFieldCb : register(b2)
@@ -464,18 +465,32 @@ float4 ps_main(PSInput input) : SV_TARGET
                     float2 inv_vp = 1.0 / max(viewport_size, float2(1.0, 1.0));
                     float2 raw_uv = p * inv_vp;
                     float2 screen_uv = live_cap ? raw_uv : apply_curved_display_uv(raw_uv, optical_params.w);
+                    bool is_aurora_glass = (aurora_fx_params.w > 0.001);
+                    bool is_aurora_hdr = (aurora_fx_params.y > 0.5);
+                    float kp_g = clamp(aurora_fx_params.x, 0.0, 1.0);
+
                     float4 blur_sample;
                     float bevel_w = clamp(min(half_size.x, half_size.y) * 0.28, 6.0, 14.0);
                     float bevel = saturate(1.0 - dist_in / bevel_w);
-                    if (bevel > 0.005 && refract_scale > 0.005)
+                    float2 grad = float2(0.0, 0.0);
+                    if (bevel > 0.005 && (refract_scale > 0.005 || is_aurora_glass))
                     {
-                        float2 grad = sd_rounded_box_normal(p - center, half_size, input.radii);
+                        grad = sd_rounded_box_normal(p - center, half_size, input.radii);
                         float refract_px = (bevel * bevel) * 4.2 * glass_strength * refract_scale;
                         float2 base_uv = saturate(screen_uv - grad * (refract_px * inv_vp));
-                        float2 disp_uv = grad * (0.9 * bevel * glass_strength * refract_scale * inv_vp);
+                        float2 disp_uv = grad * ((is_aurora_glass ? 1.45 : 0.9) * bevel * glass_strength * max(refract_scale, 0.6) * inv_vp);
                         float4 s_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, base_uv, 0.0);
                         float  s_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv - disp_uv), 0.0).r;
                         float  s_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(base_uv + disp_uv), 0.0).b;
+                        blur_sample = float4(s_r, s_g.g, s_b, s_g.a);
+                    }
+                    else if (is_aurora_glass)
+                    {
+                        // Subtle anisotropic RGB birefringence across frosted aurora glass interior
+                        float2 biref = float2(1.05, 0.28) * ds * inv_vp * glass_strength;
+                        float4 s_g = g_blurred_backdrop.SampleLevel(g_linear_sampler, screen_uv, 0.0);
+                        float  s_r = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(screen_uv - biref), 0.0).r;
+                        float  s_b = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(screen_uv + biref), 0.0).b;
                         blur_sample = float4(s_r, s_g.g, s_b, s_g.a);
                     }
                     else
@@ -486,11 +501,50 @@ float4 ps_main(PSInput input) : SV_TARGET
                     float eff_glass = glass_strength * saturate(blur_sample.a);
                     if (eff_glass > 0.001)
                     {
-                        float eff_sat = (fill_pm.a > 0.01) ? min(sat_boost * 1.05, 1.90) : sat_boost;
-                        float3 backdrop_rgb = apply_optical_grade(blur_sample.rgb, eff_sat, contrast_boost);
-                        float n = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
-                        float grain_amp = saturate(input.glass_params.z) * lerp(0.011, 0.006, saturate(fill_pm.a));
-                        float3 frosted_rgb = saturate(backdrop_rgb + n * grain_amp);
+                        float3 raw_bg = max(blur_sample.rgb, 0.0);
+                        // Card Bevel SSLR (Screen-Space Local Aurora Reflection off chamfered glass edge!)
+                        float3 sslr_add = float3(0.0, 0.0, 0.0);
+                        if (is_aurora_glass && bevel > 0.01)
+                        {
+                            float2 sslr_uv = saturate(screen_uv + grad * (bevel * 20.0 * ds * inv_vp));
+                            float3 sslr_col = max(g_blurred_backdrop.SampleLevel(g_linear_sampler, sslr_uv, 0.0).rgb, 0.0);
+                            float sslr_w = (bevel * bevel * bevel) * lerp(0.45, 0.92, kp_g) * max(specular_rim, 0.42);
+                            sslr_add = sslr_col * sslr_w;
+                        }
+
+                        float3 backdrop_rgb;
+                        if (is_aurora_hdr)
+                        {
+                            // Hue-preserving ACES Filmic inside dark frosted aurora glass (rich color, zero milky white washout!)
+                            float3 hal = max(raw_bg - float3(0.68, 0.68, 0.68), 0.0) * lerp(0.18, 0.32, kp_g);
+                            float3 hdr_x = max(raw_bg * 0.66 + hal + sslr_add * 0.85, 0.0);
+                            float h_lum = dot(hdr_x, float3(0.2126, 0.7152, 0.0722));
+                            float m_lum = (h_lum * (2.51 * h_lum + 0.03)) / (h_lum * (2.43 * h_lum + 0.59) + 0.14);
+                            backdrop_rgb = (h_lum > 0.00001) ? saturate(hdr_x * (m_lum / h_lum)) : float3(0.0, 0.0, 0.0);
+                            float eff_sat = (fill_pm.a > 0.01) ? min(sat_boost * 1.06, 1.48) : min(sat_boost, 1.38);
+                            float lum_g = dot(backdrop_rgb, float3(0.2126, 0.7152, 0.0722));
+                            backdrop_rgb = saturate(lerp(lum_g.xxx, backdrop_rgb, lerp(1.0, eff_sat, smoothstep(0.02, 0.14, lum_g))));
+                        }
+                        else
+                        {
+                            float eff_sat = (fill_pm.a > 0.01) ? min(sat_boost * 1.05, 1.90) : sat_boost;
+                            backdrop_rgb = apply_optical_grade(raw_bg + sslr_add, eff_sat, contrast_boost);
+                        }
+
+                        float grain_val;
+                        if (is_aurora_glass)
+                        {
+                            // Horizontally crisp, vertically elongated silk-curtain brushed frost fibers!
+                            float s1 = hash_micro_grain(floor(float2(p.x * 1.05, p.y * 0.11))) - 0.5;
+                            float s2 = hash_micro_grain(floor(float2(p.x * 0.52 + 19.0, p.y * 0.055))) - 0.5;
+                            grain_val = (s1 * 0.68 + s2 * 0.32) * 2.6;
+                        }
+                        else
+                        {
+                            grain_val = (hash_micro_grain(floor(p)) - 0.5) * 2.0;
+                        }
+                        float grain_amp = saturate(input.glass_params.z) * lerp(0.012, 0.007, saturate(fill_pm.a));
+                        float3 frosted_rgb = saturate(backdrop_rgb + grain_val * grain_amp);
                         float4 glass_pm = float4(frosted_rgb * eff_glass, eff_glass);
                         body_pm = fill_pm + glass_pm * (1.0 - fill_pm.a);
                     }
@@ -593,13 +647,19 @@ float4 ps_main(PSInput input) : SV_TARGET
             out_pm = shape_pm + out_pm * (1.0 - shape_pm.a);
         }
 
-        // AuroraBeam: rotating dual-comet neon aurora border + outer halo + cursor spotlight arc
+        // AuroraBeam: chromatic Fresnel aurora border + cursor magnetic storm arcs + hover curtain ripple
         if (is_fx_aurora)
         {
             float4 beam_pm = eval_aurora_beam_overlay(
-                p, center, half_size, d, input.border_color, input.fill_top, fluid_t, fx_strength, cursor_params, ds
+                p, center, half_size, d, input.border_color, input.fill_top, fluid_t, fx_strength,
+                cursor_params, ds, aurora_fx_params, saturate(input.glass_params.w)
             );
             out_pm.rgb += beam_pm.rgb;
+            if (aurora_fx_params.y > 0.5)
+            {
+                // Soft HDR shoulder so luminous arcs & chromatic rims glow vividly without harsh clipping
+                out_pm.rgb = out_pm.rgb / (1.0 + max(out_pm.rgb - 0.90, 0.0) * 0.42);
+            }
             out_pm.a = saturate(out_pm.a + beam_pm.a * (1.0 - out_pm.a));
         }
     }

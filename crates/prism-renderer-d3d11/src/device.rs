@@ -58,9 +58,11 @@ pub struct SceneGlobalsCpu {
     pub optical_params: [f32; 4],
     /// x = fluid_time_secs, y = fluid_intensity (0..2), z = live_scene_capture (1/0), w = reserved
     pub fluid_params: [f32; 4],
+    /// x = kp_index (0..1), y = aurora_hdr (1/0), z = aurora_mood (0/1/2), w = aurora_mesh (0..1.5)
+    pub aurora_fx_params: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<SceneGlobalsCpu>() == 128);
+const _: () = assert!(core::mem::size_of::<SceneGlobalsCpu>() == 144);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]

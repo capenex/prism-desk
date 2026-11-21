@@ -269,8 +269,7 @@ pub fn ferro_backdrop() -> SceneBackdrop {
         aurora_mesh: 0.0,
         aurora_mood: 0,
         aurora_speed: 0.0,
-        wallpaper_key: 0,
-        wallpaper_bytes: None,
+        ..SceneBackdrop::default()
     }
 }
 

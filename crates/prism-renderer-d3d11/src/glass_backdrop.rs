@@ -1,9 +1,13 @@
-//! 纯 GPU 氛围底图生成与双程可分离高斯模糊缓存（Liuli Glassmorphism）
+//! 纯 GPU 氛围底图生成与双程可分离高斯模糊缓存（Liuli Glassmorphism + 3D HDR Aurora）
 //!
-//! - 全分辨率 `sharp_tex`（R16G16B16A16_FLOAT 线性光强空间）存储细腻无色带的氛围极光散景底图；
-//! - 半分辨率 ping-pong `blur_a`/`blur_b` 执行 13-tap 可分离高斯模糊（支持 2 轮大半径平滑迭代）；
+//! - 全分辨率 `sharp_tex`（R16G16B16A16_FLOAT 线性光强空间）存储无截断 HDR 辐射度与氛围极光底图；
+//! - 半分辨率 ping-pong `blur_a`/`blur_b` 执行 13-tap 可分离高斯模糊（支持 HDR 光晕与 2 轮大半径平滑迭代）；
 //! - 脏键 `(width, height, backdrop_bits)` 未变化时零额外离屏 Pass，稳态帧仅 1 次 Blit DrawCall！
 
+pub use crate::backdrop_params::SceneBackdrop;
+use crate::backdrop_params::{
+    build_dirty_key, encode_backdrop_params, f32_bits, BackdropParamsCpu, DirtyKey,
+};
 use crate::backdrop_wallpaper::{WallpaperTextureCache, BACKDROP_WALLPAPER_PS_DXBC};
 use crate::device::GpuDeviceContext;
 use crate::device_helpers::{
@@ -11,8 +15,7 @@ use crate::device_helpers::{
     upload_dynamic_buffer,
 };
 use crate::fluid_sim::FluidFieldSim;
-use prism_math::Color;
-use std::sync::Arc;
+use crate::solar_wind::SolarWindSystem;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -27,107 +30,6 @@ const BACKDROP_BLUR_PS_DXBC: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/backdrop_blur_ps.cso"));
 const BACKDROP_BLIT_PS_DXBC: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/backdrop_blit_ps.cso"));
-
-/// 场景级纯 GPU 氛围毛玻璃底图参数（支持三层山脊极光底图或自定义 WIC 本地壁纸）
-#[derive(Debug, Clone)]
-pub struct SceneBackdrop {
-    pub base_top: Color,
-    pub base_bottom: Color,
-    pub orb_a: Color,
-    pub orb_b: Color,
-    pub orb_c: Color,
-    pub blur_radius_px: f32,
-    pub grain_strength: f32,
-    pub window_opacity: f32,
-    /// 实时光学色彩饱和提纯倍率（默认 `1.28`，范围 `0.70..=1.80`）
-    pub saturation_boost: f32,
-    /// 实时光学边缘凸透镜折射 / 色散 / 高光与追光倍率（默认 `1.20`，范围 `0.0..=2.0`）
-    pub refraction_scale: f32,
-    /// 实时光学底图与磨砂玻璃微对比度倍率（默认 `1.18`，范围 `0.70..=1.60`）
-    pub contrast_boost: f32,
-    /// 曲面微反光玻璃屏背景强度（默认 `0.0` 关闭，保持向后兼容；`1.0` 开启 1800R 曲面玻璃光学着色）
-    pub curved_glass: f32,
-    /// GPU 实时弥散极光网格强度（默认 `0.0` 关闭，保持 100% 原静态缓存零开销；`1.0` 开启极光）
-    pub aurora_mesh: f32,
-    /// 极光色盘编号（`0 = 午夜极光 / 1 = 深海潮汐 / 2 = 琥珀日落`）
-    pub aurora_mood: u8,
-    /// 极光漂移速度倍率（默认 `1.0`，`0.0` 静态冻结）
-    pub aurora_speed: f32,
-    pub wallpaper_bytes: Option<Arc<[u8]>>,
-    pub wallpaper_key: u64,
-}
-
-impl SceneBackdrop {
-    pub fn with_wallpaper(mut self, key: u64, bytes: Option<Arc<[u8]>>) -> Self {
-        self.wallpaper_key = key;
-        self.wallpaper_bytes = bytes;
-        self
-    }
-}
-
-impl PartialEq for SceneBackdrop {
-    fn eq(&self, other: &Self) -> bool {
-        self.base_top == other.base_top
-            && self.base_bottom == other.base_bottom
-            && self.orb_a == other.orb_a
-            && self.orb_b == other.orb_b
-            && self.orb_c == other.orb_c
-            && self.blur_radius_px == other.blur_radius_px
-            && self.grain_strength == other.grain_strength
-            && self.window_opacity == other.window_opacity
-            && self.saturation_boost == other.saturation_boost
-            && self.refraction_scale == other.refraction_scale
-            && self.contrast_boost == other.contrast_boost
-            && self.curved_glass == other.curved_glass
-            && self.aurora_mesh == other.aurora_mesh
-            && self.aurora_mood == other.aurora_mood
-            && self.aurora_speed == other.aurora_speed
-            && self.wallpaper_key == other.wallpaper_key
-            && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
-    }
-}
-
-impl Default for SceneBackdrop {
-    fn default() -> Self {
-        Self {
-            base_top: Color::from_rgba8(14, 21, 38, 255),
-            base_bottom: Color::from_rgba8(9, 13, 26, 255),
-            orb_a: Color::from_rgba8(56, 189, 248, 175),
-            orb_b: Color::from_rgba8(168, 85, 247, 155),
-            orb_c: Color::from_rgba8(45, 212, 191, 145),
-            blur_radius_px: 22.0,
-            grain_strength: 0.35,
-            window_opacity: 0.96,
-            saturation_boost: 1.28,
-            refraction_scale: 1.20,
-            contrast_boost: 1.18,
-            curved_glass: 0.0,
-            aurora_mesh: 0.0,
-            aurora_mood: 0,
-            aurora_speed: 1.0,
-            wallpaper_bytes: None,
-            wallpaper_key: 0,
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-struct BackdropParamsCpu {
-    base_top: [f32; 4],
-    base_bottom: [f32; 4],
-    orb_a: [f32; 4],
-    orb_b: [f32; 4],
-    orb_c: [f32; 4],
-    blur_dir_step: [f32; 4],
-    extra_params: [f32; 4],
-    /// xy = normalized cursor_uv (0..1), z = cursor_active (1.0 / 0.0), w = fluid_time_secs
-    curved_params: [f32; 4],
-    /// x = aurora_mesh, y = mood (0/1/2), z = speed, w = cursor_attract
-    aurora_params: [f32; 4],
-}
-
-const _: () = assert!(core::mem::size_of::<BackdropParamsCpu>() == 144);
 
 struct RenderTexture {
     _tex: ID3D11Texture2D,
@@ -216,7 +118,6 @@ impl SceneCaptureTexture {
     }
 }
 
-type DirtyKey = (u32, u32, [u32; 24], u64, bool);
 type AuroraDynKey = (u32, Option<[u32; 2]>);
 
 pub struct GlassBackdropCache {
@@ -240,6 +141,7 @@ pub struct GlassBackdropCache {
 
     wallpaper_cache: WallpaperTextureCache,
     pub(crate) fluid_sim: FluidFieldSim,
+    pub(crate) solar_wind: SolarWindSystem,
     dirty_key: Option<DirtyKey>,
     aurora_dyn_key: Option<AuroraDynKey>,
     recompute_count: u64,
@@ -277,6 +179,7 @@ impl GlassBackdropCache {
             scene_capture: None,
             wallpaper_cache: WallpaperTextureCache::default(),
             fluid_sim,
+            solar_wind: SolarWindSystem::default(),
             dirty_key: None,
             aurora_dyn_key: None,
             recompute_count: 0,
@@ -298,6 +201,14 @@ impl GlassBackdropCache {
 
     pub fn release_live_scene_capture(&mut self) {
         self.scene_capture = None;
+    }
+
+    pub fn is_solar_wind_allocated(&self) -> bool {
+        self.solar_wind.is_allocated()
+    }
+
+    pub fn solar_wind_dispatch_count(&self) -> u64 {
+        self.solar_wind.dispatch_count()
     }
 
     /// 跨层实时场景捕获（纯 GPU `CopyResource`，零 CPU 同步）：
@@ -323,7 +234,9 @@ impl GlassBackdropCache {
             .as_ref()
             .ok_or_else(|| "scene_capture target missing".to_string())?;
         unsafe {
-            let src_res = rtv.GetResource().map_err(|e| format!("LiveCapture GetResource failed: {e}"))?;
+            let src_res = rtv
+                .GetResource()
+                .map_err(|e| format!("LiveCapture GetResource failed: {e}"))?;
             let src_tex: ID3D11Texture2D = src_res
                 .cast()
                 .map_err(|e| format!("LiveCapture cast RTV resource failed: {e}"))?;
@@ -385,7 +298,10 @@ impl GlassBackdropCache {
         let key = build_dirty_key(width, height, backdrop);
         let is_aurora = backdrop.aurora_mesh > 0.001;
         let dyn_key = is_aurora.then(|| {
-            (f32_bits(fluid_time), cursor_pos.map(|[x, y]| [f32_bits(x), f32_bits(y)]))
+            (
+                f32_bits(fluid_time),
+                cursor_pos.map(|[x, y]| [f32_bits(x), f32_bits(y)]),
+            )
         });
         let mut draw_calls = 0u32;
 
@@ -396,20 +312,26 @@ impl GlassBackdropCache {
 
         if needs_recompute {
             self.ensure_targets(&gpu.device, width, height)?;
-            draw_calls += self.recompute_cache(gpu, backdrop, width, height, cursor_pos, fluid_time)?;
+            draw_calls +=
+                self.recompute_cache(gpu, backdrop, width, height, cursor_pos, fluid_time)?;
             self.dirty_key = Some(key);
             self.aurora_dyn_key = dyn_key;
             self.recompute_count = self.recompute_count.saturating_add(1);
         }
 
-        // 将全分辨率清晰氛围底图 Blit 到主 RTV（应用曲面微反光玻璃 + 外窗口圆角裁剪 + 穿透孔洞 + 整体透明度）
+        // 将全分辨率清晰氛围底图 Blit 到主 RTV（含 HDR Halation 光晕 + ACES 色调映射 + 外窗口圆角裁剪）
         self.blit_sharp_to_main(gpu, main_rtv, backdrop, width, height, cursor_pos, fluid_time)?;
         draw_calls += 1;
 
         Ok(draw_calls)
     }
 
-    fn ensure_targets(&mut self, device: &ID3D11Device, width: u32, height: u32) -> Result<(), String> {
+    fn ensure_targets(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
         if self.tex_width == width && self.tex_height == height && self.sharp.is_some() {
             return Ok(());
         }
@@ -456,7 +378,8 @@ impl GlassBackdropCache {
         } else {
             (None, 0.0)
         };
-        let mut params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], eff_cursor, eff_time);
+        let mut params =
+            encode_backdrop_params(backdrop, width, height, [0.0, 0.0], eff_cursor, eff_time);
         let full_vp = make_viewport(width, height);
         let half_vp = make_viewport(self.blur_width, self.blur_height);
         let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
@@ -469,7 +392,7 @@ impl GlassBackdropCache {
             ctx.VSSetShader(&self.backdrop_vs, None);
             ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
 
-            // Pass 0: 生成全分辨率线性空间底图（自定义 WIC 壁纸或三层山脊回落）-> sharp_tex
+            // Pass 0: 生成全分辨率线性/HDR空间底图（3D 体积极光、自定义 WIC 壁纸或三层山脊）-> sharp_tex
             if let Some((wp_srv, img_aspect)) = wallpaper {
                 params.extra_params[2] = img_aspect;
                 upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
@@ -493,7 +416,7 @@ impl GlassBackdropCache {
             }
             passes += 1;
 
-            // 可分离 13-tap 高斯模糊（半分辨率 ping-pong，大半径自动执行 2 轮无条纹迭代）
+            // 可分离 13-tap 高斯模糊（半分辨率 ping-pong，保留完整 HDR RGBA16F 辐射度）
             ctx.RSSetViewports(Some(&[half_vp]));
             ctx.PSSetShader(&self.backdrop_blur_ps, None);
 
@@ -502,16 +425,22 @@ impl GlassBackdropCache {
             let (rounds, steps_px): (usize, [f32; 2]) = if radius <= 0.5 {
                 (1, [0.0, 0.0])
             } else if is_aurora {
-                // 极光弥散光斑天然柔滑，每帧仅 1 轮半分辨率可分离模糊即可供所有玻璃卡透出动态流光
                 (1, [(radius / 7.5).clamp(1.0, 3.2), 0.0])
             } else if radius <= 12.0 {
                 (1, [(radius / 6.0).clamp(0.5, 2.0), 0.0])
             } else {
-                (2, [(radius / 10.0).clamp(1.2, 3.6), (radius / 8.5).clamp(1.4, 4.2)])
+                (
+                    2,
+                    [(radius / 10.0).clamp(1.2, 3.6), (radius / 8.5).clamp(1.4, 4.2)],
+                )
             };
 
             for (round_idx, &step_px) in steps_px.iter().take(rounds).enumerate() {
-                let h_src = if round_idx == 0 { &sharp.srv } else { &blur_b.srv };
+                let h_src = if round_idx == 0 {
+                    &sharp.srv
+                } else {
+                    &blur_b.srv
+                };
                 params.blur_dir_step[0] = step_px / w_f;
                 params.blur_dir_step[1] = 0.0;
                 upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
@@ -552,8 +481,14 @@ impl GlassBackdropCache {
             .sharp
             .as_ref()
             .ok_or_else(|| "sharp backdrop target missing for blit".to_string())?;
+        let blur_srv = self
+            .blur_b
+            .as_ref()
+            .map(|b| b.srv.clone())
+            .unwrap_or_else(|| self.dummy_srv.clone());
         let ctx = &gpu.context;
-        let params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], cursor_pos, fluid_time);
+        let params =
+            encode_backdrop_params(backdrop, width, height, [0.0, 0.0], cursor_pos, fluid_time);
         let full_vp = make_viewport(width, height);
         let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
         let fluid_srv = self.fluid_sim.current_srv().clone();
@@ -570,7 +505,10 @@ impl GlassBackdropCache {
             ctx.PSSetShader(&self.backdrop_blit_ps, None);
             ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
             ctx.PSSetConstantBuffers(1, Some(&[Some(self.backdrop_cb.clone())]));
-            ctx.PSSetShaderResources(0, Some(&[Some(sharp.srv.clone()), None, Some(fluid_srv)]));
+            ctx.PSSetShaderResources(
+                0,
+                Some(&[Some(sharp.srv.clone()), Some(blur_srv), Some(fluid_srv)]),
+            );
             ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&null_srvs));
@@ -581,54 +519,11 @@ impl GlassBackdropCache {
 
 fn make_viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
-        TopLeftX: 0.0, TopLeftY: 0.0,
-        Width: width.max(1) as f32, Height: height.max(1) as f32,
-        MinDepth: 0.0, MaxDepth: 1.0,
+        TopLeftX: 0.0,
+        TopLeftY: 0.0,
+        Width: width.max(1) as f32,
+        Height: height.max(1) as f32,
+        MinDepth: 0.0,
+        MaxDepth: 1.0,
     }
-}
-
-fn color_to_linear_straight(c: Color) -> [f32; 4] {
-    let lin = c.to_linear();
-    [lin.r, lin.g, lin.b, lin.a]
-}
-
-fn encode_backdrop_params(
-    b: &SceneBackdrop,
-    width: u32,
-    height: u32,
-    dir_step: [f32; 2],
-    cursor_pos: Option<[f32; 2]>,
-    fluid_time: f32,
-) -> BackdropParamsCpu {
-    let (w_f, h_f) = (width.max(1) as f32, height.max(1) as f32);
-    let (cx, cy, c_active) = match cursor_pos {
-        Some([px, py]) => ((px / w_f).clamp(0.0, 1.0), (py / h_f).clamp(0.0, 1.0), 1.0),
-        None => (0.5, 0.5, 0.0),
-    };
-    BackdropParamsCpu {
-        base_top: color_to_linear_straight(b.base_top),
-        base_bottom: color_to_linear_straight(b.base_bottom),
-        orb_a: color_to_linear_straight(b.orb_a),
-        orb_b: color_to_linear_straight(b.orb_b),
-        orb_c: color_to_linear_straight(b.orb_c),
-        blur_dir_step: [dir_step[0], dir_step[1], b.blur_radius_px.clamp(0.0, 64.0), b.window_opacity.clamp(0.0, 1.0)],
-        extra_params: [b.grain_strength.clamp(0.0, 1.0), w_f / h_f, 0.0, b.curved_glass.clamp(0.0, 1.5)],
-        curved_params: [cx, cy, c_active, fluid_time],
-        aurora_params: [b.aurora_mesh.clamp(0.0, 1.5), b.aurora_mood.min(2) as f32, b.aurora_speed.clamp(0.0, 4.0), 1.0],
-    }
-}
-
-#[inline]
-fn f32_bits(v: f32) -> u32 {
-    if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
-}
-
-fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
-    let c = [b.base_top, b.base_bottom, b.orb_a, b.orb_b, b.orb_c];
-    let mut bits = [0u32; 24];
-    for (i, col) in c.iter().enumerate() {
-        bits[i * 4..i * 4 + 4].copy_from_slice(&[f32_bits(col.r), f32_bits(col.g), f32_bits(col.b), f32_bits(col.a)]);
-    }
-    bits[20..24].copy_from_slice(&[f32_bits(b.blur_radius_px), f32_bits(b.aurora_mesh), b.aurora_mood as u32, f32_bits(b.aurora_speed)]);
-    (width, height, bits, b.wallpaper_key, b.wallpaper_bytes.is_some())
 }
