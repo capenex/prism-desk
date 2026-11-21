@@ -36,10 +36,11 @@ pub use primitives::{
 pub use prism_platform_win32::{
     decode_placement, encode_placement, enumerate_monitor_work_areas, install_crash_hook,
     load_placement_file, query_system_theme, sanitize_and_clamp_placement, save_placement_file,
-    ClipboardError, ClipboardPayload, CursorIcon, DropFilesEvent, GlobalHotkeySpec, HotkeyEvent,
-    HotkeyModifiers, KeyCode, Modifiers, MonitorWorkArea, MouseButton, PlacementError,
-    PlatformEvent, SystemThemeInfo, TrayEvent, TrayIconSpec, TrayMenuItem, WakeHandle,
-    WindowCommand, WindowConfig, WindowPlacementState,
+    AudioSpectrumSnapshot, ClipboardError, ClipboardPayload, CursorIcon, DropFilesEvent,
+    GlobalHotkeySpec, HotkeyEvent, HotkeyModifiers, KeyCode, Modifiers, MonitorWorkArea,
+    MouseButton, PlacementError, PlatformEvent, SystemThemeInfo, TrayEvent, TrayIconSpec,
+    TrayMenuItem, WakeHandle, WasapiLoopbackCapture, WindowCommand, WindowConfig,
+    WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
     save_headless_png, ClickPulseSpec, FluidFieldInput, FluidSimMode, FontRole, MetaballFieldSpec,

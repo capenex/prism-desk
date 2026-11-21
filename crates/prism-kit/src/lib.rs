@@ -10,6 +10,7 @@ pub mod ferro_widgets;
 pub mod ferrofluid;
 pub mod icons;
 pub mod inline_md;
+pub mod mhd_wave;
 pub mod modal;
 pub mod motion;
 pub mod motion_states;
@@ -23,8 +24,9 @@ pub mod xuan_paper;
 
 pub use aurora::{
     aurora_card, aurora_icon_circle, aurora_mood_switcher, aurora_pill_button,
-    aurora_wave_progress, AuroraMood, AuroraWaveProps,
+    aurora_wave_progress, aurora_wave_progress_live, AuroraMood, AuroraWaveProps,
 };
+pub use mhd_wave::{MhdWaveState, MHD_BAND_COUNT, MHD_NODE_COUNT};
 pub use aurora_widgets::{
     aurora_beam_card, aurora_geomagnetic_slider, aurora_glow_slider, aurora_glow_switch,
     aurora_plasma_readout, aurora_reconnection_switch,

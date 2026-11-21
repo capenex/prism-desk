@@ -34,6 +34,8 @@ pub struct SceneBackdrop {
     pub aurora_hdr: bool,
     /// GPU 15,000 颗太阳风粒子与卡片 SDF 绕流电离火花强度（`0.0..=1.5`，默认 `0.0` 零显存/零 DC）
     pub solar_wind: f32,
+    /// 音频低音鼓点共振脉冲（`0.0..=2.0`，默认 `0.0` 零开销零回归；透传至 `aurora_extra.w` 与太阳风粒子）
+    pub audio_pulse: f32,
     pub wallpaper_bytes: Option<Arc<[u8]>>,
     pub wallpaper_key: u64,
 }
@@ -66,6 +68,7 @@ impl PartialEq for SceneBackdrop {
             && self.kp_index == other.kp_index
             && self.aurora_hdr == other.aurora_hdr
             && self.solar_wind == other.solar_wind
+            && self.audio_pulse == other.audio_pulse
             && self.wallpaper_key == other.wallpaper_key
             && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
     }
@@ -92,6 +95,7 @@ impl Default for SceneBackdrop {
             kp_index: 0.35,
             aurora_hdr: false,
             solar_wind: 0.0,
+            audio_pulse: 0.0,
             wallpaper_bytes: None,
             wallpaper_key: 0,
         }
@@ -112,13 +116,13 @@ pub(crate) struct BackdropParamsCpu {
     pub curved_params: [f32; 4],
     /// x = aurora_mesh, y = mood (0/1/2), z = speed, w = cursor_attract
     pub aurora_params: [f32; 4],
-    /// x = kp_index (0..1), y = aurora_hdr (1/0), z = solar_wind (0..1.5), w = reserved
+    /// x = kp_index (0..1), y = aurora_hdr (1/0), z = solar_wind (0..1.5), w = audio_pulse (0..2.0)
     pub aurora_extra: [f32; 4],
 }
 
 const _: () = assert!(core::mem::size_of::<BackdropParamsCpu>() == 160);
 
-pub(crate) type DirtyKey = (u32, u32, [u32; 27], u64, bool);
+pub(crate) type DirtyKey = (u32, u32, [u32; 28], u64, bool);
 
 #[inline]
 pub(crate) fn f32_bits(v: f32) -> u32 {
@@ -177,14 +181,14 @@ pub(crate) fn encode_backdrop_params(
             b.kp_index.clamp(0.0, 1.0),
             if b.aurora_hdr { 1.0 } else { 0.0 },
             b.solar_wind.clamp(0.0, 1.5),
-            0.0,
+            b.audio_pulse.clamp(0.0, 2.0),
         ],
     }
 }
 
 pub(crate) fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
     let c = [b.base_top, b.base_bottom, b.orb_a, b.orb_b, b.orb_c];
-    let mut bits = [0u32; 27];
+    let mut bits = [0u32; 28];
     for (i, col) in c.iter().enumerate() {
         bits[i * 4..i * 4 + 4].copy_from_slice(&[
             f32_bits(col.r),
@@ -193,7 +197,7 @@ pub(crate) fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> Dir
             f32_bits(col.a),
         ]);
     }
-    bits[20..27].copy_from_slice(&[
+    bits[20..28].copy_from_slice(&[
         f32_bits(b.blur_radius_px),
         f32_bits(b.aurora_mesh),
         b.aurora_mood as u32,
@@ -201,6 +205,7 @@ pub(crate) fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> Dir
         f32_bits(b.kp_index),
         u32::from(b.aurora_hdr),
         f32_bits(b.solar_wind),
+        f32_bits(b.audio_pulse),
     ]);
     (width, height, bits, b.wallpaper_key, b.wallpaper_bytes.is_some())
 }

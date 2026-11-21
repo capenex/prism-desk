@@ -44,6 +44,7 @@ struct SolarWindCbCpu {
     cursor_info: [f32; 4],
     card_boxes: [[f32; 4]; MAX_COLLIDER_CARDS],
     card_radii: [[f32; 4]; MAX_COLLIDER_CARDS],
+    audio_params: [f32; 4],
 }
 
 impl Default for SolarWindCbCpu {
@@ -54,11 +55,12 @@ impl Default for SolarWindCbCpu {
             cursor_info: [0.0; 4],
             card_boxes: [[0.0; 4]; MAX_COLLIDER_CARDS],
             card_radii: [[0.0; 4]; MAX_COLLIDER_CARDS],
+            audio_params: [0.0; 4],
         }
     }
 }
 
-const _: () = assert!(core::mem::size_of::<SolarWindCbCpu>() == 560);
+const _: () = assert!(core::mem::size_of::<SolarWindCbCpu>() == 576);
 
 struct SolarWindRuntime {
     cs: ID3D11ComputeShader,
@@ -183,6 +185,7 @@ impl SolarWindSystem {
             ds,
         ];
         cb.cursor_info = [cur_x, cur_y, cur_on, card_count as f32];
+        cb.audio_params = [bd.audio_pulse.clamp(0.0, 2.0), 0.0, 0.0, 0.0];
 
         let ctx = &gpu.context;
         let groups_x = SOLAR_WIND_PARTICLE_COUNT.div_ceil(SOLAR_WIND_THREAD_GROUP_X);

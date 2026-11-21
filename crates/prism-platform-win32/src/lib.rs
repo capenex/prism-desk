@@ -1,3 +1,4 @@
+pub mod audio_loopback;
 #[allow(clippy::chunks_exact_to_as_chunks)]
 pub mod clipboard;
 pub mod drop_target;
@@ -11,6 +12,9 @@ pub mod system_io;
 pub mod tray;
 pub mod window;
 
+pub use audio_loopback::{
+    analyze_pcm_window, band_center_frequencies, AudioSpectrumSnapshot, WasapiLoopbackCapture,
+};
 pub use clipboard::{read_clipboard, write_clipboard, ClipboardError, ClipboardSession};
 pub use drop_target::{DropTargetError, OleScopeGuard, WindowDropTarget, WM_PRISM_DROP_NOTIFY};
 pub use event::{

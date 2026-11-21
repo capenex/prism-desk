@@ -154,38 +154,38 @@ float2 aurora_rot2(float2 v, float a)
 }
 
 // 3D 电离层平面丝绸褶皱密度（锐利窄带褶皱 + 清晰垂向磁力线光丝 + 宽阔深黑夜空呼吸谷）
-float eval_volumetric_sheet(float2 p, float h, float t, float kp, out float ray_striation)
+float eval_volumetric_sheet(float2 p, float h, float t, float kp, float audio_p, out float ray_striation)
 {
     // 地磁倾角微偏斜，拉开 3D 垂直光幕纵深立体感
     float2 q = p + float2(h * 0.16, -h * 0.10);
 
-    // Curl / 域扭曲：Kp 3 舒缓优雅，Kp 9 剧烈翻卷形成多折 S 型磁暴巨幕
-    float warp_amp = lerp(0.24, 0.62, kp);
+    // Curl / 域扭曲：Kp 3 舒缓优雅，Kp 9 剧烈翻卷形成多折 S 型磁暴巨幕；低音鼓点到来实时放大褶皱张力
+    float warp_amp = lerp(0.24, 0.62, kp) + audio_p * 0.16;
     float w1 = sin(q.x * 1.75 + t * 0.40 + cos(q.y * 1.45 - t * 0.28)) * warp_amp;
     float w2 = cos(q.y * 2.25 - t * 0.44 + sin(q.x * 1.95 + t * 0.25)) * (warp_amp * 0.58);
     float2 wp = q + float2(w1, w2);
 
     // 1. 主前幕（锐利收窄的斜贯 S 型丝绸光带，两侧留足深黑夜空）
     float spine1 = wp.y - (1.16 - wp.x * 0.24
-                         + sin(wp.x * 1.65 + t * 0.42) * lerp(0.24, 0.42, kp)
-                         + cos(wp.x * 3.10 - t * 0.32) * lerp(0.09, 0.22, kp));
+                         + sin(wp.x * 1.65 + t * 0.42) * (lerp(0.24, 0.42, kp) + audio_p * 0.08)
+                         + cos(wp.x * 3.10 - t * 0.32) * (lerp(0.09, 0.22, kp) + audio_p * 0.05));
     float band1 = exp(-spine1 * spine1 * lerp(28.0, 20.0, kp));
 
     // 2. 高空第二层远景反向帷幕（与主幕拉开深邃黑夜峡谷，形成真正 3D 景深）
     float2 wp2 = aurora_rot2(wp + float2(0.32 * sin(t * 0.20), -0.82), 0.22);
-    float spine2 = wp2.y - (1.42 + wp2.x * 0.18 + sin(wp2.x * 2.10 - t * 0.48 + 2.1) * lerp(0.20, 0.38, kp));
-    float band2 = exp(-spine2 * spine2 * lerp(34.0, 24.0, kp)) * lerp(0.45, 0.85, kp);
+    float spine2 = wp2.y - (1.42 + wp2.x * 0.18 + sin(wp2.x * 2.10 - t * 0.48 + 2.1) * (lerp(0.20, 0.38, kp) + audio_p * 0.06));
+    float band2 = exp(-spine2 * spine2 * lerp(34.0, 24.0, kp)) * (lerp(0.45, 0.85, kp) + audio_p * 0.14);
 
     // 3. 超级磁暴副幕（仅在 Kp > 0.40 时逐渐涌现，Kp 9 形成三层立体翻涌奇观）
     float spine3 = (wp.y - 0.64) + sin(wp.x * 2.65 + t * 0.74 + w1 * 1.6) * 0.26;
     float band3 = exp(-spine3 * spine3 * 28.0) * smoothstep(0.32, 0.96, kp) * 0.72;
 
-    // 清晰锐利的垂向磁力线光丝（在 32 步立体积分中自然聚合成纤毫毕现的垂直光柱！）
+    // 清晰锐利的垂向磁力线光丝（在 32 步立体积分中自然聚合成纤毫毕现的垂直光柱，鼓点瞬间跃动增强！）
     float ray_u = wp.x * 6.8 + wp.y * 2.6 + w1 * 2.8;
     float r_broad = aurora_tri(ray_u * 0.45 + t * 0.10);
     float r_fine  = aurora_tri(ray_u * 1.45 - t * 0.18 + w2 * 0.90);
     float r_spark = pow(saturate(r_broad * 0.50 + r_fine * 0.55), 2.55);
-    ray_striation = lerp(0.14, 1.95, r_spark);
+    ray_striation = lerp(0.14, 1.95 + audio_p * 0.52, r_spark);
 
     // 丝绸折痕明暗对比，留出暗谷透出宇宙深黑
     float pleat_mod = 0.42 + 0.58 * pow(0.5 + 0.5 * sin(wp.x * 4.2 + wp.y * 2.4 - t * 0.80 + h * 1.2), 1.4);
@@ -217,6 +217,7 @@ float3 eval_aurora_curtain(float2 uv, float aspect, float2 pixel_pos)
     float speed = clamp(aurora_params.z, 0.0, 4.0);
     float kp = clamp(aurora_extra.x, 0.0, 1.0);
     bool is_hdr = (aurora_extra.y > 0.5);
+    float audio_p = clamp(aurora_extra.w, 0.0, 2.0);
     float t = curved_params.w * speed * lerp(0.55, 1.05, kp);
 
     AuroraPalette pal = get_aurora_palette(mood);
@@ -254,12 +255,12 @@ float3 eval_aurora_curtain(float2 uv, float aspect, float2 pixel_pos)
         float2 p3d = rd.xz * dist;
 
         float striation = 1.0;
-        float density = eval_volumetric_sheet(p3d, h, t, kp, striation);
+        float density = eval_volumetric_sheet(p3d, h, t, kp, audio_p, striation);
 
         // 物理海拔发光权重：100km N2+ 锐利亮边、中层翡翠主光、300km+ O I 630nm 暗红高冠
         float bottom_cut = smoothstep(0.0, 0.08, h);
         float top_fade = pow(1.0 - h, lerp(1.55, 1.15, kp));
-        float lower_rim_boost = exp(-pow((h - 0.10) / 0.060, 2.0)) * lerp(0.78, 1.48, kp);
+        float lower_rim_boost = exp(-pow((h - 0.10) / 0.060, 2.0)) * (lerp(0.78, 1.48, kp) + audio_p * 0.34);
         float mid_emerald_boost = exp(-pow((h - 0.40) / 0.18, 2.0)) * lerp(0.45, 0.95, kp);
         float upper_crown_boost = exp(-pow((h - 0.80) / 0.14, 2.0)) * lerp(0.24, 0.72, kp);
         float vert_weight = bottom_cut * (top_fade * 0.72 + lower_rim_boost + mid_emerald_boost + upper_crown_boost);
@@ -287,14 +288,14 @@ float3 eval_aurora_curtain(float2 uv, float aspect, float2 pixel_pos)
 
     if (is_hdr)
     {
-        // 精准校准真 HDR 浮点辐射度直出 RGBA16F（Kp 3 峰值 ~1.4，Kp 9 峰值 ~2.6，鲜艳饱满绝不过曝发白！）
-        float hdr_gain = lerp(1.05, 1.38, kp) * strength * top_guard;
+        // 精准校准真 HDR 浮点辐射度直出 RGBA16F（低音鼓点到来瞬态提振辐射度，绝不过曝发白！）
+        float hdr_gain = lerp(1.05, 1.38, kp) * (1.0 + audio_p * 0.28) * strength * top_guard;
         float3 hdr_col = sky + vol_accum * (hdr_gain * lerp(0.55, 1.05, vig));
         return max(hdr_col, 0.0);
     }
 
     // SDR 向后兼容路径
-    float3 col = sky + vol_accum * (1.02 * strength);
+    float3 col = sky + vol_accum * (1.02 * (1.0 + audio_p * 0.24) * strength);
     col = aurora_tonemap_preserve_hue(col);
     col *= lerp(0.68, 1.06, vig);
 
@@ -381,6 +382,7 @@ float3 composite_aurora_details(float3 base_rgb, float3 blur_hdr_rgb, float2 uv,
     float speed = clamp(aurora_params.z, 0.0, 4.0);
     float kp = clamp(aurora_extra.x, 0.0, 1.0);
     bool is_hdr = (aurora_extra.y > 0.5);
+    float audio_p = clamp(aurora_extra.w, 0.0, 2.0);
     float aspect = clamp(extra_params.y, 0.5, 3.0);
     float t = curved_params.w * speed * 0.62;
 
@@ -404,10 +406,13 @@ float3 composite_aurora_details(float3 base_rgb, float3 blur_hdr_rgb, float2 uv,
     float3 col = base_rgb;
     if (is_hdr)
     {
-        // 真 HDR 阈值 Halation 光晕溢出（仅超过 0.72 辐射度的高能脊线才溢出柔和光晕，绝不雾化深黑夜空！）
+        // 真 HDR 阈值 Halation 光晕溢出（低音鼓点到来时增强光晕外溢与紫红/翠绿边缘微色散，绝不雾化深黑夜空！）
         float3 hdr_bloom = max(blur_hdr_rgb - float3(0.72, 0.72, 0.72), 0.0);
-        float3 halation = hdr_bloom * lerp(0.26, 0.44, kp);
-        col = max(col, 0.0) + halation * saturate(strength);
+        float3 halation = hdr_bloom * (lerp(0.26, 0.44, kp) + audio_p * 0.16);
+        float edge_r = saturate(length((uv - 0.5) * float2(aspect, 1.0)) * 1.15);
+        float3 beat_chroma = lerp(pal.c_edge, pal.c_n2_low, smoothstep(0.32, 0.84, uv.x))
+            * (dot(hdr_bloom, float3(0.33, 0.33, 0.34)) * audio_p * 0.18 * (0.35 + 0.65 * edge_r));
+        col = max(col, 0.0) + (halation + beat_chroma) * saturate(strength);
 
         col += (stars_far * 0.95 * sky_vis + dust_float * 0.28) * saturate(strength);
         col += eval_aurora_bokeh(uv, aspect, t, pal) * (0.55 * saturate(strength));

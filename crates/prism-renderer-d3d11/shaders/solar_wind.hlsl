@@ -25,6 +25,7 @@ cbuffer SolarWindCb : register(b1)
     float4 cursor_info;    // x = cursor_x_px, y = cursor_y_px, z = active, w = card_count (0..16)
     float4 card_boxes[16]; // xy = center_px, zw = half_size_px
     float4 card_radii[16]; // (tl, tr, br, bl) in physical px
+    float4 audio_params;   // x = audio_pulse (0..2.0), yzw = reserved
 };
 
 struct SolarParticle
@@ -148,8 +149,9 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
         p.vis = 1.0;
     }
 
-    // 1. Curl-noise geomagnetic field steering
-    float speed_scale = lerp(42.0, 165.0, kp) * lerp(0.55, 1.45, p.seed) * ds;
+    // 1. Curl-noise geomagnetic field steering (bass beat impulse transiently accelerates solar wind!)
+    float audio_p = clamp(audio_params.x, 0.0, 2.0);
+    float speed_scale = lerp(42.0, 165.0, kp) * (1.0 + audio_p * 0.42) * lerp(0.55, 1.45, p.seed) * ds;
     float2 target_vel = sw_curl_velocity(p.pos, dims, t, kp) * speed_scale;
 
     // 2. Cursor magnetic swirl & excitation
@@ -214,8 +216,8 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
         float edge_band = 1.0 - saturate(abs(min_sd - 2.2 * ds) / spark_r);
         if (edge_band > 0.01)
         {
-            float ignite = edge_band * edge_band * (5.2 + 10.5 * kp);
-            p.spark = min(p.spark + dt * ignite, 1.55);
+            float ignite = edge_band * edge_band * (5.2 + 10.5 * kp + audio_p * 9.5);
+            p.spark = min(p.spark + dt * ignite, 1.55 + audio_p * 0.45);
         }
 
         // Keep glass card interiors clean & readable: softly push out and fade interior particles
@@ -231,7 +233,11 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // Spark energy decay in open sky
+    // Spark energy decay in open sky (with sympathetic high-energy beat flicker)
+    if (audio_p > 0.12 && p.seed > 0.72)
+    {
+        p.spark = min(p.spark + dt * audio_p * 1.45, 1.35);
+    }
     p.spark = max(p.spark - dt * lerp(3.4, 2.4, kp), 0.0);
 
     // Integrate position & lifetime
@@ -289,9 +295,10 @@ VSOut vs_solar_wind(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     float2 perp = float2(-dir.y, dir.x);
 
     float sp = saturate(p.spark);
+    float audio_p = clamp(audio_params.x, 0.0, 2.0);
     // Razor-fine luminous micro-stardust in open sky; crisp jewel-like electric spark needles grazing card rims!
-    float half_len = (lerp(1.2, 3.6, p.seed) + min(spd * 0.010, 2.8) + sp * lerp(2.8, 6.2, kp)) * ds;
-    float half_wid = (lerp(0.42, 0.78, p.seed) + sp * 0.42) * ds;
+    float half_len = (lerp(1.2, 3.6, p.seed) + min(spd * 0.010, 2.8) + sp * lerp(2.8, 6.2, kp) * (1.0 + audio_p * 0.34)) * ds;
+    float half_wid = (lerp(0.42, 0.78, p.seed) + sp * (0.42 + audio_p * 0.14)) * ds;
 
     // Gently keep top header text ultra-legible while preserving subtle cosmic shimmer
     float header_fade = lerp(0.24, 1.0, smoothstep(16.0 * ds, 86.0 * ds, p.pos.y));
@@ -347,7 +354,7 @@ VSOut vs_solar_wind(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     float sky_tier = smoothstep(0.58, 0.98, p.seed);
     float base_int = lerp(0.015, 0.044, kp) * (0.24 + 1.45 * sky_tier) * twinkle;
     float spark_gate = lerp(0.18, 1.0, smoothstep(0.40, 0.92, frac(p.seed * 13.7)));
-    float spark_int = sp * sp * lerp(0.34, 0.84, kp) * spark_gate;
+    float spark_int = sp * sp * lerp(0.34, 0.84, kp) * (1.0 + audio_p * 0.48) * spark_gate;
 
     o.position = float4(ndc, 0.0, 1.0);
     o.local_uv = q;

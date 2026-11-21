@@ -235,3 +235,45 @@ fn volumetric_hdr_aurora_and_solar_wind_15k_particles_warp() {
     assert_eq!(bd_cache.solar_wind_dispatch_count(), dispatches_before, "Disabled solar_wind must do 0 dispatches");
     assert_eq!(dc_released, dc_off, "Disabled solar_wind must restore exact DrawCall count");
 }
+
+#[test]
+fn audio_pulse_resonates_volumetric_aurora_and_solar_wind_warp() {
+    let (w, h) = (360u32, 240u32);
+    let scale = ScaleFactor::new(1.0);
+    let mut session = HeadlessSession::new(w, h, true).expect("WARP session");
+
+    let make_scene = |pulse: f32, solar_wind: f32, t: f32| {
+        let mut s = aurora_scene(0, t, Some([240.0, 90.0]), w, h);
+        if let Some(ref mut bd) = s.backdrop {
+            bd.kp_index = 0.65;
+            bd.aurora_hdr = true;
+            bd.solar_wind = solar_wind;
+            bd.audio_pulse = pulse;
+        }
+        s
+    };
+
+    // audio_pulse = 0.0 零回归一致性验证
+    let base_a = session.render_frame_rgba8(&make_scene(0.0, 0.0, 1.4), scale).expect("base a");
+    let base_b = session.render_frame_rgba8(&make_scene(0.0, 0.0, 1.4), scale).expect("base b");
+    assert_eq!(base_a, base_b, "audio_pulse=0.0 must be 100% deterministic zero regression");
+
+    // audio_pulse = 1.2 激发 3D 体积极光显著共振增亮与褶皱波动
+    let beat_aurora = session.render_frame_rgba8(&make_scene(1.2, 0.0, 1.4), scale).expect("beat aurora");
+    let (au_max, au_changed) = rgb_diff_stats(&base_a, &beat_aurora);
+    assert!(
+        au_max >= 14 && au_changed > 2000,
+        "audio_pulse=1.2 must visibly boost volumetric aurora (max={au_max}, changed={au_changed})"
+    );
+
+    // audio_pulse = 1.2 同时激发太阳风绕卡火花增强
+    let mut sw_s0 = HeadlessSession::new(w, h, true).expect("WARP sw0");
+    let mut sw_s1 = HeadlessSession::new(w, h, true).expect("WARP sw1");
+    let px_sw0 = sw_s0.render_frame_rgba8(&make_scene(0.0, 1.1, 1.4), scale).expect("sw0");
+    let px_sw1 = sw_s1.render_frame_rgba8(&make_scene(1.2, 1.1, 1.4), scale).expect("sw1");
+    let (sw_max, sw_changed) = rgb_diff_stats(&px_sw0, &px_sw1);
+    assert!(
+        sw_max >= 14 && sw_changed > 2200,
+        "audio_pulse=1.2 must visibly resonate aurora + solar wind sparks (max={sw_max}, changed={sw_changed})"
+    );
+}

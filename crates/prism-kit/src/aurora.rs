@@ -366,6 +366,17 @@ fn tri_gradient(swatches: [Color; 3], t: f32) -> Color {
 
 /// 可拖拽的双层发光极光声波 + 对称渐变律动频谱柱进度条（基于 `ShaderCanvas` + `Div::on_drag`）
 pub fn aurora_wave_progress(id: WidgetId, drag_tag: u32, props: &AuroraWaveProps) -> Div {
+    aurora_wave_progress_live(id, drag_tag, props, None, None)
+}
+
+/// 真实频谱与 1D MHD 浅水波动驱动的双层发光极光声波进度条（支持实时 24->48 频段与物理波动起伏）
+pub fn aurora_wave_progress_live(
+    id: WidgetId,
+    drag_tag: u32,
+    props: &AuroraWaveProps,
+    bands: Option<&[f32; 24]>,
+    mhd_wave: Option<&[f32]>,
+) -> Div {
     let progress = if props.progress.is_finite() { props.progress.clamp(0.0, 1.0) } else { 0.0 };
     let phase = if props.phase_secs.is_finite() { props.phase_secs } else { 0.0 };
     let playing = props.playing;
@@ -373,149 +384,113 @@ pub fn aurora_wave_progress(id: WidgetId, drag_tag: u32, props: &AuroraWaveProps
     let ghost_swatches = [swatches[2], swatches[0], swatches[1]];
     let height = if props.height_px.is_finite() { props.height_px.clamp(36.0, 96.0) } else { 56.0 };
 
+    let live_bands = bands.copied();
+    let live_wave = mhd_wave.and_then(crate::mhd_wave::resample_mhd_48);
+    let live_bass = live_bands.map_or(0.0_f32, |b| (b[0] + b[1] + b[2] + b[3] + b[4] + b[5]) / 6.0);
+
     let canvas = ShaderCanvas::new(move |p| {
         let w = p.bounds_logical.width.0.max(40.0);
         let h = p.bounds_logical.height.0.max(24.0);
         let pad_x = 12.0;
         let track_w = (w - pad_x * 2.0).max(20.0);
         let mid_y = h * 0.5;
-        let max_amp = (h * 0.44).min(24.0);
+        let max_amp = (h * 0.47).min(29.0);
         let play_gain = if playing { 1.0 } else { 0.32 };
 
-        // 1. 细微发光中心基线
-        p.draw_line(
-            Point::new(LogicalPx(pad_x), LogicalPx(mid_y)),
-            Point::new(LogicalPx(pad_x + track_w), LogicalPx(mid_y)),
-            1.0,
-            Color::from_rgba8(255, 255, 255, 30),
-        );
+        p.draw_line(Point::new(LogicalPx(pad_x), LogicalPx(mid_y)), Point::new(LogicalPx(pad_x + track_w), LogicalPx(mid_y)), 1.0, Color::from_rgba8(255, 255, 255, 30));
 
-        // 2. 密集对称渐变音频频谱柱（随播放时间多频跳动 + 顶端荧光亮点）
+        // 1. 24->48 对称渐变频谱柱（真实/MHD 频谱优先，None 保持原过程律动）
         let bar_count = 48usize;
         for b in 0..bar_count {
             let bu = (b as f32 + 0.5) / bar_count as f32;
             let bx = pad_x + track_w * bu;
-            let env = (bu * core::f32::consts::PI).sin().powf(0.48);
-            let h1 = (bu * 19.0 - phase * 4.4).sin().abs();
-            let h2 = (bu * 33.0 + phase * 3.1).cos().abs();
-            let h3 = (bu * 9.0 - phase * 2.1).sin().abs();
-            let beat = (0.28 + 0.42 * h1 + 0.22 * h2 + 0.18 * h3) * env * play_gain;
+            let beat = if let Some(ref lb) = live_bands {
+                let raw = crate::mhd_wave::sample_band_24(lb, bu);
+                let shimmer = 0.88 + 0.12 * (bu * 27.0 - phase * 5.2).sin().abs();
+                (0.10 + raw * 1.06 * shimmer).clamp(0.08, 1.18)
+            } else {
+                let env = (bu * core::f32::consts::PI).sin().powf(0.48);
+                let h1 = (bu * 19.0 - phase * 4.4).sin().abs();
+                let h2 = (bu * 33.0 + phase * 3.1).cos().abs();
+                let h3 = (bu * 9.0 - phase * 2.1).sin().abs();
+                (0.28 + 0.42 * h1 + 0.22 * h2 + 0.18 * h3) * env * play_gain
+            };
             let played_bar = bu <= progress;
-            let half_h = (max_amp * 0.88 * beat * if played_bar { 1.0 } else { 0.52 }).max(2.2);
-
+            let half_h = (max_amp * 0.95 * beat * if played_bar { 1.0 } else { 0.56 }).max(2.2);
             if played_bar {
-                let grad_t = bu / progress.max(0.06);
-                let col = tri_gradient(swatches, grad_t);
-                let tip_col = col.lerp_linear(Color::WHITE, 0.45).with_alpha(0.86);
-                // 上半对称柱（柔光底 -> 亮尖）
-                p.draw_gradient_line(
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y)),
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y - half_h)),
-                    2.6,
-                    col.with_alpha(0.26),
-                    tip_col,
-                );
-                // 下半对称柱（柔光底 -> 亮尖）
-                p.draw_gradient_line(
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y)),
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y + half_h)),
-                    2.6,
-                    col.with_alpha(0.26),
-                    tip_col,
-                );
+                let col = tri_gradient(swatches, bu / progress.max(0.06));
+                let tip = col.lerp_linear(Color::WHITE, 0.48).with_alpha(0.90);
+                p.draw_gradient_line(Point::new(LogicalPx(bx), LogicalPx(mid_y)), Point::new(LogicalPx(bx), LogicalPx(mid_y - half_h)), 2.6, col.with_alpha(0.26), tip);
+                p.draw_gradient_line(Point::new(LogicalPx(bx), LogicalPx(mid_y)), Point::new(LogicalPx(bx), LogicalPx(mid_y + half_h)), 2.6, col.with_alpha(0.26), tip);
             } else {
-                p.draw_line(
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y - half_h)),
-                    Point::new(LogicalPx(bx), LogicalPx(mid_y + half_h)),
-                    2.0,
-                    Color::from_rgba8(218, 230, 250, 34),
-                );
+                p.draw_line(Point::new(LogicalPx(bx), LogicalPx(mid_y - half_h)), Point::new(LogicalPx(bx), LogicalPx(mid_y + half_h)), 2.0, Color::from_rgba8(218, 230, 250, 40));
             }
         }
 
-        // 3. 副层：半透明柔光重影声波（立体双带交错，营造沉浸极光声场）
+        // 2. 双层发光极光声波（副层反向谐波 + 主层 MHD 浅水波实时驱动波峰）
         let segs = 60usize;
-        let mut prev_g = Point::new(LogicalPx(pad_x), LogicalPx(mid_y));
-        let mut prev_gc = ghost_swatches[0];
+        let (mut prev_g, mut prev_gc) = (Point::new(LogicalPx(pad_x), LogicalPx(mid_y)), ghost_swatches[0]);
+        let (mut prev_pt, mut prev_col) = (Point::new(LogicalPx(pad_x), LogicalPx(mid_y)), swatches[0]);
         for i in 0..=segs {
             let u = i as f32 / segs as f32;
             let x = pad_x + track_w * u;
-            let env = (u * core::f32::consts::PI).sin().powf(0.62);
-            let gw = (u * 15.0 + phase * 2.9).sin() * 0.56
-                + (u * 29.0 - phase * 2.2).cos() * 0.30;
-            let played_here = u <= progress;
-            let y = mid_y + gw * max_amp * 0.78 * env * if played_here { play_gain } else { play_gain * 0.36 };
-            let cur_g = Point::new(LogicalPx(x), LogicalPx(y));
-            let cur_gc = tri_gradient(ghost_swatches, u / progress.max(0.08));
-
-            if i > 0 && played_here {
-                p.draw_gradient_line(prev_g, cur_g, 7.2, prev_gc.with_alpha(0.16), cur_gc.with_alpha(0.16));
-                p.draw_gradient_line(prev_g, cur_g, 2.0, prev_gc.with_alpha(0.54), cur_gc.with_alpha(0.54));
-            }
-            prev_g = cur_g;
-            prev_gc = cur_gc;
-        }
-
-        // 4. 主层：高能发光极光粗光带（宽霓虹光晕 + 饱和主体带 + 电光白炽核心）
-        let mut prev_pt = Point::new(LogicalPx(pad_x), LogicalPx(mid_y));
-        let mut prev_col = swatches[0];
-        for i in 0..=segs {
-            let u = i as f32 / segs as f32;
-            let x = pad_x + track_w * u;
-            let env = (u * core::f32::consts::PI).sin().powf(0.58);
-            let w1 = (u * 21.0 - phase * 4.2).sin() * 0.56;
-            let w2 = (u * 36.0 + phase * 2.7).sin() * 0.28;
-            let w3 = (u * 11.0 - phase * 2.0).cos() * 0.22;
-            let played_here = u <= progress;
-            let local_gain = if played_here { play_gain } else { play_gain * 0.38 };
-            let y = mid_y + (w1 + w2 + w3) * max_amp * env * local_gain;
-            let cur_pt = Point::new(LogicalPx(x), LogicalPx(y));
-            let cur_col = if played_here {
-                tri_gradient(swatches, u / progress.max(0.08))
+            let env = (u * core::f32::consts::PI).sin().powf(0.56);
+            let played = u <= progress;
+            let (dy_g, dy_m) = if let Some(ref wv) = live_wave {
+                let g_phys = crate::mhd_wave::sample_mhd_48(wv, u, true) * 1.32;
+                let m_phys = crate::mhd_wave::sample_mhd_48(wv, u, false) * 1.58;
+                let g_silk = (u * 14.0 + phase * 2.8).sin() * 0.16 * play_gain;
+                let m_silk = (u * 20.0 - phase * 4.0).sin() * 0.18 * play_gain;
+                let g_gain = if played { 1.0 } else { 0.45 };
+                ((g_phys + g_silk) * max_amp * env * g_gain, (m_phys + m_silk) * max_amp * env * g_gain)
             } else {
-                Color::from_rgba8(226, 236, 252, 86)
+                let gw = (u * 15.0 + phase * 2.9).sin() * 0.56 + (u * 29.0 - phase * 2.2).cos() * 0.30;
+                let mw = (u * 21.0 - phase * 4.2).sin() * 0.56 + (u * 36.0 + phase * 2.7).sin() * 0.28 + (u * 11.0 - phase * 2.0).cos() * 0.22;
+                let g_gain = if played { play_gain } else { play_gain * 0.37 };
+                (gw * max_amp * 0.78 * env * g_gain, mw * max_amp * env * g_gain)
             };
 
+            let cur_g = Point::new(LogicalPx(x), LogicalPx(mid_y + dy_g.clamp(-max_amp, max_amp)));
+            let cur_gc = tri_gradient(ghost_swatches, u / progress.max(0.08));
+            let cur_pt = Point::new(LogicalPx(x), LogicalPx(mid_y + dy_m.clamp(-max_amp, max_amp)));
+            let cur_col = if played { tri_gradient(swatches, u / progress.max(0.08)) } else { Color::from_rgba8(226, 236, 252, 86) };
+
             if i > 0 {
-                if played_here {
-                    p.draw_gradient_line(prev_pt, cur_pt, 10.0, prev_col.with_alpha(0.22), cur_col.with_alpha(0.22));
-                    p.draw_gradient_line(prev_pt, cur_pt, 4.6, prev_col.with_alpha(0.68), cur_col.with_alpha(0.68));
-                    p.draw_gradient_line(
-                        prev_pt,
-                        cur_pt,
-                        2.1,
-                        prev_col.lerp_linear(Color::WHITE, 0.32),
-                        cur_col.lerp_linear(Color::WHITE, 0.32),
-                    );
+                if played {
+                    p.draw_gradient_line(prev_g, cur_g, 7.2, prev_gc.with_alpha(0.18), cur_gc.with_alpha(0.18));
+                    p.draw_gradient_line(prev_g, cur_g, 2.0, prev_gc.with_alpha(0.56), cur_gc.with_alpha(0.56));
+                    p.draw_gradient_line(prev_pt, cur_pt, 10.2, prev_col.with_alpha(0.24), cur_col.with_alpha(0.24));
+                    p.draw_gradient_line(prev_pt, cur_pt, 4.6, prev_col.with_alpha(0.72), cur_col.with_alpha(0.72));
+                    p.draw_gradient_line(prev_pt, cur_pt, 2.2, prev_col.lerp_linear(Color::WHITE, 0.36), cur_col.lerp_linear(Color::WHITE, 0.36));
                 } else {
                     p.draw_line(prev_pt, cur_pt, 1.8, cur_col);
                 }
             }
+            prev_g = cur_g;
+            prev_gc = cur_gc;
             prev_pt = cur_pt;
             prev_col = cur_col;
         }
 
-        // 5. 发光圆点拖把（外层霓虹光晕 + 中层荧光环 + 亮白晶核 + 彩色微瞳）
+        // 3. 鼓点爆亮发光圆点拖把（外层随低音能量脉冲外扩 + 亮白晶核）
         let thumb_x = pad_x + track_w * progress;
+        let thumb_dy = live_wave.as_ref().map_or(0.0, |wv| crate::mhd_wave::sample_mhd_48(wv, progress, false) * max_amp * 0.65);
+        let thumb_y = mid_y + thumb_dy.clamp(-max_amp * 0.5, max_amp * 0.5);
         let thumb_col = tri_gradient(swatches, progress);
+        let beat_r = live_bass * 5.2;
         for &(r, ca, cb) in &[
-            (14.0_f32, thumb_col.with_alpha(0.26), thumb_col.with_alpha(0.26)),
-            (9.0, thumb_col.with_alpha(0.58), thumb_col.with_alpha(0.58)),
-            (6.0, Color::WHITE, Color::from_rgba8(236, 246, 255, 255)),
+            (14.0 + beat_r, thumb_col.with_alpha(0.26 + live_bass * 0.16), thumb_col.with_alpha(0.22)),
+            (9.0 + beat_r * 0.45, thumb_col.with_alpha(0.62 + live_bass * 0.18), thumb_col.with_alpha(0.58)),
+            (6.0 + beat_r * 0.16, Color::WHITE, Color::from_rgba8(236, 246, 255, 255)),
             (2.4, thumb_col, thumb_col),
         ] {
-            p.fill_rounded_rect(Rect::<LogicalPx>::from_xywh(thumb_x - r, mid_y - r, r * 2.0, r * 2.0), r, ca, cb);
+            p.fill_rounded_rect(Rect::<LogicalPx>::from_xywh(thumb_x - r, thumb_y - r, r * 2.0, r * 2.0), r, ca, cb);
         }
     })
     .height(height)
     .flex_grow(1.0);
 
-    row()
-        .width_full()
-        .height(height)
-        .align(Align::Center)
-        .on_drag(id, drag_tag)
-        .child(canvas)
+    row().width_full().height(height).align(Align::Center).on_drag(id, drag_tag).child(canvas)
 }
 
 /// 三套高动态极光色盘渐变卡片切换器（午夜北极光 / 深海荧光 / 鎏金晚霞）
