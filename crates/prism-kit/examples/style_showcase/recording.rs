@@ -251,20 +251,20 @@ pub fn export_headless_png(
     Ok(())
 }
 
-/// 录制 4 秒 60fps（240 帧）1.5x HiDPI 极光流彩动态视频
+/// 录制 4.5 秒 60fps（270 帧）1.5x HiDPI 极光帷幕翻卷 + 鼠标拨动漩涡 + 三色盘切换 + 频谱跳动动态视频
 pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
     let (w, h, scale) = dims_for_scale(scale_val);
     let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
     driver.set_draw_cursor_overlay(true);
 
     let mut app = StyleShowcaseApp::new(ShowcaseMode::Aurora, AuroraMood::MidnightAurora);
-    app.fluid_time = 0.4;
+    app.fluid_time = 1.1;
     app.wave_progress = 0.28;
     let mut ctx = UiContext::new(ThemeId::InkNight);
     let (mut ffmpeg, mut stdin) = spawn_ffmpeg_mp4(mp4_path, w, h)?;
 
     let dt = 1.0 / 60.0;
-    let total_frames = 240u32;
+    let total_frames = 270u32;
     let mut events = Vec::with_capacity(4);
     let mut wave_rect = None;
     let mut mood_ocean_pt = pt(960.0, 560.0);
@@ -282,40 +282,53 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
             }
         }
 
-        if f < 75 {
-            let u = smoothstep(f as f32 / 74.0);
-            let cx = 240.0 + 380.0 * u;
-            let cy = 220.0 + 95.0 * (u * core::f32::consts::PI).sin();
+        if f < 82 {
+            // 0.0~1.37s：鼠标在午夜北极光主光幕中划出优雅 S 弧，实时拨动激起磁旋涡与追光辉光
+            let u = smoothstep(f as f32 / 81.0);
+            let cx = 210.0 + 720.0 * u;
+            let cy = 320.0 - 145.0 * (u * core::f32::consts::PI * 1.35).sin();
             events.push(ev_move(pt(cx, cy)));
         } else if let Some(wr) = wave_rect {
             let y_mid = wr.y.0 + wr.height.0 * 0.5;
             let x_start = wr.x.0 + wr.width.0 * 0.28;
-            let x_end = wr.x.0 + wr.width.0 * 0.78;
-            if f == 75 {
+            let x_end = wr.x.0 + wr.width.0 * 0.80;
+            if f == 82 {
                 events.push(ev_move(pt(x_start, y_mid)));
                 events.push(ev_down(pt(x_start, y_mid)));
-            } else if f <= 145 {
-                let u = smoothstep((f - 75) as f32 / 70.0);
+            } else if f <= 136 {
+                let u = smoothstep((f - 82) as f32 / 54.0);
                 let cx = x_start + (x_end - x_start) * u;
                 events.push(ev_move(pt(cx, y_mid)));
-            } else if f == 146 {
+            } else if f == 137 {
                 events.push(ev_up(pt(x_end, y_mid)));
-            } else if f < 162 {
-                let u = smoothstep((f - 146) as f32 / 15.0);
+            } else if f < 152 {
+                let u = smoothstep((f - 137) as f32 / 14.0);
                 let cx = x_end + (mood_ocean_pt.x.0 - x_end) * u;
                 let cy = y_mid + (mood_ocean_pt.y.0 - y_mid) * u;
                 events.push(ev_move(pt(cx, cy)));
-            } else if f == 162 {
+            } else if f == 152 {
                 events.push(ev_down(mood_ocean_pt));
                 events.push(ev_up(mood_ocean_pt));
-            } else if (198..210).contains(&f) {
-                let u = smoothstep((f - 198) as f32 / 11.0);
+            } else if (162..196).contains(&f) {
+                // 切入深海荧光后轻扫上方极光帷幕展示漩涡互动
+                let u = smoothstep((f - 162) as f32 / 33.0);
+                let cx = mood_ocean_pt.x.0 - 260.0 * (u * core::f32::consts::PI).sin();
+                let cy = mood_ocean_pt.y.0 - 260.0 * (u * core::f32::consts::PI).sin();
+                events.push(ev_move(pt(cx, cy)));
+            } else if (196..208).contains(&f) {
+                let u = smoothstep((f - 196) as f32 / 11.0);
                 let cx = mood_ocean_pt.x.0 + (mood_sunset_pt.x.0 - mood_ocean_pt.x.0) * u;
                 let cy = mood_ocean_pt.y.0 + (mood_sunset_pt.y.0 - mood_ocean_pt.y.0) * u;
                 events.push(ev_move(pt(cx, cy)));
-            } else if f == 210 {
+            } else if f == 208 {
                 events.push(ev_down(mood_sunset_pt));
                 events.push(ev_up(mood_sunset_pt));
+            } else if (216..270).contains(&f) {
+                // 切入鎏金晚霞后缓缓扫过金色丝绸光带收尾
+                let u = smoothstep((f - 216) as f32 / 53.0);
+                let cx = mood_sunset_pt.x.0 - 520.0 * u;
+                let cy = mood_sunset_pt.y.0 - 300.0 * u - 55.0 * (u * core::f32::consts::PI).sin();
+                events.push(ev_move(pt(cx, cy)));
             }
         }
 
@@ -331,7 +344,7 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
         return Err(format!("ffmpeg MP4 exited with {status}"));
     }
     eprintln!(
-        "[record] encoded {w}x{h} @ 60fps (4.00s, 240 frames) -> {}",
+        "[record] encoded {w}x{h} @ 60fps (4.50s, 270 frames) -> {}",
         mp4_path.display()
     );
     Ok(())

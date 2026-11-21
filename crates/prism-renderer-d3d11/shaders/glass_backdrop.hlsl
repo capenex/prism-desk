@@ -155,149 +155,7 @@ VSOut vs_fullscreen(uint vid : SV_VertexID)
     return o;
 }
 
-float aurora_ign(float2 p)
-{
-    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
-}
-
-float aurora_blob(float2 uv, float2 center, float2 radii, float angle, float aspect)
-{
-    float2 d = (uv - center) * float2(aspect, 1.0);
-    float s = sin(angle);
-    float c = cos(angle);
-    float2 rot = float2(d.x * c - d.y * s, d.x * s + d.y * c);
-    float2 q = rot / max(radii, float2(0.05, 0.05));
-    float r2 = dot(q, q);
-    float core = exp(-r2 * 1.48);
-    float halo = exp(-r2 * 0.56) * 0.44;
-    return saturate(core * 0.74 + halo * 0.52);
-}
-
-float3 eval_aurora_mesh(float2 uv, float aspect, float2 pixel_pos)
-{
-    float strength = clamp(aurora_params.x, 0.0, 1.5);
-    int mood = (int)round(clamp(aurora_params.y, 0.0, 2.0));
-    float speed = clamp(aurora_params.z, 0.0, 4.0);
-    float attract = clamp(aurora_params.w, 0.0, 1.5);
-    float t = curved_params.w * speed * 0.55;
-
-    // 3 套精选色盘（sRGB 输入转入线性空间计算，混合自然无灰脏）
-    float3 bg_a;
-    float3 bg_b;
-    float3 c0;
-    float3 c1;
-    float3 c2;
-    float3 c3;
-    float3 c4;
-
-    if (mood == 1)
-    {
-        // 1 = 深海潮汐：极渊海蓝底 + 青碧 / 钴蓝 / 深靛 / 冰青
-        bg_a = srgb_to_linear3(float3(0.016, 0.048, 0.102));
-        bg_b = srgb_to_linear3(float3(0.032, 0.098, 0.175));
-        c0   = srgb_to_linear3(float3(0.176, 0.831, 0.749)); // #2DD4BF 青碧
-        c1   = srgb_to_linear3(float3(0.231, 0.510, 0.965)); // #3B82F6 钴蓝
-        c2   = srgb_to_linear3(float3(0.388, 0.400, 0.945)); // #6366F1 深靛
-        c3   = srgb_to_linear3(float3(0.055, 0.714, 0.847)); // #0EB6D8 冰青
-        c4   = srgb_to_linear3(float3(0.114, 0.306, 0.847)); // #1D4ED8 幽蓝
-    }
-    else if (mood == 2)
-    {
-        // 2 = 琥珀日落：暮夜绛紫底 + 暖橙 / 玫粉 / 暮紫 / 金珀
-        bg_a = srgb_to_linear3(float3(0.082, 0.030, 0.074));
-        bg_b = srgb_to_linear3(float3(0.125, 0.044, 0.098));
-        c0   = srgb_to_linear3(float3(0.976, 0.451, 0.086)); // #F97316 暖橙
-        c1   = srgb_to_linear3(float3(0.925, 0.282, 0.600)); // #EC4899 玫粉
-        c2   = srgb_to_linear3(float3(0.545, 0.361, 0.965)); // #8B5CF6 暮紫
-        c3   = srgb_to_linear3(float3(0.961, 0.620, 0.043)); // #F59E0B 金珀
-        c4   = srgb_to_linear3(float3(0.957, 0.247, 0.369)); // #F43F5E 绯红
-    }
-    else
-    {
-        // 0 = 午夜极光：深午夜丝绒底 + 天蓝 / 星紫 / 珊瑚粉 / 青绿
-        bg_a = srgb_to_linear3(float3(0.024, 0.039, 0.094));
-        bg_b = srgb_to_linear3(float3(0.058, 0.072, 0.165));
-        c0   = srgb_to_linear3(float3(0.220, 0.741, 0.973)); // #38BDF8 天蓝
-        c1   = srgb_to_linear3(float3(0.659, 0.333, 0.969)); // #A855F7 星紫
-        c2   = srgb_to_linear3(float3(0.984, 0.443, 0.522)); // #FB7185 珊瑚粉
-        c3   = srgb_to_linear3(float3(0.176, 0.831, 0.749)); // #2DD4BF 青绿
-        c4   = srgb_to_linear3(float3(0.388, 0.400, 0.945)); // #6366F1 柔靛
-    }
-
-    // 丝绸帷幕流场微扭曲（打破机械圆球感，呈现柔和极光波澜）
-    float2 warp = float2(
-        sin(uv.y * 3.2 + t * 0.75) * 0.032 + cos(uv.x * 2.4 - t * 0.52) * 0.018,
-        cos(uv.x * 2.9 - t * 0.64) * 0.030 + sin(uv.y * 2.6 + t * 0.48) * 0.016
-    );
-    float2 wuv = uv + warp;
-
-    // 5 团有机利萨茹漂移光斑轨道（四角拉开色相空间，中央轻衔接，避免过度重叠发灰）
-    float2 p0 = float2(0.16 + 0.14 * sin(t * 0.63 + 0.4), 0.20 + 0.13 * cos(t * 0.51 + 0.9));
-    float2 p1 = float2(0.84 + 0.12 * cos(t * 0.57 + 1.7), 0.22 + 0.14 * sin(t * 0.47 + 0.3));
-    float2 p2 = float2(0.18 + 0.15 * sin(t * 0.49 + 3.1), 0.84 + 0.11 * cos(t * 0.61 + 2.2));
-    float2 p3 = float2(0.84 + 0.12 * cos(t * 0.67 + 4.3), 0.82 + 0.13 * sin(t * 0.53 + 1.4));
-    float2 p4 = float2(0.50 + 0.14 * sin(t * 0.41 + 2.5), 0.48 + 0.12 * cos(t * 0.45 + 3.8));
-
-    // 光标柔和吸引：将最近光斑中心柔顺牵引，并在指针附近注入极克制的流体辉光
-    float2 cur_uv = saturate(curved_params.xy);
-    float cur_on = step(0.5, curved_params.z) * attract;
-    if (cur_on > 0.001)
-    {
-        float w_a0 = saturate(1.0 - length((cur_uv - p0) * float2(aspect, 1.0)) * 0.85);
-        float w_a1 = saturate(1.0 - length((cur_uv - p1) * float2(aspect, 1.0)) * 0.85);
-        float w_a2 = saturate(1.0 - length((cur_uv - p2) * float2(aspect, 1.0)) * 0.85);
-        float w_a3 = saturate(1.0 - length((cur_uv - p3) * float2(aspect, 1.0)) * 0.85);
-        p0 = lerp(p0, cur_uv, 0.24 * cur_on * w_a0);
-        p1 = lerp(p1, cur_uv, 0.24 * cur_on * w_a1);
-        p2 = lerp(p2, cur_uv, 0.24 * cur_on * w_a2);
-        p3 = lerp(p3, cur_uv, 0.24 * cur_on * w_a3);
-        p4 = lerp(p4, cur_uv, 0.18 * cur_on);
-    }
-
-    float b0 = aurora_blob(wuv, p0, float2(0.46, 0.36),  0.42 + t * 0.18, aspect);
-    float b1 = aurora_blob(wuv, p1, float2(0.48, 0.38), -0.36 - t * 0.15, aspect);
-    float b2 = aurora_blob(wuv, p2, float2(0.44, 0.35),  0.28 - t * 0.17, aspect);
-    float b3 = aurora_blob(wuv, p3, float2(0.44, 0.36), -0.50 + t * 0.14, aspect);
-    float b4 = aurora_blob(wuv, p4, float2(0.50, 0.36),  0.15 + t * 0.11, aspect);
-
-    // 深邃丝绒基底渐变
-    float bg_t = saturate(uv.y * 0.72 + uv.x * 0.28);
-    float3 base_velvet = lerp(bg_a, bg_b, smoothstep(0.0, 1.0, bg_t)) * 0.72;
-
-    // 多团线性光斑有机累加（色彩分离鲜活，透出磨砂玻璃更有呼吸层次）
-    float3 glow =
-        c0 * (b0 * 0.96) +
-        c1 * (b1 * 0.90) +
-        c2 * (b2 * 0.82) +
-        c3 * (b3 * 0.84) +
-        c4 * (b4 * 0.32);
-
-    if (cur_on > 0.001)
-    {
-        float cur_halo = aurora_blob(uv, cur_uv, float2(0.28, 0.24), t * 0.2, aspect);
-        glow += lerp(c0, c1, 0.5) * (cur_halo * 0.26 * cur_on);
-    }
-
-    // 柔光压缩防止中心过曝发白，保持高饱和丝绒光泽与白字高对比度
-    float3 col = base_velvet + glow * (0.72 * strength);
-    col = col / (1.0 + col * 0.54);
-
-    // 边缘微暗角（聚拢视觉焦点到中央卡片，边缘更沉静）
-    float2 vig_d = (uv - 0.5) * float2(1.12, 1.04);
-    float vig = 1.0 - saturate(dot(vig_d, vig_d) * 0.42);
-    col *= lerp(0.74, 1.08, vig);
-
-    // 柔和极光绸带微光（增强灵动斜向极光流带）
-    float ribbon = exp(-pow((uv.y - (0.44 + 0.16 * sin(uv.x * 3.6 + t * 0.72))), 2.0) * 16.0);
-    col += lerp(c0, c3, saturate(uv.x)) * (ribbon * 0.085 * strength);
-
-    // 三角波微抖动（彻底消除 8-bit 暗部色带断层）
-    float n1 = aurora_ign(pixel_pos);
-    float n2 = aurora_ign(pixel_pos + float2(17.0, 31.0));
-    float tri_dither = (n1 + n2 - 1.0) * (1.25 / 255.0);
-    col = saturate(col + tri_dither);
-    return col;
-}
+#include "aurora_curtain.hlsli"
 
 float4 ps_backdrop_gen(VSOut input) : SV_TARGET
 {
@@ -306,7 +164,7 @@ float4 ps_backdrop_gen(VSOut input) : SV_TARGET
 
     if (aurora_params.x > 0.001)
     {
-        float3 aurora_col = eval_aurora_mesh(uv, aspect, input.position.xy);
+        float3 aurora_col = eval_aurora_curtain(uv, aspect, input.position.xy);
         return float4(aurora_col, 1.0);
     }
 
@@ -570,6 +428,11 @@ float4 ps_backdrop_blit(VSOut input) : SV_TARGET
     float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
     float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
     sharp_rgb = apply_optical_grade(sharp_rgb, sat_boost, contrast_boost);
+
+    if (aurora_params.x > 0.001)
+    {
+        sharp_rgb = composite_aurora_details(sharp_rgb, sample_uv, p);
+    }
 
     if (fluid_params.w > 1.5)
     {

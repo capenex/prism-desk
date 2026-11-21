@@ -15,7 +15,22 @@ fn aurora_mood_roundtrip_and_backdrop_params() {
         assert_eq!(bd.aurora_mood, mood.id());
         assert!((bd.aurora_speed - 1.25).abs() < 1e-5);
         assert_eq!(bd.window_opacity, 1.0);
+        assert!(bd.saturation_boost >= 1.15);
     }
+
+    // 校验三套高动态色盘主色已切换为翡翠青绿 / 生物荧光青 / 丝绸玫粉
+    assert_eq!(
+        AuroraMood::MidnightAurora.swatches()[0],
+        Color::from_rgba8(16, 245, 168, 255)
+    );
+    assert_eq!(
+        AuroraMood::DeepOcean.swatches()[0],
+        Color::from_rgba8(20, 241, 217, 255)
+    );
+    assert_eq!(
+        AuroraMood::SunsetGlow.swatches()[0],
+        Color::from_rgba8(255, 77, 141, 255)
+    );
 
     // 非法速度与越界编号自动安全钳制
     assert_eq!(AuroraMood::from_id(99), AuroraMood::MidnightAurora);
@@ -30,7 +45,7 @@ fn aurora_widgets_assemble_cleanly() {
     let mut ctx = UiContext::new(ThemeId::InkNight);
     let card = aurora_card(AuroraMood::MidnightAurora, 24.0);
     assert!(card.glass_strength > 0.8);
-    assert!(card.specular_rim > 0.5);
+    assert!(card.specular_rim > 0.8);
 
     let pill = aurora_pill_button(
         &mut ctx,
@@ -42,6 +57,18 @@ fn aurora_widgets_assemble_cleanly() {
         true,
     );
     assert_eq!(pill.action_tag, Some(1));
+    assert!((pill.liquid_lens - 0.42).abs() < 1e-4);
+
+    let pill_idle = aurora_pill_button(
+        &mut ctx,
+        WidgetId(104),
+        4,
+        "重设",
+        None,
+        AuroraMood::MidnightAurora,
+        false,
+    );
+    assert_eq!(pill_idle.liquid_lens, 0.0);
 
     let circle = aurora_icon_circle(
         &mut ctx,
@@ -53,6 +80,7 @@ fn aurora_widgets_assemble_cleanly() {
         AuroraMood::SunsetGlow,
     );
     assert_eq!(circle.action_tag, Some(2));
+    assert!(circle.liquid_lens > 0.2);
 
     let wave = aurora_wave_progress(
         WidgetId(103),
@@ -62,7 +90,7 @@ fn aurora_widgets_assemble_cleanly() {
             phase_secs: 1.8,
             playing: true,
             mood: AuroraMood::MidnightAurora,
-            height_px: 48.0,
+            height_px: 58.0,
         },
     );
     assert_eq!(wave.drag_tag, Some(3));

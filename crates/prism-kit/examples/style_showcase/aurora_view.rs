@@ -1,4 +1,4 @@
-//! 极光流彩（Aurora Mesh）实时 GPU 氛围与交互展示页 —— 午夜极光音乐 & 专注桌面
+//! 极光流彩（Aurora Curtain）实时 GPU 氛围与交互展示页 —— 冰岛极夜音乐 & 专注桌面
 
 use crate::{
     StyleShowcaseApp, ACT_FLOW_TOGGLE, ACT_FOCUS_RESET, ACT_FOCUS_TOGGLE, ACT_LIKE_TOGGLE,
@@ -22,22 +22,22 @@ struct TrackInfo {
 
 const TRACKS: [TrackInfo; 3] = [
     TrackInfo {
-        title: "极夜星海 · Midnight Drift",
-        artist: "北纬 68° 氛围合成器 · 沉浸白噪音",
+        title: "冰岛极夜 · Midnight Curtain",
+        artist: "北纬 66° 极光合成器 · 冰川空间音景",
         duration_secs: 276,
-        tags: ["柔和低频", "深夜专注", "空间音效"],
+        tags: ["丝绸光幕", "深夜专注", "空间音效"],
     },
     TrackInfo {
-        title: "深海微澜 · Abyssal Echo",
-        artist: "静水实验室 · 慢速环境音景",
+        title: "深海荧光 · Bioluminescent Drift",
+        artist: "静渊实验室 · 深海荧光环境音",
         duration_secs: 312,
-        tags: ["海浪律动", "舒缓降噪", "无损流"],
+        tags: ["荧光律动", "舒缓降噪", "无损流"],
     },
     TrackInfo {
-        title: "琥珀黄昏 · Sunset Tape",
-        artist: "暖风磁带社 · 模拟温暖合成器",
+        title: "鎏金晚霞 · Golden Silk Dusk",
+        artist: "暮夜磁带社 · 模拟星尘合成器",
         duration_secs: 248,
-        tags: ["暖调磁带", "傍晚放松", "轻节奏"],
+        tags: ["鎏金丝绸", "暮夜放松", "轻节奏"],
     },
 ];
 
@@ -72,37 +72,37 @@ fn build_music_card(
     let cur_str = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
     let tot_str = format!("{:02}:{:02}", track.duration_secs / 60, track.duration_secs % 60);
 
-    // 顶部左侧艺术封面 + 右侧曲目元信息
-    let cover = build_vinyl_cover(mood, app.fluid_time);
+    let cover = build_aurora_orb_cover(mood, app.fluid_time);
 
     let status_pill = row()
         .align(Align::Center)
         .gap(6.0)
         .padding_xy(10.0, 4.0)
         .radius(999.0)
-        .bg(c0.with_alpha(0.22))
-        .border(1.0, c0.with_alpha(0.55))
+        .bg(c0.with_alpha(0.18))
+        .border(1.0, c0.lerp_linear(Color::WHITE, 0.25).with_alpha(0.58))
         .child(kit_icon(KitIcon::Sparkles, 12.0, c0))
         .child(
             Text::new(if app.is_playing {
-                "正在播放 · 实时极光同步"
+                "正在播放 · 极光丝绸实时同步"
             } else {
                 "已暂停播放"
             })
             .size(11.5)
             .semibold()
-            .color(Color::from_rgba8(236, 246, 255, 255)),
+            .color(Color::from_rgba8(240, 248, 255, 255)),
         );
 
     let mut tag_row = row().gap(8.0).align(Align::Center);
-    for t in track.tags {
+    for (idx, t) in track.tags.iter().copied().enumerate() {
+        let accent = [c0, c1, c2][idx % 3];
         tag_row = tag_row.child(
             Div::new()
                 .padding_xy(9.0, 4.0)
                 .radius(999.0)
-                .bg(Color::from_rgba8(255, 255, 255, 20))
-                .border(1.0, Color::from_rgba8(255, 255, 255, 36))
-                .child(Text::new(t).size(11.5).color(Color::from_rgba8(226, 234, 250, 230))),
+                .bg(accent.with_alpha(0.12))
+                .border(1.0, accent.lerp_linear(Color::WHITE, 0.35).with_alpha(0.32))
+                .child(Text::new(t).size(11.5).color(Color::from_rgba8(232, 240, 255, 238))),
         );
     }
 
@@ -121,7 +121,7 @@ fn build_music_card(
         .child(
             Text::new(track.artist)
                 .size(13.5)
-                .color(Color::from_rgba8(210, 222, 245, 215))
+                .color(Color::from_rgba8(216, 228, 248, 222))
                 .wrap(),
         )
         .child(tag_row);
@@ -132,29 +132,30 @@ fn build_music_card(
         .child(cover)
         .child(meta_col);
 
-    // 中部：三色渐变流动正弦音频波形进度条 + 实时时间戳
+    // 中部：双层发光极光声波 + 对称渐变频谱进度条
     let wave_section = col()
         .gap(6.0)
         .padding_xy(14.0, 12.0)
         .radius(18.0)
         .bg_gradient(
-            Color::from_rgba8(255, 255, 255, 16),
-            Color::from_rgba8(255, 255, 255, 8),
+            Color::from_rgba8(8, 14, 30, 86),
+            Color::from_rgba8(4, 8, 20, 108),
         )
-        .border(1.0, Color::from_rgba8(255, 255, 255, 34))
+        .border(1.0, c0.lerp_linear(c1, 0.5).with_alpha(0.32))
         .child(
             row()
                 .align(Align::Center)
                 .justify(Justify::SpaceBetween)
                 .child(
-                    Text::new("实时音频波形 · 按住左右拖拽跳转进度")
+                    Text::new("实时双层极光声波 · 拖拽进度同步频谱律动")
                         .size(12.0)
-                        .color(Color::from_rgba8(216, 228, 250, 215)),
+                        .color(Color::from_rgba8(222, 234, 252, 222)),
                 )
                 .child(
                     Text::new(format!("{}%", (app.wave_progress * 100.0).round() as u32))
                         .mono()
-                        .size(12.0)
+                        .size(12.5)
+                        .semibold()
                         .color(c0),
                 ),
         )
@@ -166,7 +167,7 @@ fn build_music_card(
                 phase_secs: app.fluid_time,
                 playing: app.is_playing && app.flow_enabled,
                 mood,
-                height_px: 58.0,
+                height_px: 64.0,
             },
         ))
         .child(
@@ -178,11 +179,10 @@ fn build_music_card(
                     Text::new(tot_str)
                         .mono()
                         .size(12.0)
-                        .color(Color::from_rgba8(204, 216, 238, 200)),
+                        .color(Color::from_rgba8(208, 220, 242, 208)),
                 ),
         );
 
-    // 下部：播放控制圆形按钮组
     let prev_btn = aurora_icon_circle(
         ctx,
         ID_PREV_TRACK,
@@ -230,13 +230,14 @@ fn build_music_card(
         .child(
             row()
                 .align(Align::Center)
-                .gap(8.0)
+                .gap(7.0)
+                .child(Div::new().width(8.0).height(8.0).radius(4.0).bg(c0))
                 .child(Div::new().width(8.0).height(8.0).radius(4.0).bg(c1))
                 .child(Div::new().width(8.0).height(8.0).radius(4.0).bg(c2))
                 .child(
-                    Text::new("毛玻璃卡片自动透出背后流动极光")
+                    Text::new("清透磨砂实时透出流动极光帷幕")
                         .size(12.0)
-                        .color(Color::from_rgba8(210, 222, 244, 205)),
+                        .color(Color::from_rgba8(218, 230, 248, 215)),
                 ),
         )
         .child(
@@ -257,55 +258,99 @@ fn build_music_card(
         .child(controls_row)
 }
 
-fn build_vinyl_cover(mood: AuroraMood, phase: f32) -> Div {
+fn build_aurora_orb_cover(mood: AuroraMood, phase: f32) -> Div {
     let [c0, c1, c2] = mood.swatches();
     let art = ShaderCanvas::new(move |p| {
         let w = p.bounds_logical.width.0.max(40.0);
         let h = p.bounds_logical.height.0.max(40.0);
         let cx = w * 0.5;
         let cy = h * 0.5;
-        let r_max = w.min(h) * 0.44;
+        let r_max = w.min(h) * 0.45;
 
-        // 柔和双光晕球
-        let ox = (phase * 0.9).sin() * 14.0;
-        let oy = (phase * 0.7).cos() * 12.0;
+        // 1. 多层极光光晕底座
+        let ox = (phase * 0.85).sin() * 14.0;
+        let oy = (phase * 0.65).cos() * 12.0;
         p.fill_rounded_rect(
-            Rect::<LogicalPx>::from_xywh(cx - 56.0 + ox, cy - 52.0 + oy, 96.0, 96.0),
-            48.0,
-            c0.with_alpha(0.55),
-            c1.with_alpha(0.32),
-        );
-        p.fill_rounded_rect(
-            Rect::<LogicalPx>::from_xywh(cx - 32.0 - ox * 0.7, cy - 26.0 - oy * 0.8, 86.0, 86.0),
-            43.0,
-            c2.with_alpha(0.48),
+            Rect::<LogicalPx>::from_xywh(cx - 58.0 + ox, cy - 54.0 + oy, 100.0, 100.0),
+            50.0,
+            c0.with_alpha(0.46),
             c1.with_alpha(0.24),
         );
+        p.fill_rounded_rect(
+            Rect::<LogicalPx>::from_xywh(cx - 34.0 - ox * 0.75, cy - 28.0 - oy * 0.7, 90.0, 90.0),
+            45.0,
+            c2.with_alpha(0.44),
+            c1.with_alpha(0.20),
+        );
 
-        // 精致极光星轨弧线
-        let segs = 36usize;
-        for ring in [0.92_f32, 0.68, 0.44] {
+        // 2. 迷你动态丝绸极光弧带（双条交错）
+        let segs = 28usize;
+        for ribbon in 0..2usize {
+            let mut prev = Point::new(LogicalPx(8.0), LogicalPx(cy));
+            let base_y = if ribbon == 0 { cy + 8.0 } else { cy - 12.0 };
+            let col_a = if ribbon == 0 { c0 } else { c1 };
+            let col_b = if ribbon == 0 { c1 } else { c2 };
+            for i in 0..=segs {
+                let u = i as f32 / segs as f32;
+                let x = 8.0 + (w - 16.0) * u;
+                let wave = (u * 5.2 + phase * (1.3 - 0.3 * ribbon as f32) + ribbon as f32 * 2.1).sin()
+                    * (16.0 - ribbon as f32 * 4.0)
+                    + (u * 9.0 - phase * 1.1).cos() * 5.0;
+                let y = base_y - (u - 0.5) * 26.0 + wave;
+                let cur = Point::new(LogicalPx(x), LogicalPx(y));
+                if i > 0 {
+                    let ca = col_a.lerp_linear(col_b, (i - 1) as f32 / segs as f32);
+                    let cb = col_a.lerp_linear(col_b, u);
+                    p.draw_gradient_line(prev, cur, 9.0, ca.with_alpha(0.26), cb.with_alpha(0.26));
+                    p.draw_gradient_line(
+                        prev,
+                        cur,
+                        2.6,
+                        ca.lerp_linear(Color::WHITE, 0.35),
+                        cb.lerp_linear(Color::WHITE, 0.35),
+                    );
+                }
+                prev = cur;
+            }
+        }
+
+        // 3. 极光星轨细环
+        let ring_segs = 36usize;
+        for (ring, col, alpha) in [(0.92_f32, c0, 0.45_f32), (0.64, Color::WHITE, 0.28)] {
             let rad = r_max * ring;
-            let alpha = if ring > 0.8 { 0.42 } else { 0.24 };
-            for i in 0..segs {
-                let a0 = (i as f32 / segs as f32) * core::f32::consts::TAU + phase * 0.3;
-                let a1 = ((i + 1) as f32 / segs as f32) * core::f32::consts::TAU + phase * 0.3;
+            for i in 0..ring_segs {
+                let a0 = (i as f32 / ring_segs as f32) * core::f32::consts::TAU + phase * 0.28;
+                let a1 = ((i + 1) as f32 / ring_segs as f32) * core::f32::consts::TAU + phase * 0.28;
                 p.draw_line(
                     Point::new(LogicalPx(cx + a0.cos() * rad), LogicalPx(cy + a0.sin() * rad)),
                     Point::new(LogicalPx(cx + a1.cos() * rad), LogicalPx(cy + a1.sin() * rad)),
-                    1.2,
-                    Color::WHITE.with_alpha(alpha),
+                    1.15,
+                    col.with_alpha(alpha),
                 );
             }
         }
 
-        // 中心发光核心
+        // 4. 中心发光星核与 4 颗微星尘
         p.fill_rounded_rect(
-            Rect::<LogicalPx>::from_xywh(cx - 16.0, cy - 16.0, 32.0, 32.0),
-            16.0,
-            Color::WHITE.with_alpha(0.92),
-            c0.with_alpha(0.82),
+            Rect::<LogicalPx>::from_xywh(cx - 18.0, cy - 18.0, 36.0, 36.0),
+            18.0,
+            c0.with_alpha(0.38),
+            c1.with_alpha(0.22),
         );
+        p.fill_rounded_rect(
+            Rect::<LogicalPx>::from_xywh(cx - 10.0, cy - 10.0, 20.0, 20.0),
+            10.0,
+            Color::WHITE,
+            c0.lerp_linear(Color::WHITE, 0.55),
+        );
+        for &(sx, sy, sr) in &[(28.0_f32, 26.0_f32, 2.2_f32), (112.0, 34.0, 2.5), (34.0, 114.0, 2.0), (108.0, 106.0, 2.4)] {
+            p.fill_rounded_rect(
+                Rect::<LogicalPx>::from_xywh(sx - sr, sy - sr, sr * 2.0, sr * 2.0),
+                sr,
+                Color::WHITE.with_alpha(0.86),
+                c0.with_alpha(0.75),
+            );
+        }
     })
     .height(142.0)
     .flex_grow(1.0);
@@ -314,9 +359,12 @@ fn build_vinyl_cover(mood: AuroraMood, phase: f32) -> Div {
         .width(142.0)
         .height(142.0)
         .radius(22.0)
-        .bg_gradient(c1.with_alpha(0.35), Color::from_rgba8(12, 16, 36, 220))
-        .border(1.0, Color::from_rgba8(255, 255, 255, 76))
-        .shadow(22.0, 10.0, c0.with_alpha(0.28))
+        .bg_gradient(
+            Color::from_rgba8(6, 12, 28, 224),
+            Color::from_rgba8(10, 18, 38, 232),
+        )
+        .border(1.25, c0.lerp_linear(Color::WHITE, 0.4).with_alpha(0.56))
+        .shadow(24.0, 10.0, c0.with_alpha(0.36))
         .clip()
         .child(art)
 }
@@ -340,12 +388,13 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
             Div::new()
                 .padding_xy(10.0, 4.0)
                 .radius(999.0)
-                .bg(Color::from_rgba8(255, 255, 255, 22))
+                .bg(c0.with_alpha(0.16))
+                .border(1.0, c0.with_alpha(0.42))
                 .child(
                     Text::new(if app.focus_running { "专注进行中" } else { "已暂停" })
                         .size(11.5)
                         .semibold()
-                        .color(Color::from_rgba8(232, 242, 255, 245)),
+                        .color(Color::from_rgba8(238, 248, 255, 250)),
                 ),
         );
 
@@ -353,9 +402,9 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
         .gap(4.0)
         .child(Text::new(time_text).mono().size(56.0).color(Color::WHITE))
         .child(
-            Text::new("这轮番茄钟保持安静免打扰，累了随时停下来歇口气。")
+            Text::new("沉浸在午夜极光与微星尘之中，安静完成这一轮专注。")
                 .size(12.5)
-                .color(Color::from_rgba8(212, 224, 246, 210))
+                .color(Color::from_rgba8(216, 228, 248, 218))
                 .wrap(),
         );
 
@@ -398,14 +447,15 @@ fn build_focus_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMoo
 }
 
 fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: AuroraMood) -> Div {
+    let [c0, _, _] = mood.swatches();
     let header = row()
         .align(Align::Center)
         .justify(Justify::SpaceBetween)
-        .child(Text::new("极光色盘切换").size(15.0).semibold().color(Color::WHITE))
+        .child(Text::new("高动态极光色盘").size(15.0).semibold().color(Color::WHITE))
         .child(
-            Text::new("点色卡实时换光")
+            Text::new("点色卡波纹切换光幕")
                 .size(12.0)
-                .color(Color::from_rgba8(210, 224, 248, 210)),
+                .color(c0.lerp_linear(Color::WHITE, 0.55)),
         );
 
     let switcher = aurora_mood_switcher(ctx, mood, ID_MOOD_BASE, ACT_MOOD_BASE);
@@ -416,12 +466,12 @@ fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: Au
         .gap(10.0)
         .child(
             Text::new(if app.flow_enabled {
-                "光斑实时流动 · 轻柔跟随鼠标"
+                "丝绸帷幕实时翻卷 · 光标拨动激起漩涡"
             } else {
-                "光斑已暂停 · 休眠回落 0.0% CPU"
+                "光幕已暂停 · 休眠回落 0.0% CPU"
             })
             .size(12.0)
-            .color(Color::from_rgba8(214, 226, 246, 215))
+            .color(Color::from_rgba8(220, 232, 250, 220))
             .wrap(),
         )
         .child(aurora_pill_button(
