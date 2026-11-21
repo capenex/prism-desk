@@ -1,6 +1,8 @@
 //! L3 标准审美无状态组件配方（铁律 1 & 铁律 2：100% 由 L2 的 6 大原子原语拼装，零底层特权）
 //! 严格遵循 ui-aesthetic-baseline：北欧冷雾 / 墨夜纯读高结构感、无强毛玻璃与高饱和光污染。
 
+pub mod aurora;
+pub mod bento;
 pub mod charts;
 pub mod context_menu;
 pub mod icons;
@@ -15,6 +17,15 @@ pub mod theme;
 pub mod toast;
 pub mod tooltip;
 
+pub use aurora::{
+    aurora_card, aurora_icon_circle, aurora_mood_switcher, aurora_pill_button,
+    aurora_wave_progress, AuroraMood, AuroraWaveProps,
+};
+pub use bento::{
+    bento_col, bento_metric_card, bento_pill_tag, bento_row, bento_spark_card, BentoCard,
+    BentoMetricProps, BentoPalette, BentoSparkChart, BentoSparkProps, BentoTone, BENTO_GAP,
+    BENTO_RADIUS,
+};
 pub use charts::{
     bar_chart, line_chart, ring_gauge, BarChartProps, BarDatum, LineChartProps, RingGaugeProps,
 };

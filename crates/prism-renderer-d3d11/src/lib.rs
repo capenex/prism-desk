@@ -22,6 +22,8 @@ mod renderer_tests;
 #[cfg(test)]
 mod spectral_fluid_tests;
 #[cfg(test)]
+mod aurora_mesh_tests;
+#[cfg(test)]
 mod v07_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};

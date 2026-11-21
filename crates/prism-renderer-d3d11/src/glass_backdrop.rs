@@ -47,6 +47,12 @@ pub struct SceneBackdrop {
     pub contrast_boost: f32,
     /// 曲面微反光玻璃屏背景强度（默认 `0.0` 关闭，保持向后兼容；`1.0` 开启 1800R 曲面玻璃光学着色）
     pub curved_glass: f32,
+    /// GPU 实时弥散极光网格强度（默认 `0.0` 关闭，保持 100% 原静态缓存零开销；`1.0` 开启极光）
+    pub aurora_mesh: f32,
+    /// 极光色盘编号（`0 = 午夜极光 / 1 = 深海潮汐 / 2 = 琥珀日落`）
+    pub aurora_mood: u8,
+    /// 极光漂移速度倍率（默认 `1.0`，`0.0` 静态冻结）
+    pub aurora_speed: f32,
     pub wallpaper_bytes: Option<Arc<[u8]>>,
     pub wallpaper_key: u64,
 }
@@ -73,6 +79,9 @@ impl PartialEq for SceneBackdrop {
             && self.refraction_scale == other.refraction_scale
             && self.contrast_boost == other.contrast_boost
             && self.curved_glass == other.curved_glass
+            && self.aurora_mesh == other.aurora_mesh
+            && self.aurora_mood == other.aurora_mood
+            && self.aurora_speed == other.aurora_speed
             && self.wallpaper_key == other.wallpaper_key
             && self.wallpaper_bytes.is_some() == other.wallpaper_bytes.is_some()
     }
@@ -93,6 +102,9 @@ impl Default for SceneBackdrop {
             refraction_scale: 1.20,
             contrast_boost: 1.18,
             curved_glass: 0.0,
+            aurora_mesh: 0.0,
+            aurora_mood: 0,
+            aurora_speed: 1.0,
             wallpaper_bytes: None,
             wallpaper_key: 0,
         }
@@ -111,9 +123,11 @@ struct BackdropParamsCpu {
     extra_params: [f32; 4],
     /// xy = normalized cursor_uv (0..1), z = cursor_active (1.0 / 0.0), w = fluid_time_secs
     curved_params: [f32; 4],
+    /// x = aurora_mesh, y = mood (0/1/2), z = speed, w = cursor_attract
+    aurora_params: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<BackdropParamsCpu>() == 128);
+const _: () = assert!(core::mem::size_of::<BackdropParamsCpu>() == 144);
 
 struct RenderTexture {
     _tex: ID3D11Texture2D,
@@ -202,7 +216,8 @@ impl SceneCaptureTexture {
     }
 }
 
-type DirtyKey = (u32, u32, [u32; 21], u64, bool);
+type DirtyKey = (u32, u32, [u32; 24], u64, bool);
+type AuroraDynKey = (u32, Option<[u32; 2]>);
 
 pub struct GlassBackdropCache {
     backdrop_vs: ID3D11VertexShader,
@@ -226,6 +241,7 @@ pub struct GlassBackdropCache {
     wallpaper_cache: WallpaperTextureCache,
     pub(crate) fluid_sim: FluidFieldSim,
     dirty_key: Option<DirtyKey>,
+    aurora_dyn_key: Option<AuroraDynKey>,
     recompute_count: u64,
     live_capture_count: u64,
 }
@@ -262,6 +278,7 @@ impl GlassBackdropCache {
             wallpaper_cache: WallpaperTextureCache::default(),
             fluid_sim,
             dirty_key: None,
+            aurora_dyn_key: None,
             recompute_count: 0,
             live_capture_count: 0,
         })
@@ -366,12 +383,22 @@ impl GlassBackdropCache {
         let width = width.max(1);
         let height = height.max(1);
         let key = build_dirty_key(width, height, backdrop);
+        let is_aurora = backdrop.aurora_mesh > 0.001;
+        let dyn_key = is_aurora.then(|| {
+            (f32_bits(fluid_time), cursor_pos.map(|[x, y]| [f32_bits(x), f32_bits(y)]))
+        });
         let mut draw_calls = 0u32;
 
-        if self.dirty_key != Some(key) || self.sharp.is_none() || self.blur_b.is_none() {
+        let needs_recompute = self.dirty_key != Some(key)
+            || self.sharp.is_none()
+            || self.blur_b.is_none()
+            || (is_aurora && self.aurora_dyn_key != dyn_key);
+
+        if needs_recompute {
             self.ensure_targets(&gpu.device, width, height)?;
-            draw_calls += self.recompute_cache(gpu, backdrop, width, height)?;
+            draw_calls += self.recompute_cache(gpu, backdrop, width, height, cursor_pos, fluid_time)?;
             self.dirty_key = Some(key);
+            self.aurora_dyn_key = dyn_key;
             self.recompute_count = self.recompute_count.saturating_add(1);
         }
 
@@ -398,25 +425,38 @@ impl GlassBackdropCache {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn recompute_cache(
         &mut self,
         gpu: &GpuDeviceContext,
         backdrop: &SceneBackdrop,
         width: u32,
         height: u32,
+        cursor_pos: Option<[f32; 2]>,
+        fluid_time: f32,
     ) -> Result<u32, String> {
-        let wallpaper = self.wallpaper_cache.resolve(
-            &gpu.device,
-            backdrop.wallpaper_key,
-            backdrop.wallpaper_bytes.as_deref(),
-        );
+        let is_aurora = backdrop.aurora_mesh > 0.001;
+        let wallpaper = if is_aurora {
+            None
+        } else {
+            self.wallpaper_cache.resolve(
+                &gpu.device,
+                backdrop.wallpaper_key,
+                backdrop.wallpaper_bytes.as_deref(),
+            )
+        };
         let sharp = self.sharp.as_ref().ok_or("sharp target missing")?;
         let blur_a = self.blur_a.as_ref().ok_or("blur_a target missing")?;
         let blur_b = self.blur_b.as_ref().ok_or("blur_b target missing")?;
 
         let ctx = &gpu.context;
         let mut passes = 0u32;
-        let mut params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], None, 0.0);
+        let (eff_cursor, eff_time) = if is_aurora {
+            (cursor_pos, fluid_time)
+        } else {
+            (None, 0.0)
+        };
+        let mut params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], eff_cursor, eff_time);
         let full_vp = make_viewport(width, height);
         let half_vp = make_viewport(self.blur_width, self.blur_height);
         let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
@@ -461,6 +501,9 @@ impl GlassBackdropCache {
             let (w_f, h_f) = (width as f32, height as f32);
             let (rounds, steps_px): (usize, [f32; 2]) = if radius <= 0.5 {
                 (1, [0.0, 0.0])
+            } else if is_aurora {
+                // 极光弥散光斑天然柔滑，每帧仅 1 轮半分辨率可分离模糊即可供所有玻璃卡透出动态流光
+                (1, [(radius / 7.5).clamp(1.0, 3.2), 0.0])
             } else if radius <= 12.0 {
                 (1, [(radius / 6.0).clamp(0.5, 2.0), 0.0])
             } else {
@@ -585,6 +628,12 @@ fn encode_backdrop_params(
             b.curved_glass.clamp(0.0, 1.5),
         ],
         curved_params: [cx, cy, c_active, fluid_time],
+        aurora_params: [
+            b.aurora_mesh.clamp(0.0, 1.5),
+            b.aurora_mood.min(2) as f32,
+            b.aurora_speed.clamp(0.0, 4.0),
+            1.0,
+        ],
     }
 }
 
@@ -595,7 +644,7 @@ fn f32_bits(v: f32) -> u32 {
 
 fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
     let c = [b.base_top, b.base_bottom, b.orb_a, b.orb_b, b.orb_c];
-    let mut bits = [0u32; 21];
+    let mut bits = [0u32; 24];
     for (i, col) in c.iter().enumerate() {
         bits[i * 4] = f32_bits(col.r);
         bits[i * 4 + 1] = f32_bits(col.g);
@@ -603,5 +652,8 @@ fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
         bits[i * 4 + 3] = f32_bits(col.a);
     }
     bits[20] = f32_bits(b.blur_radius_px);
+    bits[21] = f32_bits(b.aurora_mesh);
+    bits[22] = b.aurora_mood as u32;
+    bits[23] = f32_bits(b.aurora_speed);
     (width, height, bits, b.wallpaper_key, b.wallpaper_bytes.is_some())
 }
