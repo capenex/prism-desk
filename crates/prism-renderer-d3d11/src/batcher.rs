@@ -25,6 +25,56 @@ pub enum PaintLayer {
     Overlay,
 }
 
+/// 组件级原生 GPU 特效模式（复用 `params.w`，0 额外 DrawCall / 0 额外顶点字节）
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum WidgetFxMode {
+    #[default]
+    None,
+    /// `0.01..=1.0`：液态铬银水银 + 光标诱发 Rosensweig 磁尖刺
+    Ferrofluid(f32),
+    /// `0.01..=1.0`：沿圆角轮廓持续旋转的多色极光光束 + 光标聚光爆亮
+    AuroraBeam(f32),
+    /// `0.01..=1.0`：宣纸纸纤维毛边羽化 + 悬停墨韵外晕
+    XuanInk(f32),
+    /// `0.01..=1.0`：手工篆刻朱砂石印斑驳微肌理 + 刻石自然微缺口边
+    XuanSeal(f32),
+}
+
+impl WidgetFxMode {
+    #[inline]
+    pub fn is_active(self) -> bool {
+        match self {
+            Self::None => false,
+            Self::Ferrofluid(s) | Self::AuroraBeam(s) | Self::XuanInk(s) | Self::XuanSeal(s) => {
+                s.is_finite() && s > 0.005
+            }
+        }
+    }
+
+    #[inline]
+    pub fn modulate_alpha(self, alpha: f32) -> Self {
+        let a = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if a <= 0.005 {
+            return Self::None;
+        }
+        let scale_s = |s: f32| -> Option<f32> {
+            let v = if s.is_finite() { s.clamp(0.0, 1.0) * a } else { 0.0 };
+            (v > 0.005).then_some(v.clamp(0.01, 1.0))
+        };
+        match self {
+            Self::None => Self::None,
+            Self::Ferrofluid(s) => scale_s(s).map_or(Self::None, Self::Ferrofluid),
+            Self::AuroraBeam(s) => scale_s(s).map_or(Self::None, Self::AuroraBeam),
+            Self::XuanInk(s) => scale_s(s).map_or(Self::None, Self::XuanInk),
+            Self::XuanSeal(s) => scale_s(s).map_or(Self::None, Self::XuanSeal),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SdfRectPrimitive {
     pub layer: PaintLayer,
@@ -51,6 +101,8 @@ pub struct SdfRectPrimitive {
     pub liquid_metaball_stage: bool,
     /// 为 `true` 时在矩形区域内渲染 3D Rosensweig 磁尖刺 + 黑亮液态铬银水银磁流体（复用 `params.w = 9.0 + liquid`，0 额外字节/DC）
     pub ferrofluid_stage: bool,
+    /// 组件级纯 GPU 特效模式（磁流体 / 极光绕边光束 / 宣纸纤维墨晕 / 朱砂石印）
+    pub widget_fx: WidgetFxMode,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -472,6 +524,24 @@ fn push_glyph_scratch(
     }
 }
 
+#[inline]
+fn encode_widget_fx_mode(fx: WidgetFxMode, immune: bool) -> Option<f32> {
+    let encode = |base: f32, s: f32| -> Option<f32> {
+        if !s.is_finite() || s <= 0.005 {
+            return None;
+        }
+        let clamped = s.clamp(0.01, 1.0);
+        Some(if immune { base + 2.0 + clamped } else { base + clamped })
+    };
+    match fx {
+        WidgetFxMode::None => None,
+        WidgetFxMode::Ferrofluid(s) => encode(11.0, s),
+        WidgetFxMode::AuroraBeam(s) => encode(15.0, s),
+        WidgetFxMode::XuanInk(s) => encode(19.0, s),
+        WidgetFxMode::XuanSeal(s) => encode(23.0, s),
+    }
+}
+
 fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
     let is_stage = r.liquid_metaball_stage || r.ferrofluid_stage;
     let liquid = if is_stage {
@@ -484,6 +554,8 @@ fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
         9.0 + liquid
     } else if r.liquid_metaball_stage {
         7.0 + liquid
+    } else if let Some(fx_mode) = encode_widget_fx_mode(r.widget_fx, immune) {
+        fx_mode
     } else if liquid > 0.001 {
         if immune {
             5.0 + liquid

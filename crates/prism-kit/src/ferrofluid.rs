@@ -8,7 +8,7 @@
 use crate::icons::{kit_icon, KitIcon};
 use prism_core::{
     row, Align, ClickPulseSpec, Div, Justify, MetaballFieldSpec, MetaballOrb, SceneBackdrop, Text,
-    UiContext, WidgetId, MAX_METABALLS,
+    UiContext, WidgetFxMode, WidgetId, MAX_METABALLS,
 };
 use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, SpringConfig};
 
@@ -337,6 +337,11 @@ pub fn ferro_button(
         .bg_gradient(bg_top, bg_bot)
         .border(1.0, border)
         .specular_rim(if primary { 0.85 } else { 0.35 })
+        .widget_fx(WidgetFxMode::Ferrofluid(if primary {
+            (0.88 + 0.12 * t).clamp(0.01, 1.0)
+        } else {
+            (0.64 + 0.24 * t).clamp(0.01, 1.0)
+        }))
         .on_click(id, action_tag);
 
     if let Some(ic) = icon {

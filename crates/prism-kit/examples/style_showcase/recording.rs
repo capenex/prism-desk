@@ -209,10 +209,16 @@ pub fn export_headless_png(
                 let _ = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
             }
             events.clear();
-            // 落一滴浓润朱砂印泥红点睛，再晕染 36 帧定格焦墨重边与淡灰水晕
+            // 落一滴浓润朱砂印泥红点睛，再晕染 36 帧定格焦墨重边与淡灰水晕，并悬停在「滴浓墨」展示宣纸墨韵外晕！
             app.xuan_brush
                 .drop_ink([0.57, 0.62], InkColor::CinnabarRed, 2.05, 0.036);
             for f in 0..38u32 {
+                events.clear();
+                if f == 24 {
+                    if let Some(r) = driver.hit_rect_by_id(crate::ID_XUAN_DROP_BLACK) {
+                        events.push(ev_move(pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5)));
+                    }
+                }
                 let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
                 if f == 37 {
                     save_bgra_png(out_path, bgra, w, h)?;
@@ -220,16 +226,34 @@ pub fn export_headless_png(
             }
         }
         ShowcaseMode::Ferro => {
-            app.ferro.field_strength = 1.45;
+            app.ferro.field_strength = 1.48;
             app.ferro.spike_sharpness = 1.65;
-            let magnet = pt(778.0, 260.0);
+            let magnet = pt(620.0, 265.0);
             for f in 0..46u32 {
                 events.clear();
                 if f == 2 {
                     events.push(ev_move(magnet));
+                } else if f == 38 {
+                    // 靠向右侧液态金属按钮与滑块珠，让组件边缘磁刺随光标激增！
+                    if let Some(r) = driver.hit_rect_by_id(crate::ID_FERRO_PULSE) {
+                        events.push(ev_move(pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5)));
+                    }
                 }
                 let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
                 if f == 45 {
+                    save_bgra_png(out_path, bgra, w, h)?;
+                }
+            }
+        }
+        ShowcaseMode::Aurora => {
+            // 光标停在左侧播放卡右上沿，同时呈现双束极光流光绕边 + 光标聚光追光弧！
+            for f in 0..14u32 {
+                events.clear();
+                if f == 4 {
+                    events.push(ev_move(pt(650.0, 128.0)));
+                }
+                let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+                if f == 13 {
                     save_bgra_png(out_path, bgra, w, h)?;
                 }
             }
@@ -446,6 +470,172 @@ pub fn record_xuan_ferro_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), Stri
         stdin
             .write_all(bgra)
             .map_err(|e| format!("write Xuan+Ferro MP4 frame {f} failed: {e}"))?;
+    }
+
+    drop(stdin);
+    let status = ffmpeg.wait().map_err(|e| format!("wait ffmpeg MP4 failed: {e}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg MP4 exited with {status}"));
+    }
+    eprintln!(
+        "[record] encoded {w}x{h} @ 60fps (6.00s, 360 frames) -> {}",
+        mp4_path.display()
+    );
+    Ok(())
+}
+
+fn lerp_pt(a: Point<LogicalPx>, b: Point<LogicalPx>, u: f32) -> Point<LogicalPx> {
+    let t = smoothstep(u);
+    pt(a.x.0 + (b.x.0 - a.x.0) * t, a.y.0 + (b.y.0 - a.y.0) * t)
+}
+
+fn rect_center(r: prism_math::Rect<LogicalPx>) -> Point<LogicalPx> {
+    pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5)
+}
+
+/// 录制 6 秒 60fps（360 帧）1.5x HiDPI 三大主题组件级纯 GPU 特效交互演示视频：
+/// - 0.0~2.0s：磁流体页——切「强磁」分段胶囊 -> 拖尖刺水银滑块 -> 拨水银珠开关 -> 点击「释放脉冲」长刺钮；
+/// - 2.0~4.0s：极光页——切极光流彩 -> 沿发光绕边划过光标聚光弧 -> 拨「空间环绕」极光开关 -> 拖「光幕亮度」滑块；
+/// - 4.0~6.0s：宣纸页——切宣纸水墨 -> 悬停「滴浓墨」绽放墨韵外晕 -> 点「落朱砂」石印章钮 -> 挥毫落墨收尾！
+pub fn record_widgets_showcase_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
+    let (w, h, scale) = dims_for_scale(scale_val);
+    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(true);
+
+    let mut app = StyleShowcaseApp::new(ShowcaseMode::Ferro, AuroraMood::MidnightAurora);
+    app.ferro.field_strength = 1.10;
+    app.ferro.spike_sharpness = 1.15;
+    let mut ctx = UiContext::new(ThemeId::InkNight);
+    let (mut ffmpeg, mut stdin) = spawn_ffmpeg_mp4(mp4_path, w, h)?;
+
+    let dt = 1.0 / 60.0;
+    let total_frames = 360u32;
+    let mut events = Vec::with_capacity(4);
+
+    let mut p_ferro_high = pt(1110.0, 200.0);
+    let mut p_ferro_spike_l = pt(930.0, 325.0);
+    let mut p_ferro_spike_r = pt(1120.0, 325.0);
+    let mut p_ferro_sw = pt(1125.0, 415.0);
+    let mut p_ferro_pulse = pt(965.0, 565.0);
+    let mut p_tab_aurora = pt(920.0, 42.0);
+    let mut p_tab_xuan = pt(1015.0, 42.0);
+    let mut p_aurora_sw = pt(860.0, 565.0);
+    let mut p_aurora_sl_l = pt(820.0, 618.0);
+    let mut p_aurora_sl_r = pt(1040.0, 618.0);
+    let mut p_xuan_black = pt(960.0, 320.0);
+    let mut p_xuan_red = pt(1095.0, 320.0);
+
+    for f in 0..total_frames {
+        events.clear();
+        if f == 2 {
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_FERRO_FIELD_HIGH) { p_ferro_high = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_FERRO_SPIKE_SLIDER) {
+                p_ferro_spike_l = pt(r.x.0 + r.width.0 * 0.28, r.y.0 + r.height.0 * 0.5);
+                p_ferro_spike_r = pt(r.x.0 + r.width.0 * 0.92, r.y.0 + r.height.0 * 0.5);
+            }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_FERRO_FOLLOW_SW) { p_ferro_sw = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_FERRO_PULSE) { p_ferro_pulse = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_MODE_AURORA) { p_tab_aurora = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_MODE_XUAN) { p_tab_xuan = rect_center(r); }
+        }
+        if f == 124 {
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_SPATIAL_SW) { p_aurora_sw = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_AURORA_BRIGHT_SLIDER) {
+                p_aurora_sl_l = pt(r.x.0 + r.width.0 * 0.25, r.y.0 + r.height.0 * 0.5);
+                p_aurora_sl_r = pt(r.x.0 + r.width.0 * 0.96, r.y.0 + r.height.0 * 0.5);
+            }
+        }
+        if f == 246 {
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_XUAN_DROP_BLACK) { p_xuan_black = rect_center(r); }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_XUAN_DROP_RED) { p_xuan_red = rect_center(r); }
+        }
+
+        // === 0.0~2.0s (帧 0..120)：磁流体组件全套交互 ===
+        if f < 20 {
+            events.push(ev_move(lerp_pt(pt(480.0, 320.0), p_ferro_high, f as f32 / 19.0)));
+        } else if f == 20 {
+            events.push(ev_down(p_ferro_high));
+            events.push(ev_up(p_ferro_high));
+        } else if f < 34 {
+            events.push(ev_move(lerp_pt(p_ferro_high, p_ferro_spike_l, (f - 20) as f32 / 13.0)));
+        } else if f == 34 {
+            events.push(ev_down(p_ferro_spike_l));
+        } else if f <= 62 {
+            events.push(ev_move(lerp_pt(p_ferro_spike_l, p_ferro_spike_r, (f - 34) as f32 / 28.0)));
+        } else if f == 63 {
+            events.push(ev_up(p_ferro_spike_r));
+        } else if f < 76 {
+            events.push(ev_move(lerp_pt(p_ferro_spike_r, p_ferro_sw, (f - 63) as f32 / 12.0)));
+        } else if f == 76 {
+            events.push(ev_down(p_ferro_sw));
+            events.push(ev_up(p_ferro_sw));
+        } else if f < 92 {
+            events.push(ev_move(lerp_pt(p_ferro_sw, p_ferro_pulse, (f - 76) as f32 / 15.0)));
+        } else if f == 92 {
+            events.push(ev_down(p_ferro_pulse));
+            events.push(ev_up(p_ferro_pulse));
+        } else if f < 120 {
+            events.push(ev_move(lerp_pt(p_ferro_pulse, p_tab_aurora, (f - 92) as f32 / 27.0)));
+        }
+        // === 2.0~4.0s (帧 120..240)：极光旋转光束绕边 + 开关 + 滑块 ===
+        else if f == 120 {
+            events.push(ev_down(p_tab_aurora));
+            events.push(ev_up(p_tab_aurora));
+        } else if (128..168).contains(&f) {
+            // 沿左侧极光卡片上边与右边滑动，点亮光标追光聚光弧！
+            let u = smoothstep((f - 128) as f32 / 39.0);
+            let cx = 240.0 + 440.0 * u;
+            let cy = 96.0 + 18.0 * (u * core::f32::consts::PI).sin();
+            events.push(ev_move(pt(cx, cy)));
+        } else if (168..184).contains(&f) {
+            events.push(ev_move(lerp_pt(pt(680.0, 96.0), p_aurora_sw, (f - 168) as f32 / 15.0)));
+        } else if f == 184 {
+            events.push(ev_down(p_aurora_sw));
+            events.push(ev_up(p_aurora_sw));
+        } else if (185..198).contains(&f) {
+            events.push(ev_move(lerp_pt(p_aurora_sw, p_aurora_sl_l, (f - 185) as f32 / 12.0)));
+        } else if f == 198 {
+            events.push(ev_down(p_aurora_sl_l));
+        } else if (199..=222).contains(&f) {
+            events.push(ev_move(lerp_pt(p_aurora_sl_l, p_aurora_sl_r, (f - 198) as f32 / 24.0)));
+        } else if f == 223 {
+            events.push(ev_up(p_aurora_sl_r));
+        } else if (224..240).contains(&f) {
+            events.push(ev_move(lerp_pt(p_aurora_sl_r, p_tab_xuan, (f - 224) as f32 / 15.0)));
+        }
+        // === 4.0~6.0s (帧 240..360)：宣纸纤维毛边悬停墨晕 + 朱砂石印按钮 ===
+        else if f == 240 {
+            events.push(ev_down(p_tab_xuan));
+            events.push(ev_up(p_tab_xuan));
+        } else if (250..272).contains(&f) {
+            events.push(ev_move(lerp_pt(p_tab_xuan, p_xuan_black, (f - 250) as f32 / 21.0)));
+        } else if f == 278 {
+            events.push(ev_down(p_xuan_black));
+            events.push(ev_up(p_xuan_black));
+        } else if (282..298).contains(&f) {
+            events.push(ev_move(lerp_pt(p_xuan_black, p_xuan_red, (f - 282) as f32 / 15.0)));
+        } else if f == 302 {
+            events.push(ev_down(p_xuan_red));
+            events.push(ev_up(p_xuan_red));
+        } else if (308..354).contains(&f) {
+            let u = smoothstep((f - 308) as f32 / 45.0);
+            let x = 220.0 + 380.0 * u;
+            let y = 445.0 - 125.0 * (u * core::f32::consts::PI).sin();
+            if f == 308 {
+                events.push(ev_move(pt(x, y)));
+                events.push(ev_down(pt(x, y)));
+            } else if f == 353 {
+                events.push(ev_move(pt(x, y)));
+                events.push(ev_up(pt(x, y)));
+            } else {
+                events.push(ev_move(pt(x, y)));
+            }
+        }
+
+        let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+        stdin
+            .write_all(bgra)
+            .map_err(|e| format!("write widgets MP4 frame {f} failed: {e}"))?;
     }
 
     drop(stdin);

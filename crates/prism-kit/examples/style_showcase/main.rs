@@ -4,6 +4,7 @@
 //! - `--headless-png <path> --mode bento|aurora|xuan|ferro [--mood 0|1|2] [--scale 1.5]`
 //! - `--record-mp4 <path> [--scale 1.5]`
 //! - `--record-xuan-ferro-mp4 <path> [--scale 1.5]`
+//! - `--record-widgets-mp4 <path> [--scale 1.5]`
 
 mod aurora_view;
 mod bento_view;
@@ -14,7 +15,8 @@ mod xuan_view;
 use prism_core::{
     col, row, run_app, Align, AppCommandSink, AppEvent, ClickPulseSpec, DispatchedAction, Div,
     DragPhase, Element, EngineFrameMetrics, FluidFieldInput, Justify, MetaballFieldSpec,
-    PrismApplication, SceneBackdrop, Text, ThemeTransitionSpec, UiContext, WidgetId, WindowConfig,
+    PrismApplication, SceneBackdrop, Text, ThemeTransitionSpec, UiContext, WidgetFxMode, WidgetId,
+    WindowConfig,
 };
 use prism_kit::{
     ferro_backdrop, kit_icon, xuan_backdrop, AuroraMood, FerrofluidState, GlassTier, InkColor,
@@ -39,8 +41,10 @@ pub const ID_WAVE_PROGRESS: WidgetId = WidgetId(0x9014);
 pub const ID_FOCUS_TOGGLE: WidgetId = WidgetId(0x9020);
 pub const ID_FOCUS_RESET: WidgetId = WidgetId(0x9021);
 pub const ID_FLOW_TOGGLE: WidgetId = WidgetId(0x9022);
+pub const ID_AURORA_SPATIAL_SW: WidgetId = WidgetId(0x9023);
+pub const ID_AURORA_FOLLOW_SW: WidgetId = WidgetId(0x9024);
+pub const ID_AURORA_BRIGHT_SLIDER: WidgetId = WidgetId(0x9025);
 pub const ID_MOOD_BASE: u64 = 0x9030;
-
 pub const ID_XUAN_CANVAS: WidgetId = WidgetId(0x9100);
 pub const ID_XUAN_DROP_BLACK: WidgetId = WidgetId(0x9101);
 pub const ID_XUAN_DROP_RED: WidgetId = WidgetId(0x9102);
@@ -49,15 +53,17 @@ pub const ID_XUAN_INK_RED: WidgetId = WidgetId(0x9104);
 pub const ID_XUAN_WET_HIGH: WidgetId = WidgetId(0x9105);
 pub const ID_XUAN_WET_MID: WidgetId = WidgetId(0x9106);
 pub const ID_XUAN_CLEAR: WidgetId = WidgetId(0x9107);
-
 pub const ID_FERRO_STAGE: WidgetId = WidgetId(0x9200);
 pub const ID_FERRO_FIELD_LOW: WidgetId = WidgetId(0x9201);
 pub const ID_FERRO_FIELD_MID: WidgetId = WidgetId(0x9202);
 pub const ID_FERRO_FIELD_HIGH: WidgetId = WidgetId(0x9203);
-pub const ID_FERRO_SPIKE_LOW: WidgetId = WidgetId(0x9204);
-pub const ID_FERRO_SPIKE_MID: WidgetId = WidgetId(0x9205);
-pub const ID_FERRO_SPIKE_HIGH: WidgetId = WidgetId(0x9206);
-pub const ID_FERRO_PULSE: WidgetId = WidgetId(0x9207);
+pub const ID_FERRO_FIELD_SLIDER: WidgetId = WidgetId(0x9204);
+pub const ID_FERRO_SPIKE_SLIDER: WidgetId = WidgetId(0x9205);
+pub const ID_FERRO_FOLLOW_SW: WidgetId = WidgetId(0x9206);
+pub const ID_FERRO_PULSE_SW: WidgetId = WidgetId(0x9207);
+pub const ID_FERRO_PULSE: WidgetId = WidgetId(0x9208);
+pub const ID_FERRO_RESET: WidgetId = WidgetId(0x9209);
+pub const ID_FERRO_WAVE_BTN: WidgetId = WidgetId(0x920A);
 
 pub const ACT_MODE_BENTO: u32 = 100;
 pub const ACT_MODE_AURORA: u32 = 101;
@@ -71,8 +77,9 @@ pub const ACT_LIKE_TOGGLE: u32 = 113;
 pub const ACT_FOCUS_TOGGLE: u32 = 120;
 pub const ACT_FOCUS_RESET: u32 = 121;
 pub const ACT_FLOW_TOGGLE: u32 = 122;
+pub const ACT_AURORA_SPATIAL_SW: u32 = 123;
+pub const ACT_AURORA_FOLLOW_SW: u32 = 124;
 pub const ACT_MOOD_BASE: u32 = 130;
-
 pub const ACT_XUAN_DROP_BLACK: u32 = 140;
 pub const ACT_XUAN_DROP_RED: u32 = 141;
 pub const ACT_XUAN_INK_BLACK: u32 = 142;
@@ -80,18 +87,20 @@ pub const ACT_XUAN_INK_RED: u32 = 143;
 pub const ACT_XUAN_WET_HIGH: u32 = 144;
 pub const ACT_XUAN_WET_MID: u32 = 145;
 pub const ACT_XUAN_CLEAR: u32 = 146;
-
 pub const ACT_FERRO_STAGE_CLICK: u32 = 150;
 pub const ACT_FERRO_FIELD_LOW: u32 = 151;
 pub const ACT_FERRO_FIELD_MID: u32 = 152;
 pub const ACT_FERRO_FIELD_HIGH: u32 = 153;
-pub const ACT_FERRO_SPIKE_LOW: u32 = 154;
-pub const ACT_FERRO_SPIKE_MID: u32 = 155;
-pub const ACT_FERRO_SPIKE_HIGH: u32 = 156;
+pub const ACT_FERRO_FOLLOW_SW: u32 = 154;
+pub const ACT_FERRO_PULSE_SW: u32 = 155;
 pub const ACT_FERRO_PULSE: u32 = 157;
+pub const ACT_FERRO_RESET: u32 = 158;
 
 pub const DRAG_WAVE_PROGRESS: u32 = 200;
 pub const DRAG_XUAN_BRUSH: u32 = 201;
+pub const DRAG_AURORA_BRIGHT: u32 = 202;
+pub const DRAG_FERRO_FIELD: u32 = 203;
+pub const DRAG_FERRO_SPIKE: u32 = 204;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowcaseMode {
@@ -113,10 +122,15 @@ pub struct StyleShowcaseApp {
     pub liked: bool,
     pub focus_running: bool,
     pub focus_remaining_secs: f32,
+    pub spatial_audio: bool,
+    pub aurora_follow: bool,
+    pub aurora_brightness: f32,
     pub xuan_brush: XuanBrushState,
     xuan_frame_input: Option<FluidFieldInput>,
     xuan_drop_seq: usize,
     pub ferro: FerrofluidState,
+    pub ferro_magnet_follow: bool,
+    pub ferro_auto_pulse: bool,
     pub theme_engine: ThemeEngine,
     viewport_logical: (f32, f32),
 }
@@ -139,10 +153,15 @@ impl StyleShowcaseApp {
             liked: true,
             focus_running: true,
             focus_remaining_secs: 24.0 * 60.0 + 50.0,
+            spatial_audio: true,
+            aurora_follow: true,
+            aurora_brightness: 0.82,
             xuan_brush,
             xuan_frame_input: None,
             xuan_drop_seq: 0,
             ferro: FerrofluidState::new(),
+            ferro_magnet_follow: true,
+            ferro_auto_pulse: true,
             theme_engine: ThemeEngine::new(Self::preset_for(mode, true)),
             viewport_logical: (WIN_W, WIN_H),
         }
@@ -165,7 +184,7 @@ impl StyleShowcaseApp {
         Rect::new(
             LogicalPx(24.0),
             LogicalPx(82.0),
-            LogicalPx((w - 48.0).max(200.0)),
+            LogicalPx((w - 48.0 - 292.0 - 14.0).max(200.0)),
             LogicalPx((h - 170.0).max(200.0)),
         )
     }
@@ -311,33 +330,15 @@ impl StyleShowcaseApp {
 
 #[allow(clippy::too_many_arguments)]
 fn mode_tab_btn(
-    id: WidgetId,
-    action_tag: u32,
-    label: &str,
-    icon: KitIcon,
-    active: bool,
-    cur_mode: ShowcaseMode,
-    is_light: bool,
-    mood: AuroraMood,
+    id: WidgetId, action_tag: u32, label: &str, icon: KitIcon,
+    active: bool, cur_mode: ShowcaseMode, is_light: bool, mood: AuroraMood,
 ) -> Div {
     let [c0, c1, _] = mood.swatches();
     let (bg_top, bg_bot, fg) = if active {
         match cur_mode {
-            ShowcaseMode::Xuan => (
-                Color::from_rgba8(34, 33, 30, 255),
-                Color::from_rgba8(22, 21, 19, 255),
-                Color::from_rgba8(250, 246, 238, 255),
-            ),
-            ShowcaseMode::Ferro => (
-                Color::from_rgba8(82, 106, 138, 255),
-                Color::from_rgba8(44, 58, 82, 255),
-                Color::from_rgba8(242, 248, 255, 255),
-            ),
-            ShowcaseMode::Bento if is_light => (
-                Color::WHITE,
-                Color::from_rgba8(248, 250, 252, 255),
-                Color::from_rgba8(15, 23, 42, 255),
-            ),
+            ShowcaseMode::Xuan => (Color::from_rgba8(34, 33, 30, 255), Color::from_rgba8(22, 21, 19, 255), Color::from_rgba8(250, 246, 238, 255)),
+            ShowcaseMode::Ferro => (Color::from_rgba8(82, 106, 138, 255), Color::from_rgba8(44, 58, 82, 255), Color::from_rgba8(242, 248, 255, 255)),
+            ShowcaseMode::Bento if is_light => (Color::WHITE, Color::from_rgba8(248, 250, 252, 255), Color::from_rgba8(15, 23, 42, 255)),
             _ => (c0.with_alpha(0.92), c1.with_alpha(0.90), Color::WHITE),
         }
     } else if cur_mode == ShowcaseMode::Xuan {
@@ -348,35 +349,43 @@ fn mode_tab_btn(
         (Color::TRANSPARENT, Color::TRANSPARENT, Color::from_rgba8(212, 222, 242, 225))
     };
 
+    let fx = match cur_mode {
+        ShowcaseMode::Ferro if active => WidgetFxMode::Ferrofluid(0.88),
+        ShowcaseMode::Aurora if active => WidgetFxMode::AuroraBeam(0.88),
+        ShowcaseMode::Xuan if active => WidgetFxMode::XuanInk(0.85),
+        _ => WidgetFxMode::None,
+    };
+    let sh_col = if active { Color::from_rgba8(15, 23, 42, if is_light { 28 } else { 64 }) } else { Color::TRANSPARENT };
+
     row()
-        .align(Align::Center)
-        .gap(6.0)
-        .padding_xy(13.0, 7.0)
-        .radius(999.0)
-        .bg_gradient(bg_top, bg_bot)
-        .shadow(
-            if active { 10.0 } else { 0.0 },
-            if active { 3.0 } else { 0.0 },
-            if active {
-                Color::from_rgba8(15, 23, 42, if is_light { 28 } else { 64 })
-            } else {
-                Color::TRANSPARENT
-            },
-        )
+        .align(Align::Center).gap(6.0).padding_xy(13.0, 7.0).radius(999.0)
+        .bg_gradient(bg_top, bg_bot).widget_fx(fx)
+        .shadow(if active { 10.0 } else { 0.0 }, if active { 3.0 } else { 0.0 }, sh_col)
         .on_click(id, action_tag)
         .child(kit_icon(icon, 13.5, fg))
         .child(Text::new(label).size(12.5).semibold().color(fg))
 }
 
+#[inline]
+fn drag_ratio(x: f32, target: Rect<LogicalPx>, inset: f32) -> f32 {
+    let span = (target.width.0 - inset * 2.0).max(12.0);
+    ((x - (target.x.0 + inset)).clamp(0.0, span) / span).clamp(0.0, 1.0)
+}
+
 impl PrismApplication for StyleShowcaseApp {
     fn on_event(&mut self, event: &AppEvent, _ctx: &mut UiContext, _sink: &mut AppCommandSink) {
         match event {
-            AppEvent::Drag(d) if d.drag_tag == DRAG_WAVE_PROGRESS => {
-                if matches!(d.phase, DragPhase::Start | DragPhase::Move) {
-                    let track_w = (d.target_rect.width.0 - 20.0).max(12.0);
-                    let rel_x = (d.position.x.0 - (d.target_rect.x.0 + 10.0)).clamp(0.0, track_w);
-                    self.wave_progress = (rel_x / track_w).clamp(0.0, 1.0);
-                }
+            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_WAVE_PROGRESS => {
+                self.wave_progress = drag_ratio(d.position.x.0, d.target_rect, 10.0);
+            }
+            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_AURORA_BRIGHT => {
+                self.aurora_brightness = drag_ratio(d.position.x.0, d.target_rect, 9.0);
+            }
+            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_FERRO_FIELD => {
+                self.ferro.field_strength = 0.40 + drag_ratio(d.position.x.0, d.target_rect, 10.0) * 1.40;
+            }
+            AppEvent::Drag(d) if matches!(d.phase, DragPhase::Start | DragPhase::Move) && d.drag_tag == DRAG_FERRO_SPIKE => {
+                self.ferro.spike_sharpness = 0.30 + drag_ratio(d.position.x.0, d.target_rect, 10.0) * 1.50;
             }
             AppEvent::Drag(d) if d.drag_tag == DRAG_XUAN_BRUSH => {
                 let uv = [
@@ -390,7 +399,8 @@ impl PrismApplication for StyleShowcaseApp {
                 }
             }
             AppEvent::PointerMoved { position, .. } if self.mode == ShowcaseMode::Ferro => {
-                self.ferro.set_pointer_logical(Some(*position), self.ferro_stage_rect());
+                let ptr = self.ferro_magnet_follow.then_some(*position);
+                self.ferro.set_pointer_logical(ptr, self.ferro_stage_rect());
             }
             AppEvent::PointerLeft if self.mode == ShowcaseMode::Ferro => {
                 self.ferro.set_pointer_logical(None, self.ferro_stage_rect());
@@ -414,6 +424,8 @@ impl PrismApplication for StyleShowcaseApp {
                 ACT_FOCUS_TOGGLE => self.focus_running = !self.focus_running,
                 ACT_FOCUS_RESET => { self.focus_remaining_secs = 25.0 * 60.0; self.focus_running = true; }
                 ACT_FLOW_TOGGLE => self.flow_enabled = !self.flow_enabled,
+                ACT_AURORA_SPATIAL_SW => self.spatial_audio = !self.spatial_audio,
+                ACT_AURORA_FOLLOW_SW => self.aurora_follow = !self.aurora_follow,
                 t if (ACT_MOOD_BASE..ACT_MOOD_BASE + 3).contains(&t) => {
                     let mood = AuroraMood::from_id((t - ACT_MOOD_BASE) as u8);
                     self.aurora_mood = mood;
@@ -430,12 +442,21 @@ impl PrismApplication for StyleShowcaseApp {
                     self.ferro.trigger_pulse(ctx.pointer_pos, self.ferro_stage_rect(), ctx.scale_factor);
                 }
                 ACT_FERRO_PULSE => self.ferro.trigger_pulse(None, self.ferro_stage_rect(), ctx.scale_factor),
-                ACT_FERRO_FIELD_LOW => self.ferro.field_strength = 0.65,
-                ACT_FERRO_FIELD_MID => self.ferro.field_strength = 1.10,
-                ACT_FERRO_FIELD_HIGH => self.ferro.field_strength = 1.55,
-                ACT_FERRO_SPIKE_LOW => self.ferro.spike_sharpness = 0.55,
-                ACT_FERRO_SPIKE_MID => self.ferro.spike_sharpness = 1.15,
-                ACT_FERRO_SPIKE_HIGH => self.ferro.spike_sharpness = 1.65,
+                ACT_FERRO_RESET => {
+                    self.ferro.field_strength = 1.10;
+                    self.ferro.spike_sharpness = 1.15;
+                    self.ferro_magnet_follow = true;
+                }
+                ACT_FERRO_FOLLOW_SW => {
+                    self.ferro_magnet_follow = !self.ferro_magnet_follow;
+                    if !self.ferro_magnet_follow {
+                        self.ferro.set_pointer_logical(None, self.ferro_stage_rect());
+                    }
+                }
+                ACT_FERRO_PULSE_SW => self.ferro_auto_pulse = !self.ferro_auto_pulse,
+                ACT_FERRO_FIELD_LOW => { self.ferro.field_strength = 0.65; self.ferro.spike_sharpness = 0.72; }
+                ACT_FERRO_FIELD_MID => { self.ferro.field_strength = 1.10; self.ferro.spike_sharpness = 1.15; }
+                ACT_FERRO_FIELD_HIGH => { self.ferro.field_strength = 1.62; self.ferro.spike_sharpness = 1.68; }
                 _ => {}
             }
         }
@@ -467,7 +488,15 @@ impl PrismApplication for StyleShowcaseApp {
     fn backdrop(&self, _ctx: &UiContext) -> Option<SceneBackdrop> {
         match self.mode {
             ShowcaseMode::Bento => None,
-            ShowcaseMode::Aurora => Some(self.aurora_mood.scene_backdrop(if self.flow_enabled { 1.0 } else { 0.0 })),
+            ShowcaseMode::Aurora => {
+                let mut bg = self.aurora_mood.scene_backdrop(if self.flow_enabled {
+                    0.55 + 0.75 * self.aurora_brightness
+                } else {
+                    0.0
+                });
+                bg.saturation_boost = 0.92 + 0.38 * self.aurora_brightness;
+                Some(bg)
+            }
             ShowcaseMode::Xuan => Some(xuan_backdrop()),
             ShowcaseMode::Ferro => Some(ferro_backdrop()),
         }
@@ -530,6 +559,7 @@ struct CliOpts {
     headless_png: Option<PathBuf>,
     record_mp4: Option<PathBuf>,
     record_xuan_ferro_mp4: Option<PathBuf>,
+    record_widgets_mp4: Option<PathBuf>,
     mode: ShowcaseMode,
     mood: AuroraMood,
     scale: f32,
@@ -541,6 +571,7 @@ fn parse_cli() -> CliOpts {
         headless_png: None,
         record_mp4: None,
         record_xuan_ferro_mp4: None,
+        record_widgets_mp4: None,
         mode: ShowcaseMode::Aurora,
         mood: AuroraMood::MidnightAurora,
         scale: 1.5,
@@ -551,6 +582,7 @@ fn parse_cli() -> CliOpts {
             "--headless-png" if i + 1 < args.len() => { opts.headless_png = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--record-mp4" if i + 1 < args.len() => { opts.record_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--record-xuan-ferro-mp4" if i + 1 < args.len() => { opts.record_xuan_ferro_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
+            "--record-widgets-mp4" if i + 1 < args.len() => { opts.record_widgets_mp4 = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--mode" if i + 1 < args.len() => {
                 opts.mode = match args[i + 1].to_ascii_lowercase().as_str() {
                     "bento" => ShowcaseMode::Bento,
@@ -576,33 +608,25 @@ fn parse_cli() -> CliOpts {
     opts
 }
 
+fn exit_on_err(label: &str, res: Result<(), String>) {
+    if let Err(err) = res {
+        eprintln!("{label} failed: {err}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
     let opts = parse_cli();
     let ran_batch = opts.headless_png.is_some()
         || opts.record_mp4.is_some()
-        || opts.record_xuan_ferro_mp4.is_some();
+        || opts.record_xuan_ferro_mp4.is_some()
+        || opts.record_widgets_mp4.is_some();
 
-    if let Some(path) = opts.headless_png {
-        if let Err(err) = recording::export_headless_png(&path, opts.mode, opts.mood, opts.scale) {
-            eprintln!("headless PNG failed: {err}");
-            std::process::exit(1);
-        }
-    }
-    if let Some(path) = opts.record_mp4 {
-        if let Err(err) = recording::record_aurora_mp4(&path, opts.scale) {
-            eprintln!("MP4 recording failed: {err}");
-            std::process::exit(1);
-        }
-    }
-    if let Some(path) = opts.record_xuan_ferro_mp4 {
-        if let Err(err) = recording::record_xuan_ferro_mp4(&path, opts.scale) {
-            eprintln!("Xuan+Ferro MP4 recording failed: {err}");
-            std::process::exit(1);
-        }
-    }
-    if ran_batch {
-        return;
-    }
+    if let Some(p) = opts.headless_png { exit_on_err("headless PNG", recording::export_headless_png(&p, opts.mode, opts.mood, opts.scale)); }
+    if let Some(p) = opts.record_mp4 { exit_on_err("MP4 recording", recording::record_aurora_mp4(&p, opts.scale)); }
+    if let Some(p) = opts.record_xuan_ferro_mp4 { exit_on_err("Xuan+Ferro MP4", recording::record_xuan_ferro_mp4(&p, opts.scale)); }
+    if let Some(p) = opts.record_widgets_mp4 { exit_on_err("Widgets MP4", recording::record_widgets_showcase_mp4(&p, opts.scale)); }
+    if ran_batch { return; }
 
     let cfg = WindowConfig {
         title: "Prism-Desk · 四合一视觉风格展台".to_string(),

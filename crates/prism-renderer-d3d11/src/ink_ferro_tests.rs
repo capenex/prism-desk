@@ -212,6 +212,7 @@ fn xuan_paper_and_ferrofluid_render_warp() {
         liquid_lens: 1.0,
         liquid_metaball_stage: false,
         ferrofluid_stage: true,
+        widget_fx: WidgetFxMode::None,
     });
 
     let f_bgra = session

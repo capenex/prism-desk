@@ -168,6 +168,7 @@ fn run() -> Result<(), String> {
     println!("cargo:rerun-if-changed=shaders/liquid_raytrace.hlsli");
     println!("cargo:rerun-if-changed=shaders/liquid_optics.hlsli");
     println!("cargo:rerun-if-changed=shaders/ferrofluid.hlsli");
+    println!("cargo:rerun-if-changed=shaders/widget_fx.hlsli");
     println!("cargo:rerun-if-changed=shaders/fluid_sim.hlsl");
     println!("cargo:rerun-if-changed=shaders/textured_glyph.hlsl");
     println!("cargo:rerun-if-changed=shaders/glass_backdrop.hlsl");

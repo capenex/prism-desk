@@ -10,7 +10,8 @@
 
 use crate::icons::{kit_icon, KitIcon};
 use prism_core::{
-    col, row, Align, Div, Justify, SceneBackdrop, ShaderCanvas, Text, UiContext, WidgetId,
+    col, row, Align, Div, Justify, SceneBackdrop, ShaderCanvas, Text, UiContext, WidgetFxMode,
+    WidgetId,
 };
 use prism_math::{Color, LogicalPx, Point, Rect, SpringConfig};
 
@@ -171,11 +172,11 @@ impl AuroraMood {
     }
 }
 
-/// 极光清透磨砂浮卡（`alpha ~0.35..0.44` 透出背后丝绸光幕 + 随色微彩发光边 + 顶部镜面高光）
+/// 极光清透磨砂浮卡（`alpha ~0.35..0.44` 透出背后丝绸光幕 + 旋转多色极光流光绕边 + 光标聚光）
 pub fn aurora_card(mood: AuroraMood, radius: f32) -> Div {
     let (top, bot) = mood.card_glass_tint();
     let [c0, c1, _] = mood.swatches();
-    let rim_col = c0.lerp_linear(c1, 0.35).lerp_linear(Color::WHITE, 0.38).with_alpha(0.36);
+    let rim_col = c0.lerp_linear(c1, 0.28).with_alpha(0.52);
 
     col()
         .padding_xy(22.0, 20.0)
@@ -187,6 +188,7 @@ pub fn aurora_card(mood: AuroraMood, radius: f32) -> Div {
         .backdrop_glass(0.86)
         .specular_rim(0.95)
         .hover_sheen(0.36)
+        .widget_fx(WidgetFxMode::AuroraBeam(0.84))
         .clip()
 }
 
@@ -255,7 +257,11 @@ pub fn aurora_pill_button(
         .on_click(id, action_tag);
 
     if active {
-        btn = btn.liquid_lens(0.42);
+        btn = btn
+            .liquid_lens(0.42)
+            .widget_fx(WidgetFxMode::AuroraBeam(0.94));
+    } else if hovered {
+        btn = btn.widget_fx(WidgetFxMode::AuroraBeam(0.58));
     }
     if let Some(ic) = icon {
         btn = btn.child(kit_icon(ic, 14.0, fg));
@@ -327,7 +333,9 @@ pub fn aurora_icon_circle(
         .child(kit_icon(icon, icon_sz, fg));
 
     if primary {
-        btn = btn.liquid_lens(0.30);
+        btn = btn
+            .liquid_lens(0.30)
+            .widget_fx(WidgetFxMode::AuroraBeam(0.90));
     }
     btn
 }
@@ -601,7 +609,9 @@ pub fn aurora_mood_switcher(
             );
 
         if is_active {
-            item = item.liquid_lens(0.28);
+            item = item
+                .liquid_lens(0.28)
+                .widget_fx(WidgetFxMode::AuroraBeam(0.90));
         }
 
         strip = strip.child(item);

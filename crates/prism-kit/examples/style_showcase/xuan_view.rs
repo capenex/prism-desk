@@ -6,7 +6,7 @@ use crate::{
     ID_XUAN_CLEAR, ID_XUAN_DROP_BLACK, ID_XUAN_DROP_RED, ID_XUAN_INK_BLACK, ID_XUAN_INK_RED,
     ID_XUAN_WET_HIGH, ID_XUAN_WET_MID,
 };
-use prism_core::{col, row, spacer, Align, Div, Justify, Text, UiContext};
+use prism_core::{col, row, spacer, Align, Div, Justify, Text, UiContext, WidgetFxMode};
 use prism_kit::{xuan_card, xuan_ink_button, xuan_seal_button, InkColor, KitIcon};
 use prism_math::Color;
 
@@ -47,15 +47,16 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
     let is_high_wet = app.xuan_brush.wetness >= 0.90;
 
     let seal_mark = row()
-        .width(26.0)
-        .height(26.0)
+        .width(28.0)
+        .height(28.0)
         .align(Align::Center)
         .justify(Justify::Center)
         .radius(5.0)
         .bg(seal_red)
+        .widget_fx(WidgetFxMode::XuanSeal(0.92))
         .child(
             Text::new("墨")
-                .size(13.0)
+                .size(13.5)
                 .semibold()
                 .color(Color::from_rgba8(252, 247, 238, 255)),
         );

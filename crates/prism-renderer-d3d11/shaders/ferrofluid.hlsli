@@ -292,3 +292,186 @@ float4 shade_ferrofluid_3d(
     // Opaque liquid mercury (alpha = 1.0; anti-aliased edge handled by outer shape_cov in ps_main)
     return float4(metal_col, 1.0);
 }
+
+// =========================================================================================
+// Component-Level 3D Liquid-Chrome Ferrofluid Widget (Buttons / Switches / Tabs / Sliders)
+// =========================================================================================
+
+float eval_ferro_widget_crown(
+    float2 p,
+    float2 center,
+    float2 half_size,
+    float4 radii,
+    float  d0,
+    float  fluid_t,
+    float  fx_s,
+    float4 cursor_p,
+    float  ds,
+    out float2 out_n2,
+    out float  out_cur_prox
+)
+{
+    float2 rel = p - center;
+    out_n2 = sd_rounded_box_normal(rel, half_size, radii);
+    float2 lp = rel / max(ds, 0.5);
+    // Closest point on rounded-rect contour: completely seamless around straight edges & corner arcs
+    float2 edge_p = lp - out_n2 * (d0 / max(ds, 0.5));
+
+    // Smooth glossy liquid-mercury Rosensweig crown wave along widget perimeter
+    float2 q1 = edge_p * 0.34 + float2(fluid_t * 0.48, -fluid_t * 0.36);
+    float w1 = cos(q1.x);
+    float w2 = cos(-0.5 * q1.x + 0.8660254 * q1.y);
+    float w3 = cos(-0.5 * q1.x - 0.8660254 * q1.y);
+    float hex_crown = pow(saturate((w1 + w2 + w3 + 1.5) / 4.5), 2.35);
+
+    // Subtle secondary harmonic for organic liquid crest variation (smooth, never frosty)
+    float2 q2 = edge_p * 0.56 - float2(fluid_t * 0.62, fluid_t * 0.48);
+    float m_wave = cos(q2.x) * cos(q2.y * 0.866 + q2.x * 0.5);
+    float micro_crown = pow(saturate(m_wave * 0.5 + 0.5), 2.8);
+
+    float raw_spike = saturate(hex_crown * 0.90 + micro_crown * 0.18);
+
+    // Cursor magnetic attraction: spikes surge dramatically on the edge facing the magnet cursor!
+    out_cur_prox = 0.0;
+    float cur_boost = 0.0;
+    if (cursor_p.z > 0.5)
+    {
+        float2 to_cur = (cursor_p.xy - p) / max(ds, 0.5);
+        float d_cur = length(to_cur);
+        out_cur_prox = exp(-(d_cur * d_cur) / (2.0 * 115.0 * 115.0));
+        float2 cur_dir = to_cur / max(d_cur, 1.0);
+        float align = saturate(dot(out_n2, cur_dir) * 0.55 + 0.45);
+        cur_boost = out_cur_prox * (1.8 + 4.4 * align) * fx_s;
+    }
+
+    // Pulse surge on click
+    float pulse_boost = 0.0;
+    if (click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+    {
+        float prog = saturate(click_pulse_params.z);
+        float d_o = length(p - click_pulse_params.xy) / max(ds, 0.5);
+        float front = lerp(8.0, 260.0, prog);
+        float env = exp(-pow((d_o - front) / 48.0, 2.0)) * (1.0 - prog);
+        pulse_boost = env * click_pulse_params.w * 2.4 * fx_s;
+    }
+
+    float min_dim = min(half_size.x, half_size.y) / max(ds, 0.5);
+    float size_k = clamp(min_dim / 11.0, 0.58, 1.15);
+    float base_protrude = lerp(1.6, 4.5, fx_s) * size_k;
+    return (base_protrude + cur_boost + pulse_boost) * raw_spike;
+}
+
+float eval_ferro_widget_sdf(
+    float2 p,
+    float2 center,
+    float2 half_size,
+    float4 radii,
+    float  fluid_t,
+    float  fx_s,
+    float4 cursor_p,
+    float  ds,
+    out float out_spike_val,
+    out float out_cur_prox
+)
+{
+    float d0 = sd_rounded_box(p - center, half_size, radii);
+    float2 n2;
+    float protrude_l = eval_ferro_widget_crown(
+        p, center, half_size, radii, d0, fluid_t, fx_s, cursor_p, ds, n2, out_cur_prox
+    );
+    out_spike_val = saturate(protrude_l / 6.2);
+    float edge_band = exp(-abs(d0) / max(9.0 * ds, 1.0));
+    // Divide slightly by 1.32 so angled conical flanks keep razor-crisp anti-aliasing
+    return (d0 - protrude_l * ds * edge_band) / 1.32;
+}
+
+float4 shade_ferrofluid_widget_3d(
+    float2 p,
+    float2 center,
+    float2 half_size,
+    float4 radii,
+    float  d_spiked,
+    float  spike_val,
+    float  cur_prox,
+    float4 fill_pm,
+    float4 border_pm,
+    float  fluid_t,
+    float  fx_s,
+    float4 cursor_p
+)
+{
+    float ds = dpi_scale_rel();
+    float2 rel = p - center;
+    float d0 = sd_rounded_box(rel, half_size, radii);
+    float2 grad_2d = sd_rounded_box_normal(rel, half_size, radii);
+    float dist_in = max(-d_spiked, 0.0);
+    float min_r = min(half_size.x, half_size.y);
+    bool is_knob = (half_size.x <= half_size.y * 1.28);
+
+    // 1. Plump 3D convex chrome meniscus + glossy Rosensweig rim lobes (smooth dark mirror in text core!)
+    float rim_w = is_knob ? clamp(min_r * 0.92, 6.0 * ds, 18.0 * ds) : clamp(min_r * 0.48, 5.5 * ds, 11.0 * ds);
+    float u_edge = saturate(1.0 - dist_in / rim_w);
+    float2 slope = grad_2d * (pow(u_edge, 1.75) * (is_knob ? 1.95 : 1.65));
+
+    // Sculpted Rosensweig lobe normal perturbation strictly concentrated on knob body or button rim
+    float2 lp = rel / max(ds, 0.5);
+    float2 q = lp * 0.34 + float2(fluid_t * 0.48, -fluid_t * 0.36);
+    float2 micro_grad = float2(
+        sin(q.x) + 0.5 * sin(-0.5 * q.x + 0.866 * q.y) + 0.5 * sin(-0.5 * q.x - 0.866 * q.y),
+        -0.866 * sin(-0.5 * q.x + 0.866 * q.y) + 0.866 * sin(-0.5 * q.x - 0.866 * q.y)
+    );
+    float ridge_mask = is_knob ? 0.90 : pow(u_edge, 1.35);
+    slope += micro_grad * ((0.18 + 0.44 * spike_val + 0.24 * cur_prox) * fx_s * ridge_mask);
+
+    // Click standing-wave metallic ripple
+    float pulse_ring = 0.0;
+    if (click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+    {
+        float prog = saturate(click_pulse_params.z);
+        float2 dp = (p - click_pulse_params.xy) / max(ds, 0.5);
+        float d_o = length(dp);
+        float front = lerp(8.0, 260.0, prog);
+        float env = exp(-pow((d_o - front) / 34.0, 2.0)) * (1.0 - prog) * click_pulse_params.w;
+        float2 dir_o = dp / max(d_o, 1.0);
+        slope += dir_o * (sin((d_o - front) * 0.24) * env * 0.75);
+        pulse_ring = env;
+    }
+
+    float3 N = normalize(float3(slope.x, slope.y, 1.0));
+    float3 V = normalize(float3(-rel / max(min_r * 5.5, 160.0 * ds), 1.0));
+    float ndotv = saturate(dot(N, V));
+    float3 R = reflect(-V, N);
+
+    // 2. High-contrast obsidian liquid chrome Schlick Fresnel (F0 = 0.86, 0.90, 0.96)
+    float3 F0 = float3(0.86, 0.90, 0.96);
+    float fres_p = pow(1.0 - ndotv, 4.4);
+    float3 fresnel = F0 + (1.0 - F0) * fres_p;
+    float3 env_refl = sample_ferro_studio_env(R, p, cursor_p, ds);
+
+    // Sleek obsidian-black chrome base with subtle primary/secondary hue separation
+    float3 fill_rgb = (fill_pm.a > 0.01) ? saturate(fill_pm.rgb / fill_pm.a) : float3(0.03, 0.04, 0.07);
+    float3 obsidian_base = lerp(float3(0.006, 0.009, 0.015), fill_rgb * 0.16, 0.45);
+
+    // 3. Text-legibility obsidian valley: button center stays deep glossy black mirror so white text pops 100%!
+    float interior_t = is_knob ? 0.0 : smoothstep(1.8 * ds, 7.2 * ds, max(-d0, 0.0));
+    float refl_gain = lerp(1.15, 0.16, interior_t);
+    float3 metal_col = obsidian_base + env_refl * fresnel * refl_gain;
+
+    // 4. Razor upper chrome bevel highlight + gleaming spike tips + electric ice-cyan grazing rim!
+    float upper_band = smoothstep(0.20, -0.92, rel.y / max(half_size.y, 1.0)) * pow(u_edge, 1.85);
+    metal_col += float3(0.95, 0.98, 1.00) * (upper_band * (is_knob ? 0.88 : 0.44 * (1.0 - interior_t * 0.75)));
+
+    float tip_glint = pow(spike_val, 1.75) * pow(u_edge, 1.55);
+    metal_col += float3(0.84, 0.94, 1.00) * (tip_glint * (0.68 + 0.58 * cur_prox));
+
+    float3 rim_tint = (border_pm.a > 0.02)
+        ? lerp(float3(0.42, 0.82, 1.00), saturate(border_pm.rgb / border_pm.a), 0.45)
+        : float3(0.42, 0.82, 1.00);
+    float rim_band = pow(saturate(1.0 - dist_in / (3.0 * ds)), 2.2);
+    metal_col += rim_tint * (rim_band * (0.46 + 0.44 * cur_prox));
+    metal_col += float3(0.62, 0.90, 1.00) * (pulse_ring * 0.78);
+
+    // Filmic shoulder so chrome highlights stay razor crisp without harsh clipping
+    metal_col = metal_col / (1.0 + metal_col * 0.30);
+    return float4(saturate(metal_col), 1.0);
+}

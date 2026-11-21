@@ -4,6 +4,7 @@ use crate::context::WidgetId;
 use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle};
 use prism_math::{Color, Corners, Edges, LogicalPx};
 use prism_platform_win32::CursorIcon;
+use prism_renderer_d3d11::WidgetFxMode;
 
 #[derive(Clone)]
 pub struct Div {
@@ -29,6 +30,8 @@ pub struct Div {
     pub liquid_metaball_stage: bool,
     /// 开启后该容器作为 3D Rosensweig 磁尖刺液态水银磁流体舞台（复用 `cbuffer MetaballFieldCb`）
     pub ferrofluid_stage: bool,
+    /// 组件级纯 GPU 特效模式（磁流体 / 极光绕边光束 / 宣纸纤维墨晕 / 朱砂石印）
+    pub widget_fx: WidgetFxMode,
     /// 零重排合成不透明度（`0.0..=1.0`，级联作用于本节点与整棵子树全部原语）
     pub opacity: f32,
     /// 零重排视觉平移偏移（逻辑像素 `(dx, dy)`，不影响 Taffy 布局与排版缓存）
@@ -71,6 +74,7 @@ impl Div {
             liquid_lens: 0.0,
             liquid_metaball_stage: false,
             ferrofluid_stage: false,
+            widget_fx: WidgetFxMode::None,
             opacity: 1.0,
             visual_offset: (0.0, 0.0),
             visual_scale: 1.0,
@@ -235,6 +239,11 @@ impl Div {
 
     pub fn ferrofluid_stage(mut self, enabled: bool) -> Self {
         self.ferrofluid_stage = enabled;
+        self
+    }
+
+    pub fn widget_fx(mut self, mode: WidgetFxMode) -> Self {
+        self.widget_fx = mode;
         self
     }
 

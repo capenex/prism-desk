@@ -6,7 +6,7 @@
 use crate::icons::{kit_icon, KitIcon};
 use prism_core::{
     row, Align, Div, FluidFieldInput, FluidSimMode, Justify, SceneBackdrop, Text, UiContext,
-    WidgetId,
+    WidgetFxMode, WidgetId,
 };
 use prism_math::{Color, SpringConfig};
 
@@ -219,15 +219,16 @@ pub fn xuan_backdrop() -> SceneBackdrop {
     }
 }
 
-/// 宣纸微透明淡墨发丝边框卡片（留白通透，绝不生硬割裂宣纸纸感）
+/// 宣纸微透明淡墨发丝边框卡片（留白通透，叠加轻度宣纸纤维毛边质感）
 pub fn xuan_card() -> Div {
     Div::col()
         .padding_all(18.0)
         .gap(12.0)
         .radius(12.0)
         .bg(Color::from_rgba8(251, 248, 241, 214))
-        .border(1.0, Color::from_rgba8(44, 41, 36, 36))
+        .border(1.0, Color::from_rgba8(44, 41, 36, 42))
         .shadow(16.0, 5.0, Color::from_rgba8(58, 48, 34, 22))
+        .widget_fx(WidgetFxMode::XuanInk(0.42))
 }
 
 /// 朱砂印章按钮（落印般温润有力，适合「滴浓墨」「落朱砂」主操作）
@@ -292,6 +293,7 @@ pub fn xuan_seal_button(
                 Color::TRANSPARENT
             },
         )
+        .widget_fx(WidgetFxMode::XuanSeal(if filled { 0.90 } else { 0.78 }))
         .on_click(id, action_tag);
 
     if let Some(ic) = icon {
@@ -346,6 +348,7 @@ pub fn xuan_ink_button(
         .radius(8.0)
         .bg(bg)
         .border(1.0, border)
+        .widget_fx(WidgetFxMode::XuanInk(if active { 0.90 } else { 0.82 }))
         .on_click(id, action_tag);
 
     if let Some(ic) = icon {

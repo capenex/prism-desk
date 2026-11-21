@@ -170,6 +170,7 @@ float3 sample_live_soft(float2 uv, float2 inv_vp)
 
 #include "liquid_raytrace.hlsli"
 #include "ferrofluid.hlsli"
+#include "widget_fx.hlsli"
 
 float4 finalize_output(float4 pm_linear)
 {
@@ -203,8 +204,13 @@ PSInput vs_main(VSInput input)
     }
     else
     {
-        // Rounded rect + soft shadow expansion
+        // Rounded rect + soft shadow expansion (+ generous margin for WidgetFxMode spikes / aurora halo / ink wash)
         float expand = max(input.params.y * 2.2 + abs(input.params.z), 1.5);
+        if (mode >= 10.5)
+        {
+            float fx_pad = ((mode < 18.5) ? 16.0 : 13.0) * dpi_scale_rel();
+            expand = max(expand, fx_pad);
+        }
         bbox_min = input.rect_ltrb.xy - expand;
         bbox_max = input.rect_ltrb.zw + expand;
     }
@@ -260,13 +266,30 @@ float4 ps_main(PSInput input) : SV_TARGET
     }
 
     float mode = input.params.w;
-    bool is_ferro = (mode >= 8.5);
-    bool is_metaball = (mode >= 6.5);
-    bool is_liquid = (mode >= 2.5);
+    bool is_fx_ferro     = (mode >= 10.5 && mode < 14.5);
+    bool is_fx_aurora    = (mode >= 14.5 && mode < 18.5);
+    bool is_fx_xuan_ink  = (mode >= 18.5 && mode < 22.5);
+    bool is_fx_xuan_seal = (mode >= 22.5 && mode < 26.5);
+    float fx_strength = is_fx_ferro
+        ? saturate((mode >= 12.5) ? (mode - 13.0) : (mode - 11.0))
+        : (is_fx_aurora
+            ? saturate((mode >= 16.5) ? (mode - 17.0) : (mode - 15.0))
+            : (is_fx_xuan_ink
+                ? saturate((mode >= 20.5) ? (mode - 21.0) : (mode - 19.0))
+                : (is_fx_xuan_seal ? saturate((mode >= 24.5) ? (mode - 25.0) : (mode - 23.0)) : 0.0)));
+
+    bool is_ferro = (mode >= 8.5 && mode < 10.5);
+    bool is_metaball = (mode >= 6.5 && mode < 10.5);
+    bool is_liquid = (mode >= 2.5 && mode < 10.5);
     float liquid_lens = is_liquid
         ? saturate(is_ferro ? (mode - 9.0) : (is_metaball ? (mode - 7.0) : ((mode >= 4.5) ? (mode - 5.0) : (mode - 3.0))))
         : 0.0;
-    bool immune_hole = (mode >= 1.9 && mode < 2.5) || (mode >= 4.5);
+    bool immune_hole = (mode >= 1.9 && mode < 2.5)
+        || (mode >= 4.5 && mode < 10.5)
+        || (is_fx_ferro && mode >= 12.5)
+        || (is_fx_aurora && mode >= 16.5)
+        || (is_fx_xuan_ink && mode >= 20.5)
+        || (is_fx_xuan_seal && mode >= 24.5);
     float4 out_pm = float4(0.0, 0.0, 0.0, 0.0);
 
     if (mode > 0.5 && mode < 1.5)
@@ -286,28 +309,40 @@ float4 ps_main(PSInput input) : SV_TARGET
         float2 half_size = max(0.5 * (input.rect_ltrb.zw - input.rect_ltrb.xy), float2(0.0, 0.0));
         float local_char_r = min(half_size.x, half_size.y);
         float bridge_w = 0.0;
+        float ds = dpi_scale_rel();
+        float fluid_t = fluid_params.x;
+        float fx_aux = 0.0;
+        float fx_aux2 = 0.0;
         float d;
         if (is_metaball)
         {
             if (metaball_meta.x < 0.5)
                 discard;
             d = is_ferro
-                ? eval_ferrofluid_sdf(p, fluid_params.x, local_char_r, bridge_w)
+                ? eval_ferrofluid_sdf(p, fluid_t, local_char_r, bridge_w)
                 : eval_metaball_sdf(p, local_char_r, bridge_w);
             float max_reach = max(input.params.y * 2.35 + abs(input.params.z) + 4.0, 6.0);
             if (d > max_reach)
                 discard;
         }
+        else if (is_fx_ferro)
+        {
+            d = eval_ferro_widget_sdf(
+                p, center, half_size, input.radii, fluid_t, fx_strength, cursor_params, ds, fx_aux, fx_aux2
+            );
+        }
         else
         {
             d = sd_rounded_box(p - center, half_size, input.radii);
+            if (is_fx_xuan_ink)
+                d = eval_xuan_ink_sdf(p, d, fx_strength, ds, fx_aux);
+            else if (is_fx_xuan_seal)
+                d = eval_xuan_seal_sdf(p, d, fx_strength, ds, fx_aux);
         }
 
-        float fluid_t = fluid_params.x;
         float flow_int = clamp(fluid_params.y, 0.0, 2.0);
         bool live_cap = (fluid_params.z > 0.5);
         bool fluid_field_active = (fluid_params.w > 0.5 && fluid_params.w < 1.5);
-        float ds = dpi_scale_rel();
         float2 ptr_rel = (p - cursor_params.xy) / ds;
         float cursor_prox = (cursor_params.z > 0.5)
             ? exp(-dot(ptr_rel, ptr_rel) / (2.0 * 115.0 * 115.0))
@@ -340,6 +375,16 @@ float4 ps_main(PSInput input) : SV_TARGET
                 is_ferro ? 0.0 : (is_liquid ? liquid_lens : 0.0),
                 refract_scale, fluid_wave, local_flow, is_metaball
             );
+        }
+
+        // XuanInk hover & capillary outer ink-wash halo (composited behind shape body)
+        if (is_fx_xuan_ink)
+        {
+            float4 halo_pm = eval_xuan_ink_halo(
+                p, center, half_size, input.radii, d, fx_aux, input.fill_top, fx_strength, cursor_params, ds
+            );
+            if (halo_pm.a > 0.001)
+                out_pm = halo_pm + out_pm * (1.0 - halo_pm.a);
         }
 
         // Fill + Frosted Glass / 7-Band Spectral 3D Ray-Traced Liquid Glass + Capillary Shockwave
@@ -389,6 +434,13 @@ float4 ps_main(PSInput input) : SV_TARGET
                 float2 grad_2d = eval_ferrofluid_normal_2d(p, fluid_t);
                 body_pm = shade_ferrofluid_3d(
                     p, dist_in, grad_2d, local_char_r, bridge_w, fluid_t, cursor_params
+                );
+            }
+            else if (is_fx_ferro)
+            {
+                body_pm = shade_ferrofluid_widget_3d(
+                    p, center, half_size, input.radii, d, fx_aux, fx_aux2,
+                    fill_pm, input.border_color, fluid_t, fx_strength, cursor_params
                 );
             }
             else if (glass_strength > 0.005)
@@ -446,7 +498,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             float border_w = input.params.x;
-            if (!is_ferro && border_w > 0.05 && input.border_color.a > 0.001)
+            if (!is_ferro && !is_fx_ferro && border_w > 0.05 && input.border_color.a > 0.001)
             {
                 float border_mix = saturate(0.5 + (d + border_w));
                 float4 b = input.border_color;
@@ -456,8 +508,13 @@ float4 ps_main(PSInput input) : SV_TARGET
                 body_pm = lerp(body_pm, b + body_pm * (1.0 - b.a), border_mix);
             }
 
+            if (is_fx_xuan_ink)
+                body_pm = shade_xuan_ink_body(body_pm, dist_in, fx_aux, fx_strength, ds);
+            else if (is_fx_xuan_seal)
+                body_pm = shade_xuan_seal_body(p, body_pm, dist_in, fx_aux, fx_strength, ds);
+
             // Frosted-glass specular rim (Liquid glass uses physical 3D Fresnel + TIR inside shade_liquid_glass_3d)
-            if (!is_ferro && specular_rim > 0.005 && !(is_liquid && liquid_lens > 0.005))
+            if (!is_ferro && !is_fx_ferro && specular_rim > 0.005 && !(is_liquid && liquid_lens > 0.005))
             {
                 float d_top = sd_rounded_box(p - float2(center.x, center.y + 1.25), half_size, input.radii);
                 float up_f = saturate((d_top - d) / 1.25);
@@ -478,7 +535,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             // Mouse-tracking Fluent Reveal light edge (supplements 3D mouse point light on liquid glass)
-            if (!is_ferro && hover_sheen > 0.005 && cursor_params.z > 0.5)
+            if (!is_ferro && !is_fx_ferro && hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
                 float2 delta_c = (p - cursor_params.xy) / ds + fluid_wave.xy * (6.5 * local_flow);
                 float dist_sq = dot(delta_c, delta_c);
@@ -502,7 +559,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             // Click highlight pulse + iridescent capillary shockwave crest ring
-            if (!is_ferro && click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+            if (!is_ferro && !is_fx_ferro && click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
             {
                 float2 pulse_origin = click_pulse_params.xy;
                 bool hit_rect =
@@ -534,6 +591,16 @@ float4 ps_main(PSInput input) : SV_TARGET
 
             float4 shape_pm = body_pm * shape_cov;
             out_pm = shape_pm + out_pm * (1.0 - shape_pm.a);
+        }
+
+        // AuroraBeam: rotating dual-comet neon aurora border + outer halo + cursor spotlight arc
+        if (is_fx_aurora)
+        {
+            float4 beam_pm = eval_aurora_beam_overlay(
+                p, center, half_size, d, input.border_color, input.fill_top, fluid_t, fx_strength, cursor_params, ds
+            );
+            out_pm.rgb += beam_pm.rgb;
+            out_pm.a = saturate(out_pm.a + beam_pm.a * (1.0 - out_pm.a));
         }
     }
 

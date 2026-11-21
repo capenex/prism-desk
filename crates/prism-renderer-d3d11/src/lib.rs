@@ -27,12 +27,14 @@ mod aurora_mesh_tests;
 mod ink_ferro_tests;
 #[cfg(test)]
 mod v07_fx_tests;
+#[cfg(test)]
+mod widget_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use batcher::{
     BitmapSourceData, ClickPulseSpec, PaintLayer, PunchOutHole, RasterBitmapPrimitive,
     RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive,
-    TextRunPrimitive,
+    TextRunPrimitive, WidgetFxMode,
 };
 pub use device::RendererBackend;
 pub use fluid_sim::{

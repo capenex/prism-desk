@@ -395,6 +395,7 @@ impl LayoutPipeline {
         let specular_rim = div_comp.modulate_alpha(div.specular_rim);
         let hover_sheen = div_comp.modulate_alpha(div.hover_sheen);
         let liquid_lens = div_comp.modulate_alpha(div.liquid_lens);
+        let widget_fx = div.widget_fx.modulate_alpha(div_comp.opacity);
 
         let has_fill = fill_top.map(|c| c.a > 0.001).unwrap_or(false)
             || fill_bottom.map(|c| c.a > 0.001).unwrap_or(false);
@@ -405,7 +406,8 @@ impl LayoutPipeline {
             || hover_sheen > 0.005
             || liquid_lens > 0.005
             || div.liquid_metaball_stage
-            || div.ferrofluid_stage;
+            || div.ferrofluid_stage
+            || widget_fx.is_active();
 
         if is_overlay && (has_fill || has_glass || is_interactive) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
@@ -441,6 +443,7 @@ impl LayoutPipeline {
                 liquid_lens,
                 liquid_metaball_stage: div.liquid_metaball_stage,
                 ferrofluid_stage: div.ferrofluid_stage,
+                widget_fx,
             });
         }
 

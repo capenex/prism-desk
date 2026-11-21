@@ -44,7 +44,7 @@ pub use prism_platform_win32::{
 pub use prism_renderer_d3d11::{
     save_headless_png, ClickPulseSpec, FluidFieldInput, FluidSimMode, FontRole, MetaballFieldSpec,
     MetaballOrb, RendererBackend, RendererTelemetry, SceneBackdrop, ThemeTransitionSpec,
-    MAX_METABALLS,
+    WidgetFxMode, MAX_METABALLS,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
