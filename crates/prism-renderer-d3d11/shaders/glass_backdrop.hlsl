@@ -17,6 +17,7 @@ cbuffer SceneGlobals : register(b0)
     float4 click_pulse_params;
     float4 click_pulse_color;
     float4 optical_params; // x = saturation_boost, y = refraction_scale, z = contrast_boost, w = reserved
+    float4 fluid_params;   // x = fluid_time_secs, y = fluid_intensity, z = live_capture, w = mode (0=off, 1=wave, 2=xuan_ink)
 };
 
 cbuffer BackdropParams : register(b1)
@@ -33,7 +34,10 @@ cbuffer BackdropParams : register(b1)
 };
 
 Texture2D<float4> g_src_tex        : register(t0);
+Texture2D<float4> g_fluid_field    : register(t2);
 SamplerState      g_linear_sampler : register(s0);
+
+#include "xuan_paper.hlsli"
 
 struct VSOut
 {
@@ -566,6 +570,11 @@ float4 ps_backdrop_blit(VSOut input) : SV_TARGET
     float sat_boost = opt_unset ? 1.0 : clamp(optical_params.x, 0.70, 1.80);
     float contrast_boost = opt_unset ? 1.0 : clamp(optical_params.z, 0.70, 1.60);
     sharp_rgb = apply_optical_grade(sharp_rgb, sat_boost, contrast_boost);
+
+    if (fluid_params.w > 1.5)
+    {
+        sharp_rgb = composite_xuan_paper_ink(sharp_rgb, sample_uv, p);
+    }
 
     if (curved_glass > 0.001)
     {

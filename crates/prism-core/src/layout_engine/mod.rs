@@ -404,7 +404,8 @@ impl LayoutPipeline {
             || specular_rim > 0.005
             || hover_sheen > 0.005
             || liquid_lens > 0.005
-            || div.liquid_metaball_stage;
+            || div.liquid_metaball_stage
+            || div.ferrofluid_stage;
 
         if is_overlay && (has_fill || has_glass || is_interactive) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
@@ -439,6 +440,7 @@ impl LayoutPipeline {
                 hover_sheen,
                 liquid_lens,
                 liquid_metaball_stage: div.liquid_metaball_stage,
+                ferrofluid_stage: div.ferrofluid_stage,
             });
         }
 

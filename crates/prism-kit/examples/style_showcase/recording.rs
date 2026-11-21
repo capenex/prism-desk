@@ -1,14 +1,14 @@
-//! 1.5x HiDPI 静态验收图与 4 秒 60fps 极光流彩动态录屏管线
+//! 1.5x HiDPI 静态验收图与 60fps 极光/宣纸/磁流体动态录屏管线
 
 use crate::{ShowcaseMode, StyleShowcaseApp, WIN_H, WIN_W};
 use prism_core::{
     HeadlessAppDriver, Modifiers, MouseButton, PlatformEvent, ThemeId, UiContext, WidgetId,
 };
-use prism_kit::AuroraMood;
+use prism_kit::{AuroraMood, InkColor};
 use prism_math::{LogicalPx, Point, ScaleFactor};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 
 fn ev_move(position: Point<LogicalPx>) -> PlatformEvent {
     PlatformEvent::PointerMoved {
@@ -98,66 +98,13 @@ fn save_bgra_png(path: &Path, bgra: &[u8], w: u32, h: u32) -> Result<(), String>
     Ok(())
 }
 
-/// 导出指定模式与色盘的 HiDPI 静帧 PNG
-pub fn export_headless_png(
-    out_path: &Path,
-    mode: ShowcaseMode,
-    mood: AuroraMood,
-    scale_val: f32,
-) -> Result<(), String> {
-    let (w, h, scale) = dims_for_scale(scale_val);
-    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
-    driver.set_draw_cursor_overlay(false);
-
-    let mut app = StyleShowcaseApp::new(mode, mood);
-    app.fluid_time = match mood {
-        AuroraMood::MidnightAurora => 1.35,
-        AuroraMood::DeepOcean => 2.10,
-        AuroraMood::SunsetGlow => 2.65,
-    };
-    app.wave_progress = match mood {
-        AuroraMood::MidnightAurora => 0.48,
-        AuroraMood::DeepOcean => 0.56,
-        AuroraMood::SunsetGlow => 0.64,
-    };
-
-    let mut ctx = UiContext::new(match mode {
-        ShowcaseMode::Bento => ThemeId::NordicFrost,
-        ShowcaseMode::Aurora => ThemeId::InkNight,
-    });
-    let dt = 1.0 / 60.0;
-    let events = Vec::new();
-    for f in 0..8u32 {
-        let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
-        if f == 7 {
-            save_bgra_png(out_path, bgra, w, h)?;
-        }
-    }
-    eprintln!(
-        "[headless] rendered {w}x{h} ({mode:?}, {mood:?}) -> {}",
-        out_path.display()
-    );
-    Ok(())
-}
-
-/// 录制 4 秒 60fps（240 帧）1.5x HiDPI 极光流彩动态视频：
-/// 0.0~1.3s 午夜极光流动 + 指针柔和引光；1.3~2.5s 实时拖拽三色音频波形；2.5~4.0s 切换深海潮汐与琥珀日落色盘！
-pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
+fn spawn_ffmpeg_mp4(mp4_path: &Path, w: u32, h: u32) -> Result<(Child, ChildStdin), String> {
     if let Some(parent) = mp4_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
         }
     }
-    let (w, h, scale) = dims_for_scale(scale_val);
-    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
-    driver.set_draw_cursor_overlay(true);
-
-    let mut app = StyleShowcaseApp::new(ShowcaseMode::Aurora, AuroraMood::MidnightAurora);
-    app.fluid_time = 0.4;
-    app.wave_progress = 0.28;
-    let mut ctx = UiContext::new(ThemeId::InkNight);
-
-    let mut ffmpeg = Command::new("ffmpeg")
+    let mut child = Command::new("ffmpeg")
         .args([
             "-y",
             "-loglevel",
@@ -191,11 +138,130 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn ffmpeg MP4 failed: {e}"))?;
-
-    let mut stdin = ffmpeg
+    let stdin = child
         .stdin
         .take()
         .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
+    Ok((child, stdin))
+}
+
+/// 导出指定模式与色盘的 HiDPI 静帧 PNG
+pub fn export_headless_png(
+    out_path: &Path,
+    mode: ShowcaseMode,
+    mood: AuroraMood,
+    scale_val: f32,
+) -> Result<(), String> {
+    let (w, h, scale) = dims_for_scale(scale_val);
+    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(false);
+
+    let mut app = StyleShowcaseApp::new(mode, mood);
+    app.fluid_time = match mood {
+        AuroraMood::MidnightAurora => 1.35,
+        AuroraMood::DeepOcean => 2.10,
+        AuroraMood::SunsetGlow => 2.65,
+    };
+    app.wave_progress = match mood {
+        AuroraMood::MidnightAurora => 0.48,
+        AuroraMood::DeepOcean => 0.56,
+        AuroraMood::SunsetGlow => 0.64,
+    };
+
+    let mut ctx = UiContext::new(match mode {
+        ShowcaseMode::Bento | ShowcaseMode::Xuan => ThemeId::NordicFrost,
+        ShowcaseMode::Aurora | ShowcaseMode::Ferro => ThemeId::InkNight,
+    });
+    let dt = 1.0 / 60.0;
+    let mut events = Vec::new();
+
+    match mode {
+        ShowcaseMode::Xuan => {
+            // 艺术构图：泼墨主团 + 连续苍劲行笔弧线 + 浓淡副墨 + 朱砂印泥红点睛
+            app.xuan_brush.clear_paper();
+            let _ = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+            app.xuan_brush.wetness = 1.24;
+            app.xuan_brush.dry_rate = 0.30;
+            app.xuan_brush
+                .drop_ink([0.25, 0.43], InkColor::HuizhouBlack, 2.20, 0.062);
+            app.xuan_brush
+                .drop_ink([0.39, 0.31], InkColor::HuizhouBlack, 1.65, 0.042);
+
+            // 推进 28 帧让泼墨晕开水痕
+            for _ in 0..28 {
+                let _ = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+            }
+            // 挥一笔饱满流畅的禅意水墨弧线（由浓转淡、飞白自然）
+            for s in 0..38u32 {
+                let u = s as f32 / 37.0;
+                let x = 210.0 + 440.0 * u;
+                let y = 460.0 - 155.0 * (u * core::f32::consts::PI).sin() + 36.0 * u;
+                events.clear();
+                if s == 0 {
+                    events.push(ev_move(pt(x, y)));
+                    events.push(ev_down(pt(x, y)));
+                } else if s == 37 {
+                    events.push(ev_move(pt(x, y)));
+                    events.push(ev_up(pt(x, y)));
+                } else {
+                    events.push(ev_move(pt(x, y)));
+                }
+                let _ = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+            }
+            events.clear();
+            // 落一滴浓润朱砂印泥红点睛，再晕染 36 帧定格焦墨重边与淡灰水晕
+            app.xuan_brush
+                .drop_ink([0.57, 0.62], InkColor::CinnabarRed, 2.05, 0.036);
+            for f in 0..38u32 {
+                let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+                if f == 37 {
+                    save_bgra_png(out_path, bgra, w, h)?;
+                }
+            }
+        }
+        ShowcaseMode::Ferro => {
+            app.ferro.field_strength = 1.45;
+            app.ferro.spike_sharpness = 1.65;
+            let magnet = pt(778.0, 260.0);
+            for f in 0..46u32 {
+                events.clear();
+                if f == 2 {
+                    events.push(ev_move(magnet));
+                }
+                let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+                if f == 45 {
+                    save_bgra_png(out_path, bgra, w, h)?;
+                }
+            }
+        }
+        _ => {
+            for f in 0..8u32 {
+                let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+                if f == 7 {
+                    save_bgra_png(out_path, bgra, w, h)?;
+                }
+            }
+        }
+    }
+
+    eprintln!(
+        "[headless] rendered {w}x{h} ({mode:?}, {mood:?}) -> {}",
+        out_path.display()
+    );
+    Ok(())
+}
+
+/// 录制 4 秒 60fps（240 帧）1.5x HiDPI 极光流彩动态视频
+pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
+    let (w, h, scale) = dims_for_scale(scale_val);
+    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(true);
+
+    let mut app = StyleShowcaseApp::new(ShowcaseMode::Aurora, AuroraMood::MidnightAurora);
+    app.fluid_time = 0.4;
+    app.wave_progress = 0.28;
+    let mut ctx = UiContext::new(ThemeId::InkNight);
+    let (mut ffmpeg, mut stdin) = spawn_ffmpeg_mp4(mp4_path, w, h)?;
 
     let dt = 1.0 / 60.0;
     let total_frames = 240u32;
@@ -217,7 +283,6 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
         }
 
         if f < 75 {
-            // 柔和巡航带动背景极光微偏转
             let u = smoothstep(f as f32 / 74.0);
             let cx = 240.0 + 380.0 * u;
             let cy = 220.0 + 95.0 * (u * core::f32::consts::PI).sin();
@@ -261,14 +326,122 @@ pub fn record_aurora_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> 
     }
 
     drop(stdin);
-    let status = ffmpeg
-        .wait()
-        .map_err(|e| format!("wait ffmpeg MP4 failed: {e}"))?;
+    let status = ffmpeg.wait().map_err(|e| format!("wait ffmpeg MP4 failed: {e}"))?;
     if !status.success() {
         return Err(format!("ffmpeg MP4 exited with {status}"));
     }
     eprintln!(
         "[record] encoded {w}x{h} @ 60fps (4.00s, 240 frames) -> {}",
+        mp4_path.display()
+    );
+    Ok(())
+}
+
+/// 录制 6 秒 60fps（360 帧）1.5x HiDPI 宣纸滴墨晕染 + 径向波纹切入液态水银磁流体演示视频：
+/// - 0.0~3.0s：宣纸落浓墨 -> 拖笔挥毫 -> 纤维毛细晕染与水痕外扩 -> 点击「落朱砂」点睛；
+/// - 3.0~6.0s：点击「液态磁流体」460ms 径向波纹切入 -> 鼠标绕行拉出液态水银磁桥与 3D 尖刺 -> 点击激发脉冲驻波！
+pub fn record_xuan_ferro_mp4(mp4_path: &Path, scale_val: f32) -> Result<(), String> {
+    let (w, h, scale) = dims_for_scale(scale_val);
+    let mut driver = HeadlessAppDriver::new(w, h, scale, env_force_warp())?;
+    driver.set_draw_cursor_overlay(true);
+
+    let mut app = StyleShowcaseApp::new(ShowcaseMode::Xuan, AuroraMood::MidnightAurora);
+    app.xuan_brush.clear_paper();
+    app.xuan_brush.wetness = 1.18;
+    app.xuan_brush.dry_rate = 0.34;
+    app.ferro.field_strength = 1.35;
+    app.ferro.spike_sharpness = 1.45;
+    let mut ctx = UiContext::new(ThemeId::NordicFrost);
+    let (mut ffmpeg, mut stdin) = spawn_ffmpeg_mp4(mp4_path, w, h)?;
+
+    let dt = 1.0 / 60.0;
+    let total_frames = 360u32;
+    let mut events = Vec::with_capacity(4);
+    let mut ferro_tab_pt = pt(1110.0, 42.0);
+    let mut drop_red_pt = pt(1095.0, 315.0);
+
+    for f in 0..total_frames {
+        events.clear();
+        if f == 2 {
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_MODE_FERRO) {
+                ferro_tab_pt = pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5);
+            }
+            if let Some(r) = driver.hit_rect_by_id(crate::ID_XUAN_DROP_RED) {
+                drop_red_pt = pt(r.x.0 + r.width.0 * 0.5, r.y.0 + r.height.0 * 0.5);
+            }
+        }
+
+        // 前半 3s（帧 0..180）：宣纸滴墨、挥毫、水痕扩散与点朱砂
+        if f == 8 {
+            events.push(ev_move(pt(330.0, 310.0)));
+            app.xuan_brush
+                .drop_ink([0.275, 0.445], InkColor::HuizhouBlack, 1.85, 0.056);
+        } else if (28..84).contains(&f) {
+            let u = smoothstep((f - 28) as f32 / 55.0);
+            let x = 230.0 + 390.0 * u;
+            let y = 450.0 - 150.0 * (u * core::f32::consts::PI).sin() + 30.0 * u;
+            if f == 28 {
+                events.push(ev_move(pt(x, y)));
+                events.push(ev_down(pt(x, y)));
+            } else if f == 83 {
+                events.push(ev_move(pt(x, y)));
+                events.push(ev_up(pt(x, y)));
+            } else {
+                events.push(ev_move(pt(x, y)));
+            }
+        } else if (102..118).contains(&f) {
+            let u = smoothstep((f - 102) as f32 / 15.0);
+            let cx = 620.0 + (drop_red_pt.x.0 - 620.0) * u;
+            let cy = 480.0 + (drop_red_pt.y.0 - 480.0) * u;
+            events.push(ev_move(pt(cx, cy)));
+        } else if f == 118 {
+            events.push(ev_down(drop_red_pt));
+            events.push(ev_up(drop_red_pt));
+        } else if (162..180).contains(&f) {
+            let u = smoothstep((f - 162) as f32 / 17.0);
+            let cx = drop_red_pt.x.0 + (ferro_tab_pt.x.0 - drop_red_pt.x.0) * u;
+            let cy = drop_red_pt.y.0 + (ferro_tab_pt.y.0 - drop_red_pt.y.0) * u;
+            events.push(ev_move(pt(cx, cy)));
+        } else if f == 180 {
+            // 3.0s：点击「液态磁流体」触发 460ms 径向波纹转场！
+            events.push(ev_down(ferro_tab_pt));
+            events.push(ev_up(ferro_tab_pt));
+        } else if (195..296).contains(&f) {
+            // 后半 3s：鼠标沿优美弧线贴近主磁流体，拉出丝滑液态水银桥并激起翻涌 3D 尖刺
+            let u = (f - 195) as f32 / 100.0;
+            let ang = -0.65 + u * 3.85;
+            let rx = 185.0 + 38.0 * (u * core::f32::consts::PI).sin();
+            let ry = 132.0;
+            let cx = 600.0 + ang.cos() * rx;
+            let cy = 340.0 + ang.sin() * ry;
+            events.push(ev_move(pt(cx, cy)));
+        } else if (296..308).contains(&f) {
+            let u = smoothstep((f - 296) as f32 / 11.0);
+            let start_ang: f32 = -0.65 + 3.85;
+            let sx = 600.0 + start_ang.cos() * 185.0;
+            let sy = 340.0 + start_ang.sin() * 132.0;
+            let cx = sx + (640.0 - sx) * u;
+            let cy = sy + (335.0 - sy) * u;
+            events.push(ev_move(pt(cx, cy)));
+        } else if f == 308 {
+            // 点击舞台中央激发液态金属高能脉冲驻波！
+            events.push(ev_down(pt(640.0, 335.0)));
+            events.push(ev_up(pt(640.0, 335.0)));
+        }
+
+        let bgra = driver.step_frame_bgra(&mut app, &mut ctx, &events, dt)?;
+        stdin
+            .write_all(bgra)
+            .map_err(|e| format!("write Xuan+Ferro MP4 frame {f} failed: {e}"))?;
+    }
+
+    drop(stdin);
+    let status = ffmpeg.wait().map_err(|e| format!("wait ffmpeg MP4 failed: {e}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg MP4 exited with {status}"));
+    }
+    eprintln!(
+        "[record] encoded {w}x{h} @ 60fps (6.00s, 360 frames) -> {}",
         mp4_path.display()
     );
     Ok(())

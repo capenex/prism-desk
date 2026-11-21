@@ -24,7 +24,16 @@ pub const FLUID_GRID_SIZE: u32 = 128;
 /// 单场景 Smooth-Min 隐式水滴/微珠最大数量
 pub const MAX_METABALLS: usize = 6;
 
-/// 每帧向 GPU 2D 波动方程与冷凝水雾物理场注入的控制参数
+/// 2D 乒乓物理场求解模式：阻尼波动冷凝水雾 vs 宣纸纤维各向异性毛细渗墨
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u32)]
+pub enum FluidSimMode {
+    #[default]
+    WaveCondensation = 0,
+    InkCapillary = 1,
+}
+
+/// 每帧向 GPU 2D 物理场注入的控制参数（默认向后兼容 WaveCondensation）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FluidFieldInput {
     pub enabled: bool,
@@ -33,16 +42,24 @@ pub struct FluidFieldInput {
     pub pointer_uv: Option<[f32; 2]>,
     /// 指针归一化移动速度（`0..2`）
     pub pointer_speed: f32,
-    /// 单帧点状波动冲量注入位置 UV `(0..1, 0..1)`
+    /// 单帧点状波动冲量 / 宣纸滴墨注入位置 UV `(0..1, 0..1)`
     pub impulse_uv: Option<[f32; 2]>,
-    /// 冲量强度（如 `0.6..=2.0`，正值向下凹陷激起环形扩散波）
+    /// 冲量 / 滴墨强度（波动模式 `0.6..=2.0`，宣纸模式 `0.4..=2.5`）
     pub impulse_strength: f32,
-    /// 冲量高斯半径（UV 空间，默认约 `0.032`）
+    /// 冲量 / 墨滴高斯半径（UV 空间，默认约 `0.032`）
     pub impulse_radius_uv: f32,
-    /// 鼠标划过冷凝水雾注入强度（`0.0..=1.5`）
+    /// 冷凝水雾强度或宣纸落笔供墨强度（`0.0..=1.5`）
     pub fog_strength: f32,
-    /// 置 `true` 时本帧清空物理场
+    /// 置 `true` 时本帧清空物理场（宣纸模式即换新宣纸）
     pub clear: bool,
+    /// 物理场求解模式（默认 `WaveCondensation`）
+    pub sim_mode: FluidSimMode,
+    /// 宣纸润度 / 毛细扩散强度（`0.0..=2.0`，仅 `InkCapillary` 生效）
+    pub ink_wetness: f32,
+    /// 宣纸干墨沉淀速率（`0.05..=2.5`，仅 `InkCapillary` 生效）
+    pub ink_dry_rate: f32,
+    /// 墨色掩码（`0.0` 徽墨浓黑，`1.0` 朱砂印泥红，仅 `InkCapillary` 生效）
+    pub ink_tint: f32,
 }
 
 impl Default for FluidFieldInput {
@@ -57,6 +74,10 @@ impl Default for FluidFieldInput {
             impulse_radius_uv: 0.032,
             fog_strength: 0.85,
             clear: false,
+            sim_mode: FluidSimMode::WaveCondensation,
+            ink_wetness: 0.95,
+            ink_dry_rate: 0.42,
+            ink_tint: 0.0,
         }
     }
 }
@@ -68,12 +89,14 @@ pub struct MetaballOrb {
     pub radius_px: [f32; 2],
 }
 
-/// Smooth-Min 多水滴隐式拓扑场参数（透传至 `cbuffer MetaballFieldCb : register(b2)`）
+/// Smooth-Min 多水滴 / 磁流体隐式拓扑场参数（透传至 `cbuffer MetaballFieldCb : register(b2)`）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MetaballFieldSpec {
     pub count: u32,
     pub smooth_k_px: f32,
     pub tension: f32,
+    /// 磁流体 3D Rosensweig 尖刺起伏强度（`0.0..=2.5`，写入 `metaball_meta.w`）
+    pub ferrofluid_spike_amp: f32,
     pub orbs: [MetaballOrb; MAX_METABALLS],
 }
 
@@ -83,6 +106,7 @@ impl Default for MetaballFieldSpec {
             count: 0,
             smooth_k_px: 48.0,
             tension: 0.0,
+            ferrofluid_spike_amp: 0.0,
             orbs: [MetaballOrb::default(); MAX_METABALLS],
         }
     }
@@ -95,9 +119,10 @@ struct FluidSimCbCpu {
     pointer_params: [f32; 4],
     impulse_params: [f32; 4],
     fog_params: [f32; 4],
+    mode_params: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<FluidSimCbCpu>() == 64);
+const _: () = assert!(core::mem::size_of::<FluidSimCbCpu>() == 80);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -163,6 +188,7 @@ pub struct FluidFieldSim {
     targets: Option<[FluidTarget; 2]>,
     read_idx: usize,
     metaball_uploaded_active: bool,
+    last_mode: FluidSimMode,
 }
 
 impl FluidFieldSim {
@@ -183,6 +209,7 @@ impl FluidFieldSim {
             targets: None,
             read_idx: 0,
             metaball_uploaded_active: true,
+            last_mode: FluidSimMode::WaveCondensation,
         })
     }
 
@@ -228,7 +255,7 @@ impl FluidFieldSim {
                         (mb.count.min(MAX_METABALLS as u32)) as f32,
                         mb.smooth_k_px.clamp(1.0, 720.0),
                         mb.tension.clamp(0.0, 1.0),
-                        0.0,
+                        mb.ferrofluid_spike_amp.clamp(0.0, 2.5),
                     ],
                     metaball_orbs: [[0.0; 4]; MAX_METABALLS],
                 };
@@ -274,6 +301,17 @@ impl FluidFieldSim {
             }
             self.targets = Some([a, b]);
             self.read_idx = 0;
+            self.last_mode = inp.sim_mode;
+        } else if self.last_mode != inp.sim_mode {
+            if let Some([a, b]) = &self.targets {
+                let zero = [0.0f32; 4];
+                unsafe {
+                    gpu.context.ClearRenderTargetView(&a.rtv, &zero);
+                    gpu.context.ClearRenderTargetView(&b.rtv, &zero);
+                }
+            }
+            self.read_idx = 0;
+            self.last_mode = inp.sim_mode;
         }
 
         let aspect = (viewport_w.max(1) as f32) / (viewport_h.max(1) as f32);
@@ -300,13 +338,19 @@ impl FluidFieldSim {
                 imp_u,
                 imp_v,
                 imp_str,
-                inp.impulse_radius_uv.clamp(0.015, 0.14),
+                inp.impulse_radius_uv.clamp(0.012, 0.16),
             ],
             fog_params: [
                 inp.fog_strength.clamp(0.0, 1.5),
                 1.05,  // wave_damping gamma
                 0.54,  // wave_c2 (strictly within 9-point CFL <= 0.75)
                 0.295, // base evaporation rate (~3.5s full clear from edge inward)
+            ],
+            mode_params: [
+                inp.sim_mode as u32 as f32,
+                inp.ink_wetness.clamp(0.0, 2.0),
+                inp.ink_dry_rate.clamp(0.05, 2.5),
+                inp.ink_tint.clamp(0.0, 1.0),
             ],
         };
         upload_dynamic_buffer(&gpu.context, &self.sim_cb, core::slice::from_ref(&cb))?;

@@ -5,6 +5,7 @@ pub mod aurora;
 pub mod bento;
 pub mod charts;
 pub mod context_menu;
+pub mod ferrofluid;
 pub mod icons;
 pub mod inline_md;
 pub mod modal;
@@ -16,6 +17,7 @@ pub mod text_edit;
 pub mod theme;
 pub mod toast;
 pub mod tooltip;
+pub mod xuan_paper;
 
 pub use aurora::{
     aurora_card, aurora_icon_circle, aurora_mood_switcher, aurora_pill_button,
@@ -30,7 +32,13 @@ pub use charts::{
     bar_chart, line_chart, ring_gauge, BarChartProps, BarDatum, LineChartProps, RingGaugeProps,
 };
 pub use context_menu::{MenuEntry, MenuNav};
+pub use ferrofluid::{
+    ferro_backdrop, ferro_button, ferro_panel, ferro_stage, FerrofluidState,
+};
 pub use icons::{kit_icon, KitIcon};
+pub use xuan_paper::{
+    xuan_backdrop, xuan_card, xuan_ink_button, xuan_seal_button, InkColor, InkDrop, XuanBrushState,
+};
 pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
 pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
 pub use motion::{

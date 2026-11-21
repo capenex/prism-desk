@@ -555,7 +555,8 @@ impl GlassBackdropCache {
         let ctx = &gpu.context;
         let params = encode_backdrop_params(backdrop, width, height, [0.0, 0.0], cursor_pos, fluid_time);
         let full_vp = make_viewport(width, height);
-        let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
+        let fluid_srv = self.fluid_sim.current_srv().clone();
 
         upload_dynamic_buffer(ctx, &self.backdrop_cb, core::slice::from_ref(&params))?;
         unsafe {
@@ -569,10 +570,10 @@ impl GlassBackdropCache {
             ctx.PSSetShader(&self.backdrop_blit_ps, None);
             ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
             ctx.PSSetConstantBuffers(1, Some(&[Some(self.backdrop_cb.clone())]));
-            ctx.PSSetShaderResources(0, Some(&[Some(sharp.srv.clone())]));
+            ctx.PSSetShaderResources(0, Some(&[Some(sharp.srv.clone()), None, Some(fluid_srv)]));
             ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
             ctx.Draw(3, 0);
-            ctx.PSSetShaderResources(0, Some(&null_srv));
+            ctx.PSSetShaderResources(0, Some(&null_srvs));
         }
         Ok(())
     }
@@ -580,12 +581,9 @@ impl GlassBackdropCache {
 
 fn make_viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
-        TopLeftX: 0.0,
-        TopLeftY: 0.0,
-        Width: width.max(1) as f32,
-        Height: height.max(1) as f32,
-        MinDepth: 0.0,
-        MaxDepth: 1.0,
+        TopLeftX: 0.0, TopLeftY: 0.0,
+        Width: width.max(1) as f32, Height: height.max(1) as f32,
+        MinDepth: 0.0, MaxDepth: 1.0,
     }
 }
 
@@ -602,9 +600,7 @@ fn encode_backdrop_params(
     cursor_pos: Option<[f32; 2]>,
     fluid_time: f32,
 ) -> BackdropParamsCpu {
-    let w_f = width.max(1) as f32;
-    let h_f = height.max(1) as f32;
-    let aspect = w_f / h_f;
+    let (w_f, h_f) = (width.max(1) as f32, height.max(1) as f32);
     let (cx, cy, c_active) = match cursor_pos {
         Some([px, py]) => ((px / w_f).clamp(0.0, 1.0), (py / h_f).clamp(0.0, 1.0), 1.0),
         None => (0.5, 0.5, 0.0),
@@ -615,25 +611,10 @@ fn encode_backdrop_params(
         orb_a: color_to_linear_straight(b.orb_a),
         orb_b: color_to_linear_straight(b.orb_b),
         orb_c: color_to_linear_straight(b.orb_c),
-        blur_dir_step: [
-            dir_step[0],
-            dir_step[1],
-            b.blur_radius_px.clamp(0.0, 64.0),
-            b.window_opacity.clamp(0.0, 1.0),
-        ],
-        extra_params: [
-            b.grain_strength.clamp(0.0, 1.0),
-            aspect,
-            0.0,
-            b.curved_glass.clamp(0.0, 1.5),
-        ],
+        blur_dir_step: [dir_step[0], dir_step[1], b.blur_radius_px.clamp(0.0, 64.0), b.window_opacity.clamp(0.0, 1.0)],
+        extra_params: [b.grain_strength.clamp(0.0, 1.0), w_f / h_f, 0.0, b.curved_glass.clamp(0.0, 1.5)],
         curved_params: [cx, cy, c_active, fluid_time],
-        aurora_params: [
-            b.aurora_mesh.clamp(0.0, 1.5),
-            b.aurora_mood.min(2) as f32,
-            b.aurora_speed.clamp(0.0, 4.0),
-            1.0,
-        ],
+        aurora_params: [b.aurora_mesh.clamp(0.0, 1.5), b.aurora_mood.min(2) as f32, b.aurora_speed.clamp(0.0, 4.0), 1.0],
     }
 }
 
@@ -646,14 +627,8 @@ fn build_dirty_key(width: u32, height: u32, b: &SceneBackdrop) -> DirtyKey {
     let c = [b.base_top, b.base_bottom, b.orb_a, b.orb_b, b.orb_c];
     let mut bits = [0u32; 24];
     for (i, col) in c.iter().enumerate() {
-        bits[i * 4] = f32_bits(col.r);
-        bits[i * 4 + 1] = f32_bits(col.g);
-        bits[i * 4 + 2] = f32_bits(col.b);
-        bits[i * 4 + 3] = f32_bits(col.a);
+        bits[i * 4..i * 4 + 4].copy_from_slice(&[f32_bits(col.r), f32_bits(col.g), f32_bits(col.b), f32_bits(col.a)]);
     }
-    bits[20] = f32_bits(b.blur_radius_px);
-    bits[21] = f32_bits(b.aurora_mesh);
-    bits[22] = b.aurora_mood as u32;
-    bits[23] = f32_bits(b.aurora_speed);
+    bits[20..24].copy_from_slice(&[f32_bits(b.blur_radius_px), f32_bits(b.aurora_mesh), b.aurora_mood as u32, f32_bits(b.aurora_speed)]);
     (width, height, bits, b.wallpaper_key, b.wallpaper_bytes.is_some())
 }

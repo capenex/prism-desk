@@ -344,6 +344,7 @@ impl PrismApplication for LiquidGlassDemo {
             impulse_radius_uv: 0.036,
             fog_strength: eff_fog,
             clear: false,
+            ..Default::default()
         })
     }
 

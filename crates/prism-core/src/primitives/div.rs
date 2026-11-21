@@ -27,6 +27,8 @@ pub struct Div {
     pub liquid_lens: f32,
     /// 开启后该容器作为 Smooth-Min 多水滴隐式并集液桥渲染舞台（复用 `cbuffer MetaballFieldCb`）
     pub liquid_metaball_stage: bool,
+    /// 开启后该容器作为 3D Rosensweig 磁尖刺液态水银磁流体舞台（复用 `cbuffer MetaballFieldCb`）
+    pub ferrofluid_stage: bool,
     /// 零重排合成不透明度（`0.0..=1.0`，级联作用于本节点与整棵子树全部原语）
     pub opacity: f32,
     /// 零重排视觉平移偏移（逻辑像素 `(dx, dy)`，不影响 Taffy 布局与排版缓存）
@@ -68,6 +70,7 @@ impl Div {
             hover_sheen: 0.0,
             liquid_lens: 0.0,
             liquid_metaball_stage: false,
+            ferrofluid_stage: false,
             opacity: 1.0,
             visual_offset: (0.0, 0.0),
             visual_scale: 1.0,
@@ -227,6 +230,11 @@ impl Div {
 
     pub fn liquid_metaball_stage(mut self, enabled: bool) -> Self {
         self.liquid_metaball_stage = enabled;
+        self
+    }
+
+    pub fn ferrofluid_stage(mut self, enabled: bool) -> Self {
+        self.ferrofluid_stage = enabled;
         self
     }
 

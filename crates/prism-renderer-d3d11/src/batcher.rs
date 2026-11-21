@@ -49,6 +49,8 @@ pub struct SdfRectPrimitive {
     pub liquid_lens: f32,
     /// 为 `true` 时在矩形区域内求 Smooth-Min 多水滴隐式并集 SDF 与液桥光追（复用 `params.w = 7.0 + liquid`，0 额外字节/DC）
     pub liquid_metaball_stage: bool,
+    /// 为 `true` 时在矩形区域内渲染 3D Rosensweig 磁尖刺 + 黑亮液态铬银水银磁流体（复用 `params.w = 9.0 + liquid`，0 额外字节/DC）
+    pub ferrofluid_stage: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -471,13 +473,16 @@ fn push_glyph_scratch(
 }
 
 fn encode_rect(r: &SdfRectPrimitive, grain_strength: f32) -> SdfInstanceGpu {
-    let liquid = if r.liquid_metaball_stage {
+    let is_stage = r.liquid_metaball_stage || r.ferrofluid_stage;
+    let liquid = if is_stage {
         r.liquid_lens.clamp(0.01, 1.0)
     } else {
         r.liquid_lens.clamp(0.0, 1.0)
     };
-    let immune = r.immune_to_punch_hole || r.layer == PaintLayer::Overlay || r.liquid_metaball_stage;
-    let mode = if r.liquid_metaball_stage {
+    let immune = r.immune_to_punch_hole || r.layer == PaintLayer::Overlay || is_stage;
+    let mode = if r.ferrofluid_stage {
+        9.0 + liquid
+    } else if r.liquid_metaball_stage {
         7.0 + liquid
     } else if liquid > 0.001 {
         if immune {

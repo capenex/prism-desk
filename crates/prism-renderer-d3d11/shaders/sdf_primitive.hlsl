@@ -169,6 +169,7 @@ float3 sample_live_soft(float2 uv, float2 inv_vp)
 }
 
 #include "liquid_raytrace.hlsli"
+#include "ferrofluid.hlsli"
 
 float4 finalize_output(float4 pm_linear)
 {
@@ -259,10 +260,11 @@ float4 ps_main(PSInput input) : SV_TARGET
     }
 
     float mode = input.params.w;
+    bool is_ferro = (mode >= 8.5);
     bool is_metaball = (mode >= 6.5);
     bool is_liquid = (mode >= 2.5);
     float liquid_lens = is_liquid
-        ? saturate(is_metaball ? (mode - 7.0) : ((mode >= 4.5) ? (mode - 5.0) : (mode - 3.0)))
+        ? saturate(is_ferro ? (mode - 9.0) : (is_metaball ? (mode - 7.0) : ((mode >= 4.5) ? (mode - 5.0) : (mode - 3.0))))
         : 0.0;
     bool immune_hole = (mode >= 1.9 && mode < 2.5) || (mode >= 4.5);
     float4 out_pm = float4(0.0, 0.0, 0.0, 0.0);
@@ -279,7 +281,7 @@ float4 ps_main(PSInput input) : SV_TARGET
     }
     else
     {
-        // Mode 0 (Base UI), Mode 2 (Overlay), Mode 3..6 (Liquid), Mode 7..8 (Smooth-Min Metaball Stage)
+        // Mode 0 (Base UI), Mode 2 (Overlay), Mode 3..6 (Liquid), Mode 7..8 (Metaball), Mode 9..10 (Ferrofluid)
         float2 center = 0.5 * (input.rect_ltrb.xy + input.rect_ltrb.zw);
         float2 half_size = max(0.5 * (input.rect_ltrb.zw - input.rect_ltrb.xy), float2(0.0, 0.0));
         float local_char_r = min(half_size.x, half_size.y);
@@ -289,7 +291,9 @@ float4 ps_main(PSInput input) : SV_TARGET
         {
             if (metaball_meta.x < 0.5)
                 discard;
-            d = eval_metaball_sdf(p, local_char_r, bridge_w);
+            d = is_ferro
+                ? eval_ferrofluid_sdf(p, fluid_params.x, local_char_r, bridge_w)
+                : eval_metaball_sdf(p, local_char_r, bridge_w);
             float max_reach = max(input.params.y * 2.35 + abs(input.params.z) + 4.0, 6.0);
             if (d > max_reach)
                 discard;
@@ -302,7 +306,7 @@ float4 ps_main(PSInput input) : SV_TARGET
         float fluid_t = fluid_params.x;
         float flow_int = clamp(fluid_params.y, 0.0, 2.0);
         bool live_cap = (fluid_params.z > 0.5);
-        bool fluid_field_active = (fluid_params.w > 0.5);
+        bool fluid_field_active = (fluid_params.w > 0.5 && fluid_params.w < 1.5);
         float ds = dpi_scale_rel();
         float2 ptr_rel = (p - cursor_params.xy) / ds;
         float cursor_prox = (cursor_params.z > 0.5)
@@ -333,7 +337,7 @@ float4 ps_main(PSInput input) : SV_TARGET
                 p, center, half_size, input.radii, d,
                 shadow_blur, input.params.z, input.shadow_color,
                 input.fill_top, input.fill_bottom,
-                is_liquid ? liquid_lens : 0.0,
+                is_ferro ? 0.0 : (is_liquid ? liquid_lens : 0.0),
                 refract_scale, fluid_wave, local_flow, is_metaball
             );
         }
@@ -380,7 +384,14 @@ float4 ps_main(PSInput input) : SV_TARGET
                 }
             }
 
-            if (glass_strength > 0.005)
+            if (is_ferro)
+            {
+                float2 grad_2d = eval_ferrofluid_normal_2d(p, fluid_t);
+                body_pm = shade_ferrofluid_3d(
+                    p, dist_in, grad_2d, local_char_r, bridge_w, fluid_t, cursor_params
+                );
+            }
+            else if (glass_strength > 0.005)
             {
                 if (is_liquid && liquid_lens > 0.005)
                 {
@@ -435,7 +446,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             float border_w = input.params.x;
-            if (border_w > 0.05 && input.border_color.a > 0.001)
+            if (!is_ferro && border_w > 0.05 && input.border_color.a > 0.001)
             {
                 float border_mix = saturate(0.5 + (d + border_w));
                 float4 b = input.border_color;
@@ -446,7 +457,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             // Frosted-glass specular rim (Liquid glass uses physical 3D Fresnel + TIR inside shade_liquid_glass_3d)
-            if (specular_rim > 0.005 && !(is_liquid && liquid_lens > 0.005))
+            if (!is_ferro && specular_rim > 0.005 && !(is_liquid && liquid_lens > 0.005))
             {
                 float d_top = sd_rounded_box(p - float2(center.x, center.y + 1.25), half_size, input.radii);
                 float up_f = saturate((d_top - d) / 1.25);
@@ -467,7 +478,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             // Mouse-tracking Fluent Reveal light edge (supplements 3D mouse point light on liquid glass)
-            if (hover_sheen > 0.005 && cursor_params.z > 0.5)
+            if (!is_ferro && hover_sheen > 0.005 && cursor_params.z > 0.5)
             {
                 float2 delta_c = (p - cursor_params.xy) / ds + fluid_wave.xy * (6.5 * local_flow);
                 float dist_sq = dot(delta_c, delta_c);
@@ -491,7 +502,7 @@ float4 ps_main(PSInput input) : SV_TARGET
             }
 
             // Click highlight pulse + iridescent capillary shockwave crest ring
-            if (click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
+            if (!is_ferro && click_pulse_color.a > 0.5 && click_pulse_params.w > 0.005)
             {
                 float2 pulse_origin = click_pulse_params.xy;
                 bool hit_rect =

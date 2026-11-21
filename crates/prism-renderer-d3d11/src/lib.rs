@@ -24,6 +24,8 @@ mod spectral_fluid_tests;
 #[cfg(test)]
 mod aurora_mesh_tests;
 #[cfg(test)]
+mod ink_ferro_tests;
+#[cfg(test)]
 mod v07_fx_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
@@ -33,7 +35,9 @@ pub use batcher::{
     TextRunPrimitive,
 };
 pub use device::RendererBackend;
-pub use fluid_sim::{FluidFieldInput, MetaballFieldSpec, MetaballOrb, MAX_METABALLS};
+pub use fluid_sim::{
+    FluidFieldInput, FluidSimMode, MetaballFieldSpec, MetaballOrb, MAX_METABALLS,
+};
 pub use glass_backdrop::{GlassBackdropCache, SceneBackdrop};
 pub use headless::{
     render_headless_png, render_headless_rgba8, render_headless_transition_rgba8,
@@ -380,6 +384,15 @@ pub(crate) fn execute_passes_on_rtv(
         scene.fluid_time,
     )?;
 
+    let fluid_mode_code = if fluid_field_active {
+        match scene.fluid_field.as_ref().map(|f| f.sim_mode) {
+            Some(FluidSimMode::InkCapillary) => 2.0,
+            _ => 1.0,
+        }
+    } else {
+        0.0
+    };
+
     let mut globals = SceneGlobalsCpu {
         viewport_size: [width as f32, height as f32],
         window_corner_radius: scene.window_corner_clip_px,
@@ -394,7 +407,7 @@ pub(crate) fn execute_passes_on_rtv(
             scene.fluid_time,
             scene.fluid_intensity.clamp(0.0, 2.0),
             0.0,
-            if fluid_field_active { 1.0 } else { 0.0 },
+            fluid_mode_code,
         ],
     };
     gpu.upload_globals(&globals)?;

@@ -32,6 +32,7 @@ fn fluid_field_2d_wave_propagation_and_condensation_evaporation_warp() {
         impulse_radius_uv: 0.04,
         fog_strength: 1.4,
         clear: false,
+        ..Default::default()
     };
     let (dc_1, active_1) = sim
         .prepare_and_step(&gpu, Some(&inp), None, 960, 600, 0.016)
@@ -154,6 +155,7 @@ fn spectral_7band_cauchy_dispersion_and_smooth_min_metaball_bridge_warp() {
         count: 2,
         smooth_k_px: 144.0,
         tension: 0.35,
+        ferrofluid_spike_amp: 0.0,
         orbs,
     });
     bridged_scene.sdf_rects.push(SdfRectPrimitive {

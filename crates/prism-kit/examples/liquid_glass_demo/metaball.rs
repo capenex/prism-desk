@@ -467,6 +467,7 @@ impl DualDropletPhysics {
             count,
             smooth_k_px: self.smooth_k.position * s,
             tension: self.tension,
+            ferrofluid_spike_amp: 0.0,
             orbs,
         }
     }
