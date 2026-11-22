@@ -1,10 +1,11 @@
 //! 原语 6：ShaderCanvas（暴露底层 GPU SDF 线段/图元直绘回调，专供 144Hz 实时阻尼波形与频谱仪）
 
+use crate::primitives::div::MaterialAttachment;
 use crate::primitives::Element;
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use prism_renderer_d3d11::{
-    FontRole, PaintLayer, ScenePrimitiveList, SdfRectPrimitive, SdfSegmentPrimitive,
-    TextRunPrimitive,
+    FontRole, MaterialPrimitive, PaintLayer, ScenePrimitiveList, SdfRectPrimitive,
+    SdfSegmentPrimitive, TextRunPrimitive,
 };
 use std::rc::Rc;
 
@@ -172,6 +173,37 @@ impl<'a> CanvasPainter<'a> {
             ellipsis: true,
         });
     }
+
+    /// 在画布局部逻辑坐标上绘制可插拔自定义材质卡带
+    pub fn draw_material(
+        &mut self,
+        local_rect: Rect<LogicalPx>,
+        radii: Corners<LogicalPx>,
+        attachment: MaterialAttachment,
+    ) {
+        let abs_logical = Rect::<LogicalPx>::from_xywh(
+            self.bounds_logical.x.0 + local_rect.x.0,
+            self.bounds_logical.y.0 + local_rect.y.0,
+            local_rect.width.0,
+            local_rect.height.0,
+        );
+        let phys_rect = abs_logical.snap_to_pixel(self.scale);
+        let radii_phys = radii.to_physical_clamped(self.scale, phys_rect);
+        let pad_phys = LogicalPx(attachment.padding_logical.max(0.0))
+            .to_physical(self.scale)
+            .0;
+        self.scene.materials.push(MaterialPrimitive {
+            layer: self.layer,
+            rect: phys_rect.to_ltrb_array(),
+            clip: self.clip_physical.to_ltrb_array(),
+            radii: radii_phys.to_array(),
+            material_id: attachment.id,
+            uniforms: attachment.uniforms,
+            opacity: self.opacity,
+            needs_live_backdrop: attachment.needs_live_backdrop,
+            padding_px: pad_phys,
+        });
+    }
 }
 
 #[derive(Clone)]
@@ -181,6 +213,7 @@ pub struct ShaderCanvas {
     pub bg: Color,
     pub border_color: Color,
     pub radius: LogicalPx,
+    pub material: Option<MaterialAttachment>,
     pub draw_fn: Rc<dyn Fn(&mut CanvasPainter<'_>)>,
 }
 
@@ -195,6 +228,7 @@ impl ShaderCanvas {
             bg: Color::TRANSPARENT,
             border_color: Color::TRANSPARENT,
             radius: LogicalPx(10.0),
+            material: None,
             draw_fn: Rc::new(draw_fn),
         }
     }
@@ -213,6 +247,11 @@ impl ShaderCanvas {
         self.bg = bg;
         self.border_color = border;
         self.radius = LogicalPx(radius_px);
+        self
+    }
+
+    pub fn material(mut self, attachment: MaterialAttachment) -> Self {
+        self.material = Some(attachment);
         self
     }
 }

@@ -29,6 +29,7 @@ pub use headless_render::{
 };
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::{DispatchedAction, DragEvent, DragPhase};
+pub use primitives::div::MaterialAttachment;
 pub use primitives::{
     Align, Axis, CanvasPainter, Div, Element, ImageFit, ImageSource, ImageSvg, Justify,
     ShaderCanvas, SpanStyle, Text, TextInput, TextSpan, VectorIcon, VirtualList,
@@ -43,9 +44,9 @@ pub use prism_platform_win32::{
     WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
-    save_headless_png, ClickPulseSpec, FluidFieldInput, FluidSimMode, FontRole, MetaballFieldSpec,
-    MetaballOrb, RendererBackend, RendererTelemetry, SceneBackdrop, ThemeTransitionSpec,
-    WidgetFxMode, MAX_METABALLS,
+    save_headless_png, ClickPulseSpec, FluidFieldInput, FluidSimMode, FontRole, HotReloadReport,
+    MaterialCartridgeSpec, MaterialId, MetaballFieldSpec, MetaballOrb, RendererBackend,
+    RendererTelemetry, SceneBackdrop, ThemeTransitionSpec, WidgetFxMode, MAX_METABALLS,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
@@ -465,4 +466,114 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         frame_out.commands = sink.window_commands;
         frame_out
     })
+}
+
+#[cfg(test)]
+mod material_showcase_tests {
+    use super::*;
+    use prism_math::{Color, Corners, Edges, LogicalPx, Point, Rect, ScaleFactor};
+
+    #[test]
+    fn render_material_slot_showcase_png() {
+        let mut ctx = UiContext::new(ThemeId::InkNight);
+        ctx.pointer_pos = Some(Point::new(LogicalPx(260.0), LogicalPx(190.0)));
+
+        let holo_card = MaterialAttachment::new(MaterialId::DEMO_HOLO)
+            .uniform0([0.032, 0.052, 0.115, 0.96])
+            .uniform1([1.0, 0.85, 0.45, 1.7]);
+        let holo_cyan = MaterialAttachment::new(MaterialId::DEMO_HOLO)
+            .uniform0([0.025, 0.095, 0.145, 0.96])
+            .uniform1([1.2, 0.92, 0.70, 1.5]);
+        let holo_plum = MaterialAttachment::new(MaterialId::DEMO_HOLO)
+            .uniform0([0.11, 0.035, 0.13, 0.96])
+            .uniform1([0.8, 0.88, 0.35, 1.5]);
+        let holo_canvas = MaterialAttachment::new(MaterialId::DEMO_HOLO)
+            .uniform0([0.04, 0.07, 0.14, 0.34])
+            .uniform1([0.6, 0.75, 0.25, 1.5]);
+        let lens_mat = MaterialAttachment::new(MaterialId::DEMO_REFRACT_LENS)
+            .uniform0([1.15, 3.2, 0.14, 0.15])
+            .uniform1([0.74, 0.90, 1.0, 0.0])
+            .live_backdrop(true);
+
+        let header = row()
+            .align(Align::Center)
+            .justify(Justify::SpaceBetween)
+            .child(
+                col().gap(3.0)
+                    .child(Text::new("Prism-Desk · 可插拔材质卡带槽").size(21.0).bold().color(Color::from_rgba8(240, 246, 255, 255)))
+                    .child(Text::new("Stage 1 · Zero-DLL Release Precompile · Debug Hot-Reload · Live Refraction").size(12.0).color(Color::from_rgba8(148, 165, 195, 255))),
+            )
+            .child(
+                Div::new().radius(14.0).padding(Edges::xy_px(14.0, 7.0)).material(holo_cyan)
+                    .child(Text::new("CARTRIDGE SLOT · 0 DLL").size(11.0).bold().color(Color::from_rgba8(230, 250, 255, 255))),
+            );
+
+        let left_holo_card = col()
+            .radius(16.0).padding(Edges::all_px(18.0)).gap(9.0).material(holo_card)
+            .child(Text::new("demo_holo · 全息虹彩箔卡带").size(16.0).bold().color(Color::from_rgba8(242, 248, 255, 255)))
+            .child(Text::new("Div::material(...) 一行挂载自定义 HLSL 像素着色器").size(12.5).color(Color::from_rgba8(204, 220, 242, 255)))
+            .child(Text::new("自动继承圆角 SDF 抗锯齿、裁剪矩形与 64B Uniforms。").size(12.0).color(Color::from_rgba8(170, 190, 220, 255)))
+            .child(
+                row().gap(10.0).padding(Edges::xy_px(0.0, 4.0))
+                    .child(Div::new().radius(10.0).padding(Edges::xy_px(14.0, 8.0)).material(holo_cyan).child(Text::new("启用开发热重载").size(12.5).bold().color(Color::from_rgba8(236, 250, 255, 255))))
+                    .child(Div::new().radius(10.0).padding(Edges::xy_px(14.0, 8.0)).material(holo_plum).child(Text::new("外置 DXBC 注入").size(12.5).bold().color(Color::from_rgba8(252, 236, 255, 255)))),
+            );
+
+        let left_canvas = ShaderCanvas::new(|p| {
+            let (w, h) = (p.bounds_logical.width.0, p.bounds_logical.height.0);
+            p.draw_mono_label(Point::new(LogicalPx(14.0), LogicalPx(12.0)), "ShaderCanvas::material + draw_material", 11.0, Color::from_rgba8(194, 218, 248, 255));
+            p.draw_material(
+                Rect::<LogicalPx>::from_xywh(w - 118.0, 9.0, 104.0, 22.0),
+                Corners::all(LogicalPx(11.0)),
+                MaterialAttachment::new(MaterialId::DEMO_HOLO).uniform0([0.04, 0.12, 0.18, 0.95]).uniform1([1.4, 0.95, 0.65, 1.2]),
+            );
+            p.draw_mono_label(Point::new(LogicalPx(w - 106.0), LogicalPx(13.0)), "64B UNIFORMS", 10.0, Color::from_rgba8(235, 250, 255, 255));
+            for i in 0..48usize {
+                let (t0, t1) = (i as f32 / 48.0, (i + 1) as f32 / 48.0);
+                let (x0, x1) = (18.0 + t0 * (w - 36.0), 18.0 + t1 * (w - 36.0));
+                let y0 = h * 0.62 + (t0 * 14.0).sin() * 30.0 * (t0 * std::f32::consts::PI).sin();
+                let y1 = h * 0.62 + (t1 * 14.0).sin() * 30.0 * (t1 * std::f32::consts::PI).sin();
+                p.draw_gradient_line(Point::new(LogicalPx(x0), LogicalPx(y0)), Point::new(LogicalPx(x1), LogicalPx(y1)), 2.5, Color::from_rgba8(96, 232, 255, 255), Color::from_rgba8(216, 148, 255, 255));
+            }
+        })
+        .height(212.0).chrome(Color::from_rgba8(16, 22, 34, 255), Color::from_rgba8(44, 58, 86, 255), 16.0).material(holo_canvas);
+
+        let right_target_card = col()
+            .width(449.0).radius(16.0).bg(Color::from_rgba8(20, 27, 40, 255)).border(1.0, Color::from_rgba8(48, 62, 88, 255))
+            .padding(Edges::all_px(20.0)).gap(11.0)
+            .child(Text::new("实时背景折射测试区 · Live Backdrop").size(16.0).bold().color(Color::from_rgba8(238, 244, 255, 255)))
+            .child(Text::new("Overlay 浮窗挂载 demo_refract_lens（needs_live_backdrop = true），").size(12.0).color(Color::from_rgba8(168, 184, 210, 255)))
+            .child(Text::new("实时抓取本层文字与彩条，呈现光学放大与 RGB 色散折射：").size(12.0).color(Color::from_rgba8(168, 184, 210, 255)))
+            .child(
+                row().gap(8.0)
+                    .child(Div::new().height(18.0).flex_grow(1.0).radius(9.0).bg(Color::from_rgba8(56, 189, 248, 255)))
+                    .child(Div::new().height(18.0).flex_grow(1.0).radius(9.0).bg(Color::from_rgba8(168, 85, 247, 255)))
+                    .child(Div::new().height(18.0).flex_grow(1.0).radius(9.0).bg(Color::from_rgba8(244, 114, 182, 255))),
+            )
+            .child(Text::new("PRISM MATERIAL SLOT · 离线 DXBC").size(18.0).bold().color(Color::from_rgba8(120, 224, 255, 255)))
+            .child(Text::new("SV_VertexID Quad · ps_4_0 · FNV-1a ID").size(14.5).bold().color(Color::from_rgba8(248, 210, 128, 255)))
+            .child(Text::new("光学玻璃透镜悬浮于文字与色带之上，边缘真实色散").size(13.5).color(Color::from_rgba8(224, 232, 248, 255)))
+            .child(spacer())
+            .child(Text::new("↑ 悬浮圆角玻璃体即为 Overlay 层 demo_refract_lens 实时折射效果").size(11.5).color(Color::from_rgba8(136, 156, 188, 255)));
+
+        let root: Element = col()
+            .width(960.0).height(540.0)
+            .bg(Color::from_rgba8(11, 15, 24, 255)).padding(Edges::all_px(24.0)).gap(18.0)
+            .child(header)
+            .child(row().flex_grow(1.0).gap(18.0).child(col().width(445.0).gap(16.0).child(left_holo_card).child(left_canvas)).child(right_target_card))
+            .into();
+
+        let lens_overlay: Element = overlay_at(
+            Point::new(LogicalPx(558.0), LogicalPx(210.0)),
+            Div::new().width(292.0).height(152.0).radius(34.0).material(lens_mat),
+        ).into();
+
+        let out_path = std::env::var_os("PRISM_MATERIAL_DEMO_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("prism_material_slot_demo.png"));
+        render_element_with_overlays_headless_png(&root, &[lens_overlay], &mut ctx, 960, 540, ScaleFactor(1.0), true, &out_path)
+            .expect("render material_slot_demo.png");
+        let meta = std::fs::metadata(&out_path).expect("material_slot_demo.png exists");
+        assert!(meta.len() > 8_000, "PNG should contain rich visual content");
+    }
 }

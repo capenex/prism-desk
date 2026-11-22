@@ -4,10 +4,13 @@ use crate::atlas::GlyphTextureAtlas;
 use crate::batcher::{CompiledFrameBatches, ScenePrimitiveList};
 use crate::device::GpuDeviceContext;
 use crate::glass_backdrop::GlassBackdropCache;
+use crate::material_hot_reload::HotReloadReport;
+use crate::material_registry::MaterialRegistry;
+use crate::material_slot::{MaterialCartridgeSpec, MaterialId};
 use crate::text_engine::DirectWriteTextEngine;
 use crate::theme_transition::{execute_scene_with_transition, ThemeTransitionCache};
 use prism_math::ScaleFactor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
@@ -95,6 +98,7 @@ pub struct HeadlessSession {
     atlas: GlyphTextureAtlas,
     backdrop_cache: GlassBackdropCache,
     transition_cache: ThemeTransitionCache,
+    materials: MaterialRegistry,
     text_engine: DirectWriteTextEngine,
     batches: CompiledFrameBatches,
     rt_tex: ID3D11Texture2D,
@@ -115,6 +119,7 @@ impl HeadlessSession {
         let atlas = GlyphTextureAtlas::create(&gpu.device)?;
         let backdrop_cache = GlassBackdropCache::new(&gpu.device)?;
         let transition_cache = ThemeTransitionCache::new(&gpu.device)?;
+        let materials = MaterialRegistry::new(&gpu.device)?;
         let text_engine = DirectWriteTextEngine::new()?;
         let (rt_tex, rtv, staging_tex) = create_offscreen_targets(&gpu.device, width, height)?;
         Ok(Self {
@@ -122,6 +127,7 @@ impl HeadlessSession {
             atlas,
             backdrop_cache,
             transition_cache,
+            materials,
             text_engine,
             batches: CompiledFrameBatches::default(),
             rt_tex,
@@ -150,6 +156,38 @@ impl HeadlessSession {
         &mut self.text_engine
     }
 
+    #[inline]
+    pub fn materials(&self) -> &MaterialRegistry {
+        &self.materials
+    }
+
+    #[inline]
+    pub fn materials_mut(&mut self) -> &mut MaterialRegistry {
+        &mut self.materials
+    }
+
+    pub fn register_material_dxbc(
+        &mut self,
+        id: MaterialId,
+        dxbc: &[u8],
+        dev_hlsl_path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        self.materials
+            .register_dxbc(&self.gpu.device, id, dxbc, dev_hlsl_path)
+    }
+
+    pub fn register_material(&mut self, spec: MaterialCartridgeSpec) -> Result<(), String> {
+        self.materials.register_spec(&self.gpu.device, spec)
+    }
+
+    pub fn enable_material_hot_reload(&mut self, enabled: bool) {
+        self.materials.enable_hot_reload(enabled);
+    }
+
+    pub fn poll_material_hot_reload(&mut self) -> HotReloadReport {
+        self.materials.poll_hot_reload(&self.gpu.device)
+    }
+
     fn execute_scene(&mut self, scene: &ScenePrimitiveList, scale: ScaleFactor) -> Result<u32, String> {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.batches.compile(
@@ -160,6 +198,11 @@ impl HeadlessSession {
             &mut self.atlas,
             &mut self.text_engine,
         );
+        self.batches.set_material_handle(if scene.materials.is_empty() {
+            None
+        } else {
+            Some(self.materials.draw_handle())
+        });
         let gpu_start = std::time::Instant::now();
         let draw_calls = execute_scene_with_transition(
             &mut self.gpu,

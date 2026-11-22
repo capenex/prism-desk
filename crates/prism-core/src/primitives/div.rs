@@ -4,7 +4,69 @@ use crate::context::WidgetId;
 use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle};
 use prism_math::{Color, Corners, Edges, LogicalPx};
 use prism_platform_win32::CursorIcon;
-use prism_renderer_d3d11::WidgetFxMode;
+use prism_renderer_d3d11::{MaterialId, WidgetFxMode};
+
+/// 可插拔 GPU 材质卡带挂载配置（L2 纯数据声明，零 D3D11 依赖）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaterialAttachment {
+    pub id: MaterialId,
+    pub uniforms: [[f32; 4]; 4],
+    pub needs_live_backdrop: bool,
+    pub padding_logical: f32,
+}
+
+impl MaterialAttachment {
+    #[inline]
+    pub const fn new(id: MaterialId) -> Self {
+        Self {
+            id,
+            uniforms: [[0.0; 4]; 4],
+            needs_live_backdrop: false,
+            padding_logical: 0.0,
+        }
+    }
+
+    #[inline]
+    pub const fn from_name(name: &str) -> Self {
+        Self::new(MaterialId::from_name(name))
+    }
+
+    #[inline]
+    pub const fn uniform0(mut self, v: [f32; 4]) -> Self {
+        self.uniforms[0] = v;
+        self
+    }
+
+    #[inline]
+    pub const fn uniform1(mut self, v: [f32; 4]) -> Self {
+        self.uniforms[1] = v;
+        self
+    }
+
+    #[inline]
+    pub const fn uniform2(mut self, v: [f32; 4]) -> Self {
+        self.uniforms[2] = v;
+        self
+    }
+
+    #[inline]
+    pub const fn uniform3(mut self, v: [f32; 4]) -> Self {
+        self.uniforms[3] = v;
+        self
+    }
+
+    #[inline]
+    pub const fn live_backdrop(mut self, enabled: bool) -> Self {
+        self.needs_live_backdrop = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn padding(mut self, logical_px: f32) -> Self {
+        self.padding_logical = logical_px;
+        self
+    }
+}
 
 #[derive(Clone)]
 pub struct Div {
@@ -32,6 +94,8 @@ pub struct Div {
     pub ferrofluid_stage: bool,
     /// 组件级纯 GPU 特效模式（磁流体 / 极光绕边光束 / 宣纸纤维墨晕 / 朱砂石印）
     pub widget_fx: WidgetFxMode,
+    /// 可插拔自定义材质卡带槽挂载（为空时 0 额外 DrawCall）
+    pub material: Option<MaterialAttachment>,
     /// 零重排合成不透明度（`0.0..=1.0`，级联作用于本节点与整棵子树全部原语）
     pub opacity: f32,
     /// 零重排视觉平移偏移（逻辑像素 `(dx, dy)`，不影响 Taffy 布局与排版缓存）
@@ -75,6 +139,7 @@ impl Div {
             liquid_metaball_stage: false,
             ferrofluid_stage: false,
             widget_fx: WidgetFxMode::None,
+            material: None,
             opacity: 1.0,
             visual_offset: (0.0, 0.0),
             visual_scale: 1.0,
@@ -244,6 +309,11 @@ impl Div {
 
     pub fn widget_fx(mut self, mode: WidgetFxMode) -> Self {
         self.widget_fx = mode;
+        self
+    }
+
+    pub fn material(mut self, attachment: MaterialAttachment) -> Self {
+        self.material = Some(attachment);
         self
     }
 

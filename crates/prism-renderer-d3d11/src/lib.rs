@@ -7,6 +7,9 @@ mod device_helpers;
 pub mod fluid_sim;
 pub mod glass_backdrop;
 pub mod headless;
+pub mod material_hot_reload;
+pub mod material_registry;
+pub mod material_slot;
 pub mod solar_wind;
 pub mod stage1_contract;
 pub mod svg_raster;
@@ -31,6 +34,8 @@ mod ink_ferro_tests;
 mod v07_fx_tests;
 #[cfg(test)]
 mod widget_fx_tests;
+#[cfg(test)]
+mod material_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use batcher::{
@@ -47,6 +52,9 @@ pub use headless::{
     render_headless_png, render_headless_rgba8, render_headless_transition_rgba8,
     save_headless_png, HeadlessSession,
 };
+pub use material_hot_reload::HotReloadReport;
+pub use material_registry::MaterialRegistry;
+pub use material_slot::{MaterialCartridgeSpec, MaterialId, MaterialPrimitive};
 pub use stage1_contract::{
     compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage,
     GlyphCacheKey, ImageFit, PositionedGlyph, SvgRasterSpec,
@@ -90,6 +98,7 @@ pub struct D3d11Renderer {
     atlas: GlyphTextureAtlas,
     backdrop_cache: GlassBackdropCache,
     transition_cache: ThemeTransitionCache,
+    materials: MaterialRegistry,
     text_engine: DirectWriteTextEngine,
     batches: CompiledFrameBatches,
     frame_counter: u64,
@@ -110,6 +119,7 @@ impl D3d11Renderer {
         let atlas = GlyphTextureAtlas::create(&gpu.device)?;
         let backdrop_cache = GlassBackdropCache::new(&gpu.device)?;
         let transition_cache = ThemeTransitionCache::new(&gpu.device)?;
+        let materials = MaterialRegistry::new(&gpu.device)?;
         let text_engine = DirectWriteTextEngine::new()?;
 
         Ok(Self {
@@ -119,6 +129,7 @@ impl D3d11Renderer {
             atlas,
             backdrop_cache,
             transition_cache,
+            materials,
             text_engine,
             batches: CompiledFrameBatches::default(),
             frame_counter: 0,
@@ -130,8 +141,26 @@ impl D3d11Renderer {
         })
     }
 
-    pub fn text_engine_mut(&mut self) -> &mut DirectWriteTextEngine {
-        &mut self.text_engine
+    pub fn text_engine_mut(&mut self) -> &mut DirectWriteTextEngine { &mut self.text_engine }
+    pub fn materials(&self) -> &MaterialRegistry { &self.materials }
+    pub fn materials_mut(&mut self) -> &mut MaterialRegistry { &mut self.materials }
+
+    pub fn register_material_dxbc(
+        &mut self,
+        id: MaterialId,
+        dxbc: &[u8],
+        dev_hlsl_path: Option<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        self.materials.register_dxbc(&self.gpu.device, id, dxbc, dev_hlsl_path)
+    }
+
+    pub fn enable_material_hot_reload(&mut self, enabled: bool) {
+        self.materials.enable_hot_reload(enabled);
+    }
+
+    fn compile_frame_batches(&mut self, scene: &ScenePrimitiveList, scale: ScaleFactor) {
+        self.batches.compile(scene, scale, self.frame_counter, &self.gpu, &mut self.atlas, &mut self.text_engine);
+        self.batches.set_material_handle(if scene.materials.is_empty() { None } else { Some(self.materials.draw_handle()) });
     }
 
     pub fn resize(&mut self, physical_size: Size<PhysicalPx>) -> Result<(), String> {
@@ -202,14 +231,8 @@ impl D3d11Renderer {
         }
 
         self.frame_counter = self.frame_counter.wrapping_add(1);
-        self.batches.compile(
-            scene,
-            scale,
-            self.frame_counter,
-            &self.gpu,
-            &mut self.atlas,
-            &mut self.text_engine,
-        );
+        self.materials.poll_hot_reload_throttled(&self.gpu.device);
+        self.compile_frame_batches(scene, scale);
 
         let rtv = match self.swapchain.rtv.clone() {
             Some(v) => v,
@@ -240,26 +263,12 @@ impl D3d11Renderer {
         if hr.is_err() && is_device_lost_hresult(hr) {
             // 遭遇显卡休眠唤醒 / 驱动重启 DEVICE_REMOVED：100ms 内自愈重建并立即补绘当前帧！
             self.recover_from_device_loss(w, h)?;
-            self.batches.compile(
-                scene,
-                scale,
-                self.frame_counter,
-                &self.gpu,
-                &mut self.atlas,
-                &mut self.text_engine,
-            );
+            self.compile_frame_batches(scene, scale);
             if let Some(new_rtv) = self.swapchain.rtv.clone() {
                 let retry_start = std::time::Instant::now();
                 let retry_dc = theme_transition::execute_scene_with_transition(
-                    &mut self.gpu,
-                    &new_rtv,
-                    &self.atlas,
-                    &mut self.backdrop_cache,
-                    &mut self.transition_cache,
-                    scene,
-                    &self.batches,
-                    w,
-                    h,
+                    &mut self.gpu, &new_rtv, &self.atlas, &mut self.backdrop_cache,
+                    &mut self.transition_cache, scene, &self.batches, w, h,
                 )?;
                 let _ = self.swapchain.present(vsync);
                 self.last_gpu_submit_ms = retry_start.elapsed().as_secs_f32() * 1000.0;
@@ -311,6 +320,7 @@ impl D3d11Renderer {
         let new_atlas = GlyphTextureAtlas::create(&new_gpu.device)?;
         let new_backdrop_cache = GlassBackdropCache::new(&new_gpu.device)?;
         let new_transition_cache = ThemeTransitionCache::new(&new_gpu.device)?;
+        self.materials.rebuild_for_device(&new_gpu.device)?;
         self.gpu = new_gpu;
         self.swapchain = new_swapchain;
         self.atlas = new_atlas;
@@ -479,50 +489,33 @@ pub(crate) fn execute_passes_on_rtv(
     let metaball_cb = backdrop_cache.fluid_sim.metaball_cb().clone();
 
     unsafe {
-        let ctx = &gpu.context;
-        ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-        ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
-        ctx.RSSetState(&gpu.rasterizer_state);
-        ctx.RSSetViewports(Some(&[vp]));
-        ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-        ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-        ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
-
+        bind_common_pass_state(gpu, rtv, &vp, &metaball_cb);
         // Pass 1: Base SDF & Frosted/Liquid Glass Primitives (1 DrawCall)
         if batches.base_sdf_count > 0 {
             bind_sdf_pipeline(gpu, blurred_srv, sharp_srv, &fluid_srv);
-            ctx.DrawInstanced(4, batches.base_sdf_count as u32, 0, 0);
+            gpu.context.DrawInstanced(4, batches.base_sdf_count as u32, 0, 0);
             draw_calls += 1;
         }
     }
 
+    // Pass 1.2 (Optional): Base Material Cartridges (0 DC when empty)
+    let (base_mat_dc, base_mat_live) = material_registry::draw_material_layer(
+        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), &batches.base_materials,
+        scene.backdrop.is_some(), &fluid_srv, &vp, width, height,
+    )?;
+    draw_calls += base_mat_dc;
+
     // Pass 1.5 (Optional): 15,000 GPU Solar Wind Particles + Card SDF Bow-Shock Sparks (0 DC when disabled)
     draw_calls += backdrop_cache.solar_wind.step_and_draw(
-        gpu,
-        rtv,
-        scene,
-        scene.backdrop.as_ref(),
-        width,
-        height,
-        dpi_scale,
+        gpu, rtv, scene, scene.backdrop.as_ref(), width, height, dpi_scale,
     )?;
 
     unsafe {
-        let ctx = &gpu.context;
-        ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-        ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
-        ctx.RSSetState(&gpu.rasterizer_state);
-        ctx.RSSetViewports(Some(&[vp]));
-        ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-        ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-        ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
-
+        bind_common_pass_state(gpu, rtv, &vp, &metaball_cb);
         // Pass 2: Base DirectWrite Glyphs & Atlas Icons (1 DrawCall)
         if batches.base_glyph_count > 0 {
             bind_glyph_pipeline(gpu, atlas);
-            ctx.DrawInstanced(4, batches.base_glyph_count as u32, 0, 0);
+            gpu.context.DrawInstanced(4, batches.base_glyph_count as u32, 0, 0);
             draw_calls += 1;
         }
 
@@ -530,29 +523,18 @@ pub(crate) fn execute_passes_on_rtv(
         if batches.overlay_sdf_count > 0 {
             let live_capture_srv = if batches.overlay_has_liquid_glass {
                 let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
-                ctx.PSSetShaderResources(0, Some(&null_srvs));
-                ctx.OMSetRenderTargets(None, None);
+                gpu.context.PSSetShaderResources(0, Some(&null_srvs));
+                gpu.context.OMSetRenderTargets(None, None);
                 backdrop_cache.capture_live_scene_from_rtv(gpu, rtv, width, height)?
             } else {
-                backdrop_cache.release_live_scene_capture();
                 None
             };
 
             let (overlay_blurred, overlay_sharp) = if let Some(ref cap_srv) = live_capture_srv {
                 globals.fluid_params[2] = 1.0;
                 gpu.upload_globals(&globals)?;
-                ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-                ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
-                ctx.RSSetState(&gpu.rasterizer_state);
-                ctx.RSSetViewports(Some(&[vp]));
-                ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-                ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-                ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
-                ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
-                (
-                    backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()),
-                    cap_srv,
-                )
+                bind_common_pass_state(gpu, rtv, &vp, &metaball_cb);
+                (backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()), cap_srv)
             } else {
                 (
                     backdrop_cache.blurred_srv_or_dummy(scene.backdrop.is_some()),
@@ -561,26 +543,31 @@ pub(crate) fn execute_passes_on_rtv(
             };
 
             bind_sdf_pipeline(gpu, overlay_blurred, overlay_sharp, &fluid_srv);
-            ctx.DrawInstanced(
-                4,
-                batches.overlay_sdf_count as u32,
-                0,
-                batches.base_sdf_count as u32,
-            );
+            gpu.context.DrawInstanced(4, batches.overlay_sdf_count as u32, 0, batches.base_sdf_count as u32);
             draw_calls += 1;
-        } else if backdrop_cache.has_live_scene_capture() {
-            backdrop_cache.release_live_scene_capture();
         }
+    }
 
+    // Pass 3.2 (Optional): Overlay Material Cartridges (supports live-backdrop capture over Base UI!)
+    let (overlay_mat_dc, overlay_mat_live) = material_registry::draw_material_layer(
+        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), &batches.overlay_materials,
+        scene.backdrop.is_some(), &fluid_srv, &vp, width, height,
+    )?;
+    draw_calls += overlay_mat_dc;
+
+    if !batches.overlay_has_liquid_glass && !base_mat_live && !overlay_mat_live && backdrop_cache.has_live_scene_capture() {
+        backdrop_cache.release_live_scene_capture();
+    }
+
+    unsafe {
+        let ctx = &gpu.context;
+        if overlay_mat_dc > 0 {
+            bind_common_pass_state(gpu, rtv, &vp, &metaball_cb);
+        }
         // Pass 4: Optional Overlay / F12 Inspector Text (0 DrawCalls when closed)
         if batches.overlay_glyph_count > 0 {
             bind_glyph_pipeline(gpu, atlas);
-            ctx.DrawInstanced(
-                4,
-                batches.overlay_glyph_count as u32,
-                0,
-                batches.base_glyph_count as u32,
-            );
+            ctx.DrawInstanced(4, batches.overlay_glyph_count as u32, 0, batches.base_glyph_count as u32);
             draw_calls += 1;
         }
 
@@ -591,6 +578,23 @@ pub(crate) fn execute_passes_on_rtv(
     }
 
     Ok(draw_calls)
+}
+
+unsafe fn bind_common_pass_state(
+    gpu: &GpuDeviceContext,
+    rtv: &ID3D11RenderTargetView,
+    vp: &D3D11_VIEWPORT,
+    metaball_cb: &windows::Win32::Graphics::Direct3D11::ID3D11Buffer,
+) {
+    let ctx = &gpu.context;
+    ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+    ctx.OMSetBlendState(&gpu.blend_premul, None, 0xFFFF_FFFF);
+    ctx.RSSetState(&gpu.rasterizer_state);
+    ctx.RSSetViewports(Some(&[*vp]));
+    ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx.VSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+    ctx.PSSetConstantBuffers(0, Some(&[Some(gpu.globals_cb.clone())]));
+    ctx.PSSetConstantBuffers(2, Some(&[Some(metaball_cb.clone())]));
 }
 
 unsafe fn bind_sdf_pipeline(
@@ -607,14 +611,7 @@ unsafe fn bind_sdf_pipeline(
     ctx.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), Some(strides.as_ptr()), Some(offsets.as_ptr()));
     ctx.VSSetShader(&gpu.sdf_vs, None);
     ctx.PSSetShader(&gpu.sdf_ps, None);
-    ctx.PSSetShaderResources(
-        0,
-        Some(&[
-            Some(blurred_srv.clone()),
-            Some(sharp_srv.clone()),
-            Some(fluid_srv.clone()),
-        ]),
-    );
+    ctx.PSSetShaderResources(0, Some(&[Some(blurred_srv.clone()), Some(sharp_srv.clone()), Some(fluid_srv.clone())]));
     ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
 }
 

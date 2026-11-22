@@ -13,8 +13,8 @@ use crate::primitives::{CanvasPainter, ImageSvg, ShaderCanvas, Text};
 use prism_math::{Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor};
 use prism_platform_win32::CursorIcon;
 use prism_renderer_d3d11::{
-    DirectWriteTextEngine, PaintLayer, RichTextRunPrimitive, ScenePrimitiveList, SdfRectPrimitive,
-    TextRunPrimitive,
+    DirectWriteTextEngine, MaterialPrimitive, PaintLayer, RichTextRunPrimitive, ScenePrimitiveList,
+    SdfRectPrimitive, TextRunPrimitive,
 };
 
 impl LayoutPipeline {
@@ -193,6 +193,25 @@ impl LayoutPipeline {
                 border_width: border_w,
                 immune_to_punch_hole: self.current_layer == PaintLayer::Overlay,
                 ..Default::default()
+            });
+        }
+        if let Some(mat) = sc.material {
+            let radii =
+                Corners::all(comp.scale_length(sc.radius)).to_physical_clamped(scale, phys_rect);
+            let pad_phys = comp
+                .scale_length(LogicalPx(mat.padding_logical.max(0.0)))
+                .to_physical(scale)
+                .0;
+            scene.materials.push(MaterialPrimitive {
+                layer: self.current_layer,
+                rect: phys_rect.to_ltrb_array(),
+                clip: clip_phys.to_ltrb_array(),
+                radii: radii.to_array(),
+                material_id: mat.id,
+                uniforms: mat.uniforms,
+                opacity: comp.opacity.clamp(0.0, 1.0),
+                needs_live_backdrop: mat.needs_live_backdrop,
+                padding_px: pad_phys,
             });
         }
         let mut painter = CanvasPainter::new_on_layer_with_opacity(

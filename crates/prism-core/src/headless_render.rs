@@ -10,9 +10,9 @@ use crate::{AppCommandSink, EngineFrameMetrics, PrismApplication};
 use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::PlatformEvent;
 use prism_renderer_d3d11::{
-    save_headless_png, ClickPulseSpec, FluidFieldInput, HeadlessSession, MetaballFieldSpec,
-    PaintLayer, RendererBackend, RendererTelemetry, SceneBackdrop, ScenePrimitiveList,
-    SdfRectPrimitive,
+    save_headless_png, ClickPulseSpec, FluidFieldInput, HeadlessSession, HotReloadReport,
+    MaterialId, MetaballFieldSpec, PaintLayer, RendererBackend, RendererTelemetry, SceneBackdrop,
+    ScenePrimitiveList, SdfRectPrimitive,
 };
 
 /// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
@@ -243,6 +243,23 @@ impl HeadlessAppDriver {
 
     pub fn set_draw_cursor_overlay(&mut self, enabled: bool) {
         self.draw_cursor_overlay = enabled;
+    }
+
+    pub fn register_material_dxbc(
+        &mut self,
+        id: MaterialId,
+        dxbc: &[u8],
+        dev_hlsl_path: Option<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        self.session.register_material_dxbc(id, dxbc, dev_hlsl_path)
+    }
+
+    pub fn enable_material_hot_reload(&mut self, enabled: bool) {
+        self.session.enable_material_hot_reload(enabled);
+    }
+
+    pub fn poll_material_hot_reload(&mut self) -> HotReloadReport {
+        self.session.poll_material_hot_reload()
     }
 
     pub fn hit_targets(&self) -> &[HitTarget] {

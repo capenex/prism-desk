@@ -15,8 +15,8 @@ use crate::primitives::{Div, Element};
 use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::HitTestRegions;
 use prism_renderer_d3d11::{
-    DirectWriteTextEngine, FontRole, PaintLayer, PunchOutHole, RichTextSpan, ScenePrimitiveList,
-    SdfRectPrimitive,
+    DirectWriteTextEngine, FontRole, MaterialPrimitive, PaintLayer, PunchOutHole, RichTextSpan,
+    ScenePrimitiveList, SdfRectPrimitive,
 };
 use style::measure_leaf;
 use taffy::prelude::*;
@@ -409,17 +409,25 @@ impl LayoutPipeline {
             || div.ferrofluid_stage
             || widget_fx.is_active();
 
-        if is_overlay && (has_fill || has_glass || is_interactive) {
+        if is_overlay && (has_fill || has_glass || div.material.is_some() || is_interactive) {
             artifacts.hit_regions.passthrough_rects.retain(|r| {
                 let ix = r.intersect(visual_rect);
                 ix.width.0 <= 0.5 || ix.height.0 <= 0.5
             });
         }
 
+        let radii_phys = if has_fill || has_border || has_shadow || has_glass || div.material.is_some() {
+            Some(
+                div_comp
+                    .scale_corners(div.corners)
+                    .to_physical_clamped(scale, phys_rect),
+            )
+        } else {
+            None
+        };
+
         if has_fill || has_border || has_shadow || has_glass {
-            let radii_phys = div_comp
-                .scale_corners(div.corners)
-                .to_physical_clamped(scale, phys_rect);
+            let radii_phys = radii_phys.unwrap_or_default();
             let border_w_phys =
                 PhysicalPx::snap_stroke_width(div_comp.scale_length(div.border_width), scale);
             scene.sdf_rects.push(SdfRectPrimitive {
@@ -444,6 +452,25 @@ impl LayoutPipeline {
                 liquid_metaball_stage: div.liquid_metaball_stage,
                 ferrofluid_stage: div.ferrofluid_stage,
                 widget_fx,
+            });
+        }
+
+        if let Some(mat) = div.material {
+            let radii_phys = radii_phys.unwrap_or_default();
+            let pad_phys = div_comp
+                .scale_length(LogicalPx(mat.padding_logical.max(0.0)))
+                .to_physical(scale)
+                .0;
+            scene.materials.push(MaterialPrimitive {
+                layer: self.current_layer,
+                rect: phys_rect.to_ltrb_array(),
+                clip: clip_phys.to_ltrb_array(),
+                radii: radii_phys.to_array(),
+                material_id: mat.id,
+                uniforms: mat.uniforms,
+                opacity: div_comp.opacity.clamp(0.0, 1.0),
+                needs_live_backdrop: mat.needs_live_backdrop,
+                padding_px: pad_phys,
             });
         }
 

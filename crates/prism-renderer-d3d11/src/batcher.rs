@@ -4,6 +4,8 @@ use crate::atlas::GlyphTextureAtlas;
 use crate::device::{GlyphInstanceGpu, GpuDeviceContext, SdfInstanceGpu};
 use crate::fluid_sim::{FluidFieldInput, MetaballFieldSpec};
 use crate::glass_backdrop::SceneBackdrop;
+use crate::material_registry::MaterialDrawHandle;
+use crate::material_slot::MaterialPrimitive;
 use crate::theme_transition::ThemeTransitionSpec;
 use crate::stage1_contract::{
     compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, ImageFit,
@@ -216,6 +218,8 @@ pub struct ScenePrimitiveList {
     pub texts: Vec<TextRunPrimitive>,
     pub rich_texts: Vec<RichTextRunPrimitive>,
     pub bitmaps: Vec<RasterBitmapPrimitive>,
+    /// 可插拔自定义材质卡带图元（为空时 0 额外 DrawCall）
+    pub materials: Vec<MaterialPrimitive>,
 }
 
 impl ScenePrimitiveList {
@@ -235,6 +239,7 @@ impl ScenePrimitiveList {
         self.texts.clear();
         self.rich_texts.clear();
         self.bitmaps.clear();
+        self.materials.clear();
     }
 }
 
@@ -248,6 +253,9 @@ pub struct CompiledFrameBatches {
     pub base_glyph_count: usize,
     pub overlay_glyph_count: usize,
     pub all_glyphs: Vec<GlyphInstanceGpu>,
+    pub base_materials: Vec<MaterialPrimitive>,
+    pub overlay_materials: Vec<MaterialPrimitive>,
+    pub(crate) material_handle: Option<MaterialDrawHandle>,
     pub last_text_shape_ms: f32,
     pub dpi_scale: f32,
 
@@ -256,6 +264,11 @@ pub struct CompiledFrameBatches {
 }
 
 impl CompiledFrameBatches {
+    #[inline]
+    pub(crate) fn set_material_handle(&mut self, handle: Option<MaterialDrawHandle>) {
+        self.material_handle = handle;
+    }
+
     pub fn compile(
         &mut self,
         scene: &ScenePrimitiveList,
@@ -267,7 +280,16 @@ impl CompiledFrameBatches {
     ) {
         self.all_sdf.clear();
         self.all_glyphs.clear();
+        self.base_materials.clear();
+        self.overlay_materials.clear();
         self.dpi_scale = scale.0.clamp(0.5, 6.0);
+
+        for m in &scene.materials {
+            match m.layer {
+                PaintLayer::Base => self.base_materials.push(*m),
+                PaintLayer::Overlay => self.overlay_materials.push(*m),
+            }
+        }
 
         let grain_strength = scene
             .backdrop
