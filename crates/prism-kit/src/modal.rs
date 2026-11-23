@@ -5,6 +5,7 @@
 //! - `ModalMotion`：由弹簧进度 `open_t∈[0,1+]` 派生缩放与遮罩透明度（`MODAL_SPRING` 接入）；
 //! - `modal_view`：输出覆盖全视口的遮罩层，卡片居中；遮罩可点击回报 `backdrop_tag`。
 
+use crate::theme::DesignTheme;
 use prism_core::{BoxStyle, Div, Element, Text, ThemePalette, WidgetId};
 use prism_math::{LogicalPx, Point, Rect, Size, SpringConfig};
 
@@ -185,6 +186,54 @@ pub fn modal_view(
             d.on_click(backdrop_id, backdrop_tag)
         })
         .child(modal_card(pal, spec, motion, body, footer))
+}
+
+/// 统一 `&DesignTheme` 版本的全视口模态对话框（严格不透明 `popover_bg`，`liquid_lens = 0.0` 防穿透）
+pub fn modal_view_themed(
+    theme: &DesignTheme,
+    spec: &ModalSpec,
+    motion: ModalMotion,
+    backdrop_id: WidgetId,
+    backdrop_tag: u32,
+    body: Element,
+    footer: Option<Element>,
+) -> Div {
+    let s = &theme.semantic;
+    let a = motion.content_alpha;
+    let card = Div::col()
+        .bg(s.popover_bg.with_alpha(s.popover_bg.a * a))
+        .border(1.0, s.popover_border)
+        .radius(theme.metrics.radius_lg)
+        .shadow(22.0, 10.0, s.popover_shadow)
+        .padding_all(20.0 * motion.scale)
+        .gap(14.0)
+        .width(spec.width * motion.scale)
+        .min_height(spec.min_height * motion.scale)
+        .immune_to_punch_hole(true)
+        .child(
+            Text::new(spec.title.as_str())
+                .size(15.0)
+                .semibold()
+                .color(s.text_primary.with_alpha(a)),
+        )
+        .child(Div::col().flex_grow(1.0).child(body))
+        .child_opt(footer.map(|f| {
+            prism_core::row()
+                .justify(prism_core::Justify::End)
+                .gap(8.0)
+                .child(f)
+        }));
+    let scrim = s.popover_shadow.with_alpha(motion.backdrop_alpha);
+    Div::col()
+        .width_full()
+        .height_full()
+        .center()
+        .padding_all(spec.viewport_margin)
+        .bg(scrim)
+        .when(spec.dismiss_on_backdrop, |d| {
+            d.on_click(backdrop_id, backdrop_tag)
+        })
+        .child(card)
 }
 
 #[cfg(test)]

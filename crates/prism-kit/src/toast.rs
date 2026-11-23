@@ -4,6 +4,7 @@
 //! - `ToastKind`：Info / Success / Warn / Error 语义色严格取自 `ThemePalette`；
 //! - `toast_stack_view`：右上角或底部居中堆叠的全视口叠加层，单条可点击关闭。
 
+use crate::theme::DesignTheme;
 use prism_core::{Align, BoxStyle, Div, Justify, Text, ThemePalette, WidgetId};
 use prism_math::Color;
 use std::collections::VecDeque;
@@ -141,6 +142,7 @@ impl ToastQueue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastAnchor {
     TopRight,
+    BottomRight,
     BottomCenter,
 }
 
@@ -183,6 +185,7 @@ pub fn toast_stack_view(
 ) -> Div {
     let (justify, align) = match anchor {
         ToastAnchor::TopRight => (Justify::Start, Align::End),
+        ToastAnchor::BottomRight => (Justify::End, Align::End),
         ToastAnchor::BottomCenter => (Justify::End, Align::Center),
     };
     Div::col()
@@ -197,6 +200,56 @@ pub fn toast_stack_view(
                 .visible()
                 .map(|t| toast_card(pal, base, dismiss_tag, t)),
         )
+}
+
+/// 统一 `&DesignTheme` 版本的全视口轻提示叠加层（严格不透明 `popover_bg`，`liquid_lens = 0.0` 防穿透）
+pub fn toast_stack_view_themed(
+    theme: &DesignTheme,
+    queue: &ToastQueue,
+    anchor: ToastAnchor,
+    base: WidgetId,
+    dismiss_tag: u32,
+) -> Div {
+    let s = &theme.semantic;
+    let (justify, align) = match anchor {
+        ToastAnchor::TopRight => (Justify::Start, Align::End),
+        ToastAnchor::BottomRight => (Justify::End, Align::End),
+        ToastAnchor::BottomCenter => (Justify::End, Align::Center),
+    };
+    Div::col()
+        .width_full()
+        .height_full()
+        .padding_all(16.0)
+        .gap(8.0)
+        .justify(justify)
+        .align(align)
+        .children(queue.visible().map(|t| {
+            let accent = match t.kind {
+                ToastKind::Info => s.accent,
+                ToastKind::Success => s.status_success,
+                ToastKind::Warn => theme.kit_palette.status_warning,
+                ToastKind::Error => s.status_danger,
+            };
+            prism_core::row()
+                .bg(s.popover_bg)
+                .border(1.0, s.popover_border)
+                .radius(theme.metrics.radius_md)
+                .shadow(16.0, 6.0, s.popover_shadow)
+                .padding_xy(12.0, 9.0)
+                .gap(10.0)
+                .align(Align::Center)
+                .width(308.0)
+                .min_height(40.0)
+                .immune_to_punch_hole(true)
+                .on_click(toast_widget_id(base, t.id), dismiss_tag)
+                .child(Div::new().width(3.0).height(18.0).radius(2.0).bg(accent))
+                .child(
+                    Text::new(t.message.as_str())
+                        .size(12.5)
+                        .color(s.text_primary)
+                        .wrap(),
+                )
+        }))
 }
 
 #[cfg(test)]

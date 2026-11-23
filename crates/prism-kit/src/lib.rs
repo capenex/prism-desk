@@ -6,6 +6,7 @@ pub mod aurora_widgets;
 pub mod bento;
 pub mod charts;
 pub mod context_menu;
+pub mod data_table;
 pub mod ferro_widgets;
 pub mod ferrofluid;
 pub mod icons;
@@ -15,12 +16,17 @@ pub mod modal;
 pub mod motion;
 pub mod motion_states;
 pub mod recipes;
+pub mod select;
 pub mod syntax;
 pub mod text_edit;
 pub mod theme;
 pub mod toast;
 pub mod tooltip;
+pub mod tree_view;
 pub mod xuan_paper;
+
+#[cfg(test)]
+mod b2_showcase_tests;
 
 pub use aurora::{
     aurora_card, aurora_icon_circle, aurora_mood_switcher, aurora_pill_button,
@@ -40,6 +46,10 @@ pub use charts::{
     bar_chart, line_chart, ring_gauge, BarChartProps, BarDatum, LineChartProps, RingGaugeProps,
 };
 pub use context_menu::{MenuEntry, MenuNav};
+pub use data_table::{
+    data_table, ColumnAlign, ColumnWidth, SortOrder, TableCell, TableColumn, TableSort,
+    TableState, TABLE_HEADER_HEIGHT, TABLE_ROW_HEIGHT,
+};
 pub use ferro_widgets::{
     ferro_liquid_button, ferro_liquid_slider, ferro_liquid_switch, ferro_liquid_tabs,
 };
@@ -51,7 +61,7 @@ pub use xuan_paper::{
     xuan_backdrop, xuan_card, xuan_ink_button, xuan_seal_button, InkColor, InkDrop, XuanBrushState,
 };
 pub use inline_md::{inline_markdown_text, parse_inline_markdown, InlineMdStyle};
-pub use modal::{DismissReason, ModalInput, ModalMotion, ModalSpec};
+pub use modal::{modal_view_themed, DismissReason, ModalInput, ModalMotion, ModalSpec};
 pub use motion::{
     ClickPulseState, SpringValue, TabSlideState, ThemeEngine, ThemeRippleState,
     CLICK_PULSE_DURATION_SECS, RIPPLE_DURATION_SECS,
@@ -61,6 +71,11 @@ pub use recipes::{
     liquid_glass_droplet, liquid_glass_icon_button, liquid_glass_pill_bar, splitter_handle,
     LiquidGlassMotion, LiquidGlassPillItem, LiquidGlassPreviewState, LiquidGlassSize,
     LiquidGlassVariant, SplitterAxis, SplitterState, LIQUID_JELLY_SPRING,
+};
+pub use select::{
+    dropdown_item_id, dropdown_overlay, dropdown_trigger, place_dropdown, DropdownOption,
+    DropdownState, DropdownTriggerConfig, DROPDOWN_DESC_ROW_HEIGHT, DROPDOWN_MAX_VISIBLE_ROWS,
+    DROPDOWN_ROW_HEIGHT,
 };
 pub use syntax::{
     highlight_code_block, highlight_code_block_by_hint, highlight_code_line,
@@ -78,8 +93,12 @@ pub use theme::{
     MIN_BLUR_RADIUS_PX, PANEL_OPACITY_RANGE, PRESET_OPTICAL_WP_H, PRESET_OPTICAL_WP_W,
     SATURATION_RANGE, TEXT_CONTRAST_RANGE,
 };
-pub use toast::{Toast, ToastAnchor, ToastKind, ToastQueue};
-pub use tooltip::{Placement, TooltipStyle};
+pub use toast::{toast_stack_view_themed, Toast, ToastAnchor, ToastKind, ToastQueue};
+pub use tooltip::{tooltip_view_themed, Placement, TooltipStyle};
+pub use tree_view::{
+    tree_view, FlatTreeRow, TreeNode, TreeNodeId, TreeNodeKind, TreeViewState, TREE_INDENT_PX,
+    TREE_ROW_HEIGHT,
+};
 
 use prism_core::{
     Align, Div, Element, ImageSvg, Justify, Text, ThemeId, ThemePalette, UiContext, VectorIcon,

@@ -5,6 +5,7 @@
 //!   最终沿交叉轴钳制到视口安全边距内；
 //! - `tooltip_view`：输出视口级叠加层 Div，宿主作为独立叠加根节点渲染。
 
+use crate::theme::DesignTheme;
 use prism_core::{overlay_at, BoxStyle, Div, Text, ThemePalette};
 use prism_math::{LogicalPx, Point, Rect, Size};
 
@@ -192,6 +193,35 @@ pub fn tooltip_view(
     let size = estimate_bubble_size(text, style);
     let (p, origin) = place_tooltip(anchor, size, viewport, preferred, style);
     (p, overlay_at(origin, tooltip_bubble(pal, text, style)))
+}
+
+/// 统一 `&DesignTheme` 版本的悬浮提示气泡叠加层（严格不透明 `popover_bg`，`liquid_lens = 0.0` 防穿透）
+pub fn tooltip_view_themed(
+    theme: &DesignTheme,
+    text: &str,
+    anchor: Rect<LogicalPx>,
+    viewport: Size<LogicalPx>,
+    preferred: Placement,
+    style: &TooltipStyle,
+) -> (Placement, Div) {
+    let s = &theme.semantic;
+    let size = estimate_bubble_size(text, style);
+    let (p, origin) = place_tooltip(anchor, size, viewport, preferred, style);
+    let bubble = Div::col()
+        .bg(s.popover_bg)
+        .border(1.0, s.popover_border)
+        .radius(theme.metrics.radius_sm)
+        .shadow(14.0, 6.0, s.popover_shadow)
+        .padding_xy(style.padding_x, style.padding_y)
+        .width(size.width.0)
+        .immune_to_punch_hole(true)
+        .child(
+            Text::new(text)
+                .size(style.font_size)
+                .color(s.text_primary)
+                .wrap(),
+        );
+    (p, overlay_at(origin, bubble))
 }
 
 #[cfg(test)]
