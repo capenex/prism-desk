@@ -59,6 +59,17 @@ pub enum KeyCode {
     Other(u16),
 }
 
+impl KeyCode {
+    /// Win32 空格虚拟键码（`VK_SPACE = 0x20`）
+    pub const VK_SPACE: u16 = 0x20;
+
+    /// 判断是否为空格键（无需扩展 `KeyCode` 变体，保持全工作区详尽 `match` 零破坏）
+    #[inline]
+    pub const fn is_space(self) -> bool {
+        matches!(self, Self::Other(Self::VK_SPACE))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum PlatformEvent {
     Created {
@@ -144,6 +155,7 @@ pub enum WindowCommand {
     Close,
     SetDarkTitlebarHint(bool),
     SetWin10CornerFallbackSimulation(bool),
+    CancelIme,
 }
 
 /// 由上层声明式布局每帧同步给平台 Hit-Test 层的热区几何配置（逻辑像素）

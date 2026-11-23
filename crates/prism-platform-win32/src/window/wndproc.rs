@@ -1,7 +1,7 @@
 //! 零重入 Win32 窗口过程（`prism_wnd_proc`）、线程局部共享状态与输入/坐标翻译。
 //! 单向依赖 `dpi`、`theme`、`ime` 三个叶模块，严禁持有 `WIN_STATE` 借用期间调用可能同步触发重入的 Win32 API。
 
-use super::{dpi, ime, theme::{self, SystemThemeInfo}};
+use super::{dpi, drop_files, ime, theme::{self, SystemThemeInfo}};
 use crate::event::{
     CursorIcon, FrameSchedule, HitTestRegions, KeyCode, MouseButton, PlatformEvent,
 };
@@ -425,6 +425,12 @@ unsafe fn prism_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     screen_physical: ti.screen_physical,
                     screen_logical: ti.screen_logical,
                 });
+            }
+            LRESULT(0)
+        }
+        WM_DROPFILES => {
+            if let Some(ev) = drop_files::handle_wm_dropfiles(hwnd, wparam) {
+                enqueue_platform_event(PlatformEvent::DropFiles(ev));
             }
             LRESULT(0)
         }

@@ -317,6 +317,10 @@ pub struct UiContext {
     pub virtual_lists: HashMap<WidgetId, VirtualListState>,
 
     pub focused_widget: Option<WidgetId>,
+    /// 当前焦点是否由键盘导航（`Tab` / `Shift+Tab`）触发，用于控制可见键盘焦点环显示
+    pub focus_via_keyboard: bool,
+    /// 待同步到平台层的强制取消 IME 组合标记（支持业务侧编程切换焦点后主动撤销挂起预编辑）
+    pub pending_cancel_ime: bool,
     pub hovered_widget: Option<WidgetId>,
     pub captured_widget: Option<WidgetId>,
     pub pointer_pos: Option<Point<LogicalPx>>,
@@ -348,6 +352,8 @@ impl UiContext {
             text_selections: HashMap::with_capacity(8),
             virtual_lists: HashMap::with_capacity(4),
             focused_widget: None,
+            focus_via_keyboard: false,
+            pending_cancel_ime: false,
             hovered_widget: None,
             captured_widget: None,
             pointer_pos: None,
@@ -372,6 +378,33 @@ impl UiContext {
 
     pub fn is_captured(&self, id: WidgetId) -> bool {
         self.captured_widget == Some(id)
+    }
+
+    /// 判断当前焦点是否正位于任意 `TextInput` 内（配合 `ShortcutTable::resolve_respecting_text_focus` 使用）
+    pub fn is_text_input_focused(&self) -> bool {
+        self.focused_widget
+            .is_some_and(|id| self.text_inputs.contains_key(&id))
+    }
+
+    /// 清理指定输入框残留的 IME 预编辑串与光标偏移；若原本存在预编辑内容返回 `true`
+    pub fn clear_ime_preedit_for(&mut self, id: WidgetId) -> bool {
+        if let Some(input) = self.text_inputs.get_mut(&id) {
+            let had_preedit = !input.preedit_text.is_empty() || input.preedit_cursor_utf16 != 0;
+            input.preedit_text.clear();
+            input.preedit_cursor_utf16 = 0;
+            return had_preedit;
+        }
+        false
+    }
+
+    /// 请求本帧向 Win32 平台层下发 `WindowCommand::CancelIme`
+    pub fn request_cancel_ime(&mut self) {
+        self.pending_cancel_ime = true;
+    }
+
+    /// 消费并重置待下发的 `CancelIme` 标记
+    pub fn take_pending_cancel_ime(&mut self) -> bool {
+        std::mem::replace(&mut self.pending_cancel_ime, false)
     }
 
     pub fn palette(&self) -> ThemePalette {

@@ -1,6 +1,7 @@
 //! Win32 无边框高分屏窗口门面：崩溃诊断钩子、窗口配置、事件驱动零空转消息循环与帧输出同步。
 
 pub mod dpi;
+mod drop_files;
 mod ime;
 pub mod theme;
 mod wndproc;
@@ -22,6 +23,7 @@ use std::sync::Once;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wndproc::{
     apply_cursor_icon, drain_events, has_queued_events, invoke_frame_runner, prism_wnd_proc,
@@ -231,6 +233,9 @@ where
     }
 
     theme::apply_dwm_chrome(hwnd, config.dark_mode, false);
+    unsafe {
+        DragAcceptFiles(hwnd, true);
+    }
 
     let mut client_rc = RECT::default();
     unsafe {
@@ -378,6 +383,9 @@ pub(crate) fn apply_frame_output(hwnd: HWND, output: &FrameOutput) {
             }
             WindowCommand::SetWin10CornerFallbackSimulation(win10_sim) => {
                 theme::apply_dwm_corner_preference(hwnd, !win10_sim);
+            }
+            WindowCommand::CancelIme => {
+                crate::ime::cancel_ime_composition(hwnd);
             }
         }
     }

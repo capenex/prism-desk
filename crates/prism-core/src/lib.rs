@@ -5,9 +5,11 @@ pub mod executor;
 mod headless_render;
 pub mod host_io;
 pub mod interaction;
+mod interaction_focus;
 mod interaction_text;
 pub mod layout_engine;
 pub mod primitives;
+pub mod shortcuts;
 pub mod system_action;
 pub mod theme;
 pub mod virtual_list_index;
@@ -29,6 +31,7 @@ pub use headless_render::{
 };
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::{DispatchedAction, DragEvent, DragPhase};
+pub use shortcuts::{KeyChord, ShortcutBinding, ShortcutKey, ShortcutTable};
 pub use primitives::div::MaterialAttachment;
 pub use primitives::{
     Align, Axis, CanvasPainter, Div, Element, ImageFit, ImageSource, ImageSvg, Justify,
@@ -468,6 +471,11 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         frame_out.cursor = interaction.current_cursor(&ui_ctx);
         frame_out.hit_regions = artifacts.hit_regions;
         frame_out.active_ime_caret = artifacts.active_ime_caret;
+        if ui_ctx.take_pending_cancel_ime()
+            && !sink.window_commands.contains(&WindowCommand::CancelIme)
+        {
+            sink.window_commands.push(WindowCommand::CancelIme);
+        }
         frame_out.commands = sink.window_commands;
         frame_out
     })

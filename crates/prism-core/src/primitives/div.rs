@@ -122,6 +122,10 @@ pub struct Div {
     pub cursor: CursorIcon,
     pub action_tag: Option<u32>,
     pub drag_tag: Option<u32>,
+    /// 显式开启后参与 `Tab`/`Shift+Tab` 键盘焦点环并在键盘聚焦时绘制外轮廓焦点环（默认 `false`）
+    pub focusable: bool,
+    /// 可选自定义键盘焦点环 RGBA8 压缩存储（`0` 表示默认跟随主题 `accent_primary`）
+    focus_ring_rgba: u32,
     pub caption_interactive: bool,
     /// 开启后该容器成为局部鼠标穿透镂空孔洞（DirectComposition alpha=0 + Win32 HTTRANSPARENT）
     pub passthrough_hole: bool,
@@ -163,6 +167,8 @@ impl Div {
             cursor: CursorIcon::Default,
             action_tag: None,
             drag_tag: None,
+            focusable: false,
+            focus_ring_rgba: 0,
             caption_interactive: false,
             passthrough_hole: false,
             immune_to_punch_hole: false,
@@ -375,6 +381,34 @@ impl Div {
             self.cursor = CursorIcon::Grab;
         }
         self
+    }
+
+    /// 声明该容器是否纳入 `Tab`/`Shift+Tab` 键盘焦点环并支持 `Enter`/`Space` 激活
+    pub fn focusable(mut self, enabled: bool) -> Self {
+        self.focusable = enabled;
+        self
+    }
+
+    /// 覆盖键盘焦点环配色（未设置时自动使用主题 `accent_primary`）
+    pub fn focus_ring_color(mut self, color: Color) -> Self {
+        let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.focus_ring_rgba = u32::from_be_bytes([
+            to_u8(color.r),
+            to_u8(color.g),
+            to_u8(color.b),
+            to_u8(color.a).max(1),
+        ]);
+        self
+    }
+
+    /// 读取自定义键盘焦点环配色（若未覆盖返回 `None`）
+    #[inline]
+    pub fn resolved_focus_ring_color(&self) -> Option<Color> {
+        if self.focus_ring_rgba == 0 {
+            return None;
+        }
+        let [r, g, b, a] = self.focus_ring_rgba.to_be_bytes();
+        Some(Color::from_rgba8(r, g, b, a))
     }
 
     pub fn caption_interactive(mut self) -> Self {

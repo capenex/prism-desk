@@ -12,7 +12,7 @@ pub use compositor::CompositorState;
 use crate::context::UiContext;
 use crate::interaction::{HitTarget, InteractionSystem, InteractiveKind};
 use crate::primitives::{Div, Element};
-use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
+use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
 use prism_platform_win32::HitTestRegions;
 use prism_renderer_d3d11::{
     DirectWriteTextEngine, FontRole, MaterialPrimitive, PaintLayer, PunchOutHole, RichTextSpan,
@@ -382,6 +382,9 @@ impl LayoutPipeline {
                 cursor: div.cursor,
                 kind,
             });
+            if div.focusable {
+                interaction.focus_order.push(id);
+            }
         }
 
         let fill_top = div.bg_top.map(|c| div_comp.modulate_color(c));
@@ -452,6 +455,51 @@ impl LayoutPipeline {
                 liquid_metaball_stage: div.liquid_metaball_stage,
                 ferrofluid_stage: div.ferrofluid_stage,
                 widget_fx,
+            });
+        }
+
+        if div.focusable
+            && div.id.is_some_and(|id| ctx.focused_widget == Some(id))
+            && ctx.focus_via_keyboard
+        {
+            let ring_outset = div_comp.scale_length(LogicalPx(2.0));
+            let ring_rect_phys = Rect::<LogicalPx>::from_xywh(
+                visual_rect.x.0 - ring_outset.0,
+                visual_rect.y.0 - ring_outset.0,
+                visual_rect.width.0 + ring_outset.0 * 2.0,
+                visual_rect.height.0 + ring_outset.0 * 2.0,
+            )
+            .snap_to_pixel(scale);
+            let ring_corners = Corners {
+                top_left: LogicalPx(div.corners.top_left.0 + 2.0),
+                top_right: LogicalPx(div.corners.top_right.0 + 2.0),
+                bottom_right: LogicalPx(div.corners.bottom_right.0 + 2.0),
+                bottom_left: LogicalPx(div.corners.bottom_left.0 + 2.0),
+            };
+            let ring_radii_phys = div_comp
+                .scale_corners(ring_corners)
+                .to_physical_clamped(scale, ring_rect_phys);
+            let ring_stroke_phys =
+                PhysicalPx::snap_stroke_width(div_comp.scale_length(LogicalPx(2.0)), scale);
+            let base_ring = div
+                .resolved_focus_ring_color()
+                .unwrap_or_else(|| ctx.palette().accent_primary);
+            scene.sdf_rects.push(SdfRectPrimitive {
+                layer: self.current_layer,
+                rect: ring_rect_phys,
+                clip: clip_phys,
+                radii: ring_radii_phys,
+                fill_top: Color::TRANSPARENT,
+                fill_bottom: Color::TRANSPARENT,
+                border_color: div_comp.modulate_color(base_ring.with_alpha(0.95)),
+                border_width: ring_stroke_phys,
+                shadow_color: div_comp.modulate_color(base_ring.with_alpha(0.28)),
+                shadow_blur: div_comp.scale_length(LogicalPx(4.0)).to_physical(scale),
+                shadow_offset_y: PhysicalPx::ZERO,
+                immune_to_punch_hole: is_overlay
+                    || div.immune_to_punch_hole
+                    || div.passthrough_hole,
+                ..Default::default()
             });
         }
 

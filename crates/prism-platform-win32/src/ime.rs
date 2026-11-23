@@ -4,9 +4,10 @@
 use prism_math::{LogicalPx, Rect, ScaleFactor};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::Ime::{
-    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
-    ImmSetCompositionWindow, CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_EXCLUDE, CFS_POINT,
-    COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR,
+    ImmGetCompositionStringW, ImmGetContext, ImmNotifyIME, ImmReleaseContext,
+    ImmSetCandidateWindow, ImmSetCompositionWindow, CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_EXCLUDE,
+    CFS_POINT, COMPOSITIONFORM, CPS_CANCEL, GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR,
+    NI_COMPOSITIONSTR,
 };
 
 #[derive(Debug, Clone)]
@@ -40,7 +41,10 @@ pub fn set_ime_cursor_area(hwnd: HWND, caret_logical: Rect<LogicalPx>, scale: Sc
         };
         let _ = ImmSetCompositionWindow(himc, &comp_form);
 
-        // 同时设置 CANDIDATEFORM + CFS_EXCLUDE，兼容搜狗/微信/日文 IME 避让当前输入行
+        // 同时设置 CANDIDATEFORM + CFS_EXCLUDE，兼容搜狗/微信/日文 IME 避让当前输入行。
+        // 注意：`CFS_EXCLUDE` 的 `ptCurrentPos` 必须保持 `y_bottom`（切勿覆盖回 `y_top`），
+        // 确保候选词条锚定在光标行正下方同时避让 `[x, y_top, x_right, y_bottom]` 文本行区域。
+        let x_right = x + (phys.width.0.max(2.0) as i32);
         let cand_pos = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_CANDIDATEPOS,
@@ -52,16 +56,28 @@ pub fn set_ime_cursor_area(hwnd: HWND, caret_logical: Rect<LogicalPx>, scale: Sc
         let cand_exclude = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_EXCLUDE,
-            ptCurrentPos: POINT { x, y: y_top },
+            ptCurrentPos: POINT { x, y: y_bottom },
             rcArea: RECT {
                 left: x,
                 top: y_top,
-                right: x + (phys.width.0.max(2.0) as i32),
+                right: x_right,
                 bottom: y_bottom,
             },
         };
         let _ = ImmSetCandidateWindow(himc, &cand_exclude);
 
+        let _ = ImmReleaseContext(hwnd, himc);
+    }
+}
+
+/// 强制取消当前窗口挂起的 OS 输入法组合状态（焦点离开输入框或失焦时调用，防止残留孤儿候选框）
+pub fn cancel_ime_composition(hwnd: HWND) {
+    unsafe {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_invalid() {
+            return;
+        }
+        let _ = ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
         let _ = ImmReleaseContext(hwnd, himc);
     }
 }

@@ -1,6 +1,10 @@
 //! Hit-Test 命中树、Pointer Capture 拖拽锁定、焦点环与输入分发
 
 use crate::context::{UiContext, WidgetId};
+use crate::interaction_focus::{
+    handle_tab_focus_navigation, on_focus_transition, on_window_focus_lost,
+    try_activate_focused_clickable,
+};
 use crate::interaction_text::{
     finalize_text_input_pointer_up, handle_selectable_text_keydown,
     handle_selectable_text_pointer_down, handle_selectable_text_pointer_drag,
@@ -252,6 +256,8 @@ impl InteractionSystem {
                 } => {
                     self.pointer_pos = Some(*position);
                     self.pointer_down = true;
+                    let prev_focus = ctx.focused_widget;
+                    ctx.focus_via_keyboard = false;
 
                     if let Some(hit) = self.top_hit(*position).cloned() {
                         match hit.kind {
@@ -261,6 +267,9 @@ impl InteractionSystem {
                             }
                             InteractiveKind::Clickable { .. } => {
                                 ctx.captured_widget = Some(hit.id);
+                                if self.focus_order.contains(&hit.id) {
+                                    ctx.focused_widget = Some(hit.id);
+                                }
                             }
                             InteractiveKind::Draggable {
                                 drag_tag,
@@ -328,6 +337,7 @@ impl InteractionSystem {
                             sel.clear();
                         }
                     }
+                    on_focus_transition(prev_focus, ctx.focused_widget, ctx, &mut out.window_commands);
                 }
 
                 PlatformEvent::PointerUp {
@@ -439,15 +449,13 @@ impl InteractionSystem {
                         continue;
                     }
 
-                    if *key == KeyCode::Tab && !self.focus_order.is_empty() {
-                        let cur_pos = ctx
-                            .focused_widget
-                            .and_then(|id| self.focus_order.iter().position(|&x| x == id));
-                        let next_idx = match cur_pos {
-                            Some(i) => (i + 1) % self.focus_order.len(),
-                            None => 0,
-                        };
-                        ctx.focused_widget = Some(self.focus_order[next_idx]);
+                    if handle_tab_focus_navigation(
+                        *key,
+                        *modifiers,
+                        &self.focus_order,
+                        ctx,
+                        &mut out.window_commands,
+                    ) {
                         continue;
                     }
 
@@ -503,6 +511,14 @@ impl InteractionSystem {
                                     _ => {}
                                 }
                             }
+                        } else {
+                            try_activate_focused_clickable(
+                                focus_id,
+                                *key,
+                                *modifiers,
+                                &self.hit_targets,
+                                &mut out.actions,
+                            );
                         }
                     }
                 }
@@ -556,6 +572,7 @@ impl InteractionSystem {
                 PlatformEvent::FocusChanged(focused) if !focused => {
                     self.pointer_down = false;
                     ctx.captured_widget = None;
+                    on_window_focus_lost(ctx, &mut out.window_commands);
                     if let Some(drag) = self.active_drag.take() {
                         let pos = self.pointer_pos.unwrap_or(drag.last_pos);
                         out.drags.push(DragEvent {
