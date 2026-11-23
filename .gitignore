@@ -2,13 +2,14 @@
 /target/
 **/*.rs.bk
 
-# Native binaries, debug symbols & crash logs
+# Native binaries, debug symbols, demo videos & crash logs
 **/*.exe
 **/*.dll
 **/*.lib
 **/*.exp
 **/*.pdb
 **/*.dmp
+**/*.mp4
 prism-crash.log
 **/prism-crash.log
 
