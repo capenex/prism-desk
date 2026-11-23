@@ -23,7 +23,7 @@ cbuffer MaterialParamsCb : register(b1)
     float4 mat_rect_ltrb;      // (left, top, right, bottom) in physical pixels
     float4 mat_clip_ltrb;      // scissor clip in physical pixels
     float4 mat_radii;          // (tl, tr, br, bl) in physical pixels
-    float4 mat_meta;           // x = opacity (0..1), y = padding_px, z = live_capture (1/0), w = reserved
+    float4 mat_meta;           // x = opacity (0..1), y = padding_px, z = live_capture (1/0), w = fullscreen_mode (1/0)
     float4 u0;                 // 64B user parameters (4 x float4)
     float4 u1;
     float4 u2;
@@ -135,6 +135,38 @@ float4 prism_sample_fluid(float2 uv)
     return g_fluid_field.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
 }
 
+float4 prism_premul_srgb_to_linear(float4 srgb_pm)
+{
+    float a = saturate(srgb_pm.a);
+    if (a <= 0.00001)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float3 straight = saturate(srgb_pm.rgb / a);
+    return float4(prism_srgb_to_linear3(straight) * a, a);
+}
+
+// Fullscreen transition helpers (t0 = prev_frame, t1 = curr_frame; premultiplied linear RGBA)
+float4 prism_sample_prev_linear(float2 uv)
+{
+    float4 s = g_blurred_backdrop.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
+    return (enable_srgb_manual_encode > 0.5) ? prism_premul_srgb_to_linear(s) : s;
+}
+
+float4 prism_sample_curr_linear(float2 uv)
+{
+    float4 s = g_sharp_backdrop.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
+    return (enable_srgb_manual_encode > 0.5) ? prism_premul_srgb_to_linear(s) : s;
+}
+
+// Minimum radius from origin_px to cover all four viewport corners
+float prism_transition_max_radius(float2 origin_px, float2 vp)
+{
+    float d0 = length(origin_px - float2(0.0, 0.0));
+    float d1 = length(origin_px - float2(vp.x, 0.0));
+    float d2 = length(origin_px - float2(0.0, vp.y));
+    float d3 = length(origin_px - vp);
+    return max(max(d0, d1), max(d2, d3));
+}
+
 // Encodes premultiplied linear RGBA into the D3D11 RTV format (sRGB premul when manual encode is enabled).
 float4 prism_finalize_premul(float4 pm_linear, float mask)
 {
@@ -175,19 +207,24 @@ float4 prism_ps_entry(MaterialVSOut v) : SV_TARGET
     }
 
     float win_mask = 1.0;
-    if (window_corner_radius > 0.5)
+    float d = -1000.0;
+    float aa = 1.0;
+    if (mat_meta.w < 0.5)
     {
-        float2 win_half = viewport_size * 0.5;
-        float d_win = prism_sd_rounded_box(p - win_half, win_half, window_corner_radius.xxxx);
-        win_mask = saturate(0.5 - d_win);
-        if (win_mask <= 0.001)
-            discard;
-    }
+        if (window_corner_radius > 0.5)
+        {
+            float2 win_half = viewport_size * 0.5;
+            float d_win = prism_sd_rounded_box(p - win_half, win_half, window_corner_radius.xxxx);
+            win_mask = saturate(0.5 - d_win);
+            if (win_mask <= 0.001)
+                discard;
+        }
 
-    float2 half_b = max(v.size_px * 0.5, float2(0.5, 0.5));
-    float2 rel = v.local_px - half_b;
-    float d = prism_sd_rounded_box(rel, half_b, mat_radii);
-    float aa = saturate(0.5 - d) * win_mask;
+        float2 half_b = max(v.size_px * 0.5, float2(0.5, 0.5));
+        float2 rel = v.local_px - half_b;
+        d = prism_sd_rounded_box(rel, half_b, mat_radii);
+        aa = saturate(0.5 - d) * win_mask;
+    }
 
     MaterialPSInput inp;
     inp.pos_px    = p;

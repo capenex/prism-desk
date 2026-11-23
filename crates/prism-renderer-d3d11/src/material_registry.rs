@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Buffer, ID3D11Device, ID3D11PixelShader, ID3D11RenderTargetView,
+    ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11PixelShader, ID3D11RenderTargetView,
     ID3D11ShaderResourceView, ID3D11VertexShader, D3D11_VIEWPORT,
 };
 
@@ -182,6 +182,75 @@ impl MaterialRegistry {
             params_cb: self.params_cb.clone(),
             shaders: Rc::clone(&self.shaders),
         }
+    }
+
+    /// 全屏执行指定转场/后处理材质卡带（复用 `vs_material` + `MaterialParamsCb` + `t0=prev, t1=curr` + 实时热重载表）。
+    /// 若 `material_id` 未注册则返回 `Ok(false)` 供调用方回退内置着色器。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_fullscreen_material(
+        &self,
+        gpu: &GpuDeviceContext,
+        main_rtv: &ID3D11RenderTargetView,
+        blend_opaque: &ID3D11BlendState,
+        material_id: MaterialId,
+        prev_srv: &ID3D11ShaderResourceView,
+        curr_srv: &ID3D11ShaderResourceView,
+        uniforms: [[f32; 4]; 4],
+        width: u32,
+        height: u32,
+    ) -> Result<bool, String> {
+        let Some(ps) = self.shaders.get(&material_id) else {
+            return Ok(false);
+        };
+
+        let w = width.max(1) as f32;
+        let h = height.max(1) as f32;
+        let cb = MaterialParamsCb {
+            rect_ltrb: [0.0, 0.0, w, h],
+            clip_ltrb: [0.0, 0.0, w, h],
+            radii: [0.0; 4],
+            meta: [1.0, 0.0, 0.0, 1.0],
+            u0: uniforms[0],
+            u1: uniforms[1],
+            u2: uniforms[2],
+            u3: uniforms[3],
+        };
+        upload_dynamic_buffer(&gpu.context, &self.params_cb, core::slice::from_ref(&cb))?;
+
+        let vp = D3D11_VIEWPORT {
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: w,
+            Height: h,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        let cbs = [
+            Some(gpu.globals_cb.clone()),
+            Some(self.params_cb.clone()),
+        ];
+        let srvs = [Some(prev_srv.clone()), Some(curr_srv.clone())];
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
+
+        unsafe {
+            let ctx = &gpu.context;
+            ctx.OMSetRenderTargets(Some(&[Some(main_rtv.clone())]), None);
+            ctx.OMSetBlendState(blend_opaque, None, 0xFFFF_FFFF);
+            ctx.RSSetState(&gpu.rasterizer_state);
+            ctx.RSSetViewports(Some(&[vp]));
+            ctx.IASetInputLayout(None);
+            ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            ctx.VSSetShader(&self.quad_vs, None);
+            ctx.PSSetShader(ps, None);
+            ctx.VSSetConstantBuffers(0, Some(&cbs));
+            ctx.PSSetConstantBuffers(0, Some(&cbs));
+            ctx.PSSetShaderResources(0, Some(&srvs));
+            ctx.PSSetSamplers(0, Some(&[Some(gpu.linear_sampler.clone())]));
+            ctx.Draw(4, 0);
+            ctx.PSSetShaderResources(0, Some(&null_srvs));
+            ctx.OMSetRenderTargets(None, None);
+        }
+        Ok(true)
     }
 }
 

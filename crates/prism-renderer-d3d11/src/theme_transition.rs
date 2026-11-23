@@ -12,6 +12,8 @@ use crate::device_helpers::{
 };
 use crate::execute_passes_on_rtv;
 use crate::glass_backdrop::GlassBackdropCache;
+use crate::material_registry::MaterialRegistry;
+use crate::material_slot::MaterialId;
 use prism_math::{Color, PhysicalPx, Point};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
@@ -22,17 +24,52 @@ const FULLSCREEN_VS_DXBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/back
 pub(crate) const THEME_RIPPLE_PS_DXBC: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/theme_ripple_ps.cso"));
 
-/// 场景级径向波纹切主题转场参数（默认 `None` 时稳态 0 开销）
+/// 场景级径向/卡带切主题转场参数（默认 `None` 时稳态 0 开销）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeTransitionSpec {
     /// 波纹扩散圆心（物理像素坐标）
     pub origin: Point<PhysicalPx>,
     /// 转场归一化进度（`0.0..1.0` 期间执行波纹混合，`>= 1.0` 自动回落直绘主 RTV）
     pub progress: f32,
-    /// 波前玻璃折射微光环色彩
+    /// 波前光刃 / 氛围环色彩
     pub ring_color: Color,
     /// 为 `true` 时在清屏绘制当前帧前，将上一帧后缓冲零拷贝 `CopyResource` 保存至 `prev_frame`
     pub capture_prev: bool,
+    /// 可选可插拔转场材质卡带 ID（`Some(id)` 且已注册时走 `MaterialRegistry` 全屏渲染并支持 Debug 热重载）
+    pub material_id: Option<MaterialId>,
+    /// 透传给转场材质卡带 `u2` 的 16B 自定义参数
+    pub custom_params: [f32; 4],
+}
+
+impl ThemeTransitionSpec {
+    #[inline]
+    pub const fn new(
+        origin: Point<PhysicalPx>,
+        progress: f32,
+        ring_color: Color,
+        capture_prev: bool,
+    ) -> Self {
+        Self {
+            origin,
+            progress,
+            ring_color,
+            capture_prev,
+            material_id: None,
+            custom_params: [0.0; 4],
+        }
+    }
+
+    #[inline]
+    pub const fn with_material(mut self, material_id: MaterialId) -> Self {
+        self.material_id = Some(material_id);
+        self
+    }
+
+    #[inline]
+    pub const fn with_custom_params(mut self, custom_params: [f32; 4]) -> Self {
+        self.custom_params = custom_params;
+        self
+    }
 }
 
 #[repr(C)]
@@ -238,6 +275,7 @@ impl ThemeTransitionCache {
         &self,
         gpu: &GpuDeviceContext,
         main_rtv: &ID3D11RenderTargetView,
+        materials: &MaterialRegistry,
         spec: &ThemeTransitionSpec,
         width: u32,
         height: u32,
@@ -251,12 +289,43 @@ impl ThemeTransitionCache {
             .as_ref()
             .ok_or_else(|| "curr_frame missing for ripple composite".to_string())?;
 
+        if let Some(material_id) = spec.material_id {
+            let w = width.max(1) as f32;
+            let h = height.max(1) as f32;
+            let ox = spec.origin.x.0;
+            let oy = spec.origin.y.0;
+            let max_r = ox
+                .hypot(oy)
+                .max((ox - w).hypot(oy))
+                .max(ox.hypot(oy - h))
+                .max((ox - w).hypot(oy - h));
+            let uniforms = [
+                [ox, oy, spec.progress.clamp(0.0, 1.0), 0.0],
+                spec.ring_color.to_premultiplied_linear_array(),
+                spec.custom_params,
+                [max_r, 0.0, 0.0, 0.0],
+            ];
+            if materials.render_fullscreen_material(
+                gpu,
+                main_rtv,
+                &self.blend_opaque,
+                material_id,
+                &prev.srv,
+                &curr.srv,
+                uniforms,
+                width,
+                height,
+            )? {
+                return Ok(());
+            }
+        }
+
         let params = RippleParamsCpu {
             origin_progress_feather: [
                 spec.origin.x.0,
                 spec.origin.y.0,
                 spec.progress.clamp(0.0, 1.0),
-                56.0,
+                22.0,
             ],
             ring_color_pm: spec.ring_color.to_premultiplied_linear_array(),
         };
@@ -295,7 +364,7 @@ impl ThemeTransitionCache {
     }
 }
 
-/// 统一帧执行入口：无转场时直绘主 RTV（0 额外开销），转场进行时自动走 `curr_frame` + 单 Pass `ps_theme_ripple`。
+/// 统一帧执行入口：无转场时直绘主 RTV（0 额外开销），转场进行时自动走 `curr_frame` + 单 Pass 全屏转场（支持材质卡带或内置回退）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_scene_with_transition(
     gpu: &mut GpuDeviceContext,
@@ -303,6 +372,7 @@ pub(crate) fn execute_scene_with_transition(
     atlas: &GlyphTextureAtlas,
     backdrop_cache: &mut GlassBackdropCache,
     transition_cache: &mut ThemeTransitionCache,
+    materials: &mut MaterialRegistry,
     scene: &ScenePrimitiveList,
     batches: &CompiledFrameBatches,
     width: u32,
@@ -344,7 +414,7 @@ pub(crate) fn execute_scene_with_transition(
             width,
             height,
         )?;
-        transition_cache.composite_ripple(gpu, main_rtv, &spec, width, height)?;
+        transition_cache.composite_ripple(gpu, main_rtv, materials, &spec, width, height)?;
         dc += 1;
         Ok(dc)
     } else {

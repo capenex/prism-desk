@@ -214,6 +214,7 @@ fn v07_cursor_hover_sheen_radial_luminance_and_zero_extra_drawcalls() {
     let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
     let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
     let mut transition_cache = ThemeTransitionCache::new(&gpu.device).expect("transition cache");
+    let mut materials = MaterialRegistry::new(&gpu.device).expect("materials");
     let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
     let mut batches = CompiledFrameBatches::default();
 
@@ -231,29 +232,13 @@ fn v07_cursor_hover_sheen_radial_luminance_and_zero_extra_drawcalls() {
     let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&cursor_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _cold = execute_scene_with_transition(
-        &mut gpu,
-        &rtv,
-        &atlas,
-        &mut backdrop_cache,
-        &mut transition_cache,
-        &cursor_scene,
-        &batches,
-        w,
-        h,
-    )
-    .expect("cold sheen frame");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &cursor_scene, &batches, w, h,
+    ).expect("cold sheen frame");
     let dc_steady = execute_scene_with_transition(
-        &mut gpu,
-        &rtv,
-        &atlas,
-        &mut backdrop_cache,
-        &mut transition_cache,
-        &cursor_scene,
-        &batches,
-        w,
-        h,
-    )
-    .expect("steady sheen frame");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &cursor_scene, &batches, w, h,
+    ).expect("steady sheen frame");
     assert_eq!(dc_steady, 3, "hover_sheen must add ZERO extra DrawCalls");
 }
 
@@ -275,12 +260,12 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
     };
     let mut curr_scene = ScenePrimitiveList {
         clear_color: Color::from_rgba8(232, 244, 252, 255),
-        theme_transition: Some(ThemeTransitionSpec {
+        theme_transition: Some(ThemeTransitionSpec::new(
             origin,
-            progress: 0.5,
-            ring_color: Color::from_rgba8(56, 189, 248, 235),
-            capture_prev: true,
-        }),
+            0.5,
+            Color::from_rgba8(56, 189, 248, 235),
+            true,
+        )),
         ..Default::default()
     };
 
@@ -336,6 +321,7 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
     let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
     let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
     let mut transition_cache = ThemeTransitionCache::new(&gpu.device).expect("transition cache");
+    let mut materials = MaterialRegistry::new(&gpu.device).expect("materials");
     let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
     let mut batches = CompiledFrameBatches::default();
 
@@ -364,31 +350,15 @@ fn v07_radial_ripple_theme_transition_center_new_outer_old_ring_glow_and_steady_
     let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&curr_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _ = execute_scene_with_transition(
-        &mut gpu,
-        &rtv,
-        &atlas,
-        &mut backdrop_cache,
-        &mut transition_cache,
-        &curr_scene,
-        &batches,
-        w,
-        h,
-    )
-    .expect("transition frame");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &curr_scene, &batches, w, h,
+    ).expect("transition frame");
 
     curr_scene.theme_transition = None;
     let dc_after = execute_scene_with_transition(
-        &mut gpu,
-        &rtv,
-        &atlas,
-        &mut backdrop_cache,
-        &mut transition_cache,
-        &curr_scene,
-        &batches,
-        w,
-        h,
-    )
-    .expect("steady after transition");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &curr_scene, &batches, w, h,
+    ).expect("steady after transition");
     assert_eq!(
         dc_after, 3,
         "After theme transition ends, steady-state frosted glass must drop back to 3 DrawCalls"
@@ -491,6 +461,7 @@ fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
     let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
     let mut backdrop_cache = GlassBackdropCache::new(&gpu.device).expect("backdrop cache");
     let mut transition_cache = ThemeTransitionCache::new(&gpu.device).expect("transition cache");
+    let mut materials = MaterialRegistry::new(&gpu.device).expect("materials");
     let mut text_engine = DirectWriteTextEngine::new().expect("DirectWrite");
     let mut batches = CompiledFrameBatches::default();
 
@@ -509,13 +480,13 @@ fn v09_click_pulse_gain_strict_clip_fluent_reveal_and_steady_3dc() {
     let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&pulse_scene, scale, 1, &gpu, &mut atlas, &mut text_engine);
     let _cold = execute_scene_with_transition(
-        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &pulse_scene, &batches, w, h,
-    )
-    .expect("cold");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &pulse_scene, &batches, w, h,
+    ).expect("cold");
     let dc_steady = execute_scene_with_transition(
-        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &pulse_scene, &batches, w, h,
-    )
-    .expect("steady");
+        &mut gpu, &rtv, &atlas, &mut backdrop_cache, &mut transition_cache, &mut materials,
+        &pulse_scene, &batches, w, h,
+    ).expect("steady");
     assert_eq!(dc_steady, 3, "v0.9 Liquid Optics + Reveal + ClickPulse must stay strictly 3 DrawCalls");
 }
 
@@ -643,11 +614,12 @@ fn liquid_lens_refraction_dual_fresnel_rim_and_steady_3dc_warp() {
     let mut atlas = GlyphTextureAtlas::create(&gpu.device).expect("Atlas");
     let mut bd_cache = GlassBackdropCache::new(&gpu.device).expect("bd");
     let mut tr_cache = ThemeTransitionCache::new(&gpu.device).expect("tr");
+    let mut materials = MaterialRegistry::new(&gpu.device).expect("mat");
     let mut te = DirectWriteTextEngine::new().expect("DW");
     let mut batches = CompiledFrameBatches::default();
     let rtv = make_rtv(&gpu.device, w, h);
     batches.compile(&base, scale, 1, &gpu, &mut atlas, &mut te);
-    let _ = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &base, &batches, w, h).expect("cold");
-    let dc = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &base, &batches, w, h).expect("steady");
+    let _ = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &mut materials, &base, &batches, w, h).expect("cold");
+    let dc = execute_scene_with_transition(&mut gpu, &rtv, &atlas, &mut bd_cache, &mut tr_cache, &mut materials, &base, &batches, w, h).expect("steady");
     assert_eq!(dc, 3, "Liquid lens + sharp_srv (t1) must add ZERO extra DrawCalls");
 }

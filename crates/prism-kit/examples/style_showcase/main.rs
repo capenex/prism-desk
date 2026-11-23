@@ -19,8 +19,8 @@ pub use showcase_ids::*;
 use prism_core::{
     col, row, run_app, Align, AppCommandSink, AppEvent, AudioSpectrumSnapshot, ClickPulseSpec,
     DispatchedAction, Div, DragPhase, Element, EngineFrameMetrics, FluidFieldInput, Justify,
-    MetaballFieldSpec, PrismApplication, SceneBackdrop, Text, ThemeTransitionSpec, UiContext,
-    WasapiLoopbackCapture, WidgetFxMode, WidgetId, WindowConfig,
+    MaterialId, MetaballFieldSpec, PrismApplication, SceneBackdrop, Text, ThemeTransitionSpec,
+    UiContext, WasapiLoopbackCapture, WidgetFxMode, WidgetId, WindowConfig,
 };
 use prism_kit::{
     ferro_backdrop, kit_icon, xuan_backdrop, AuroraMood, FerrofluidState, GlassTier, InkColor,
@@ -138,18 +138,49 @@ impl StyleShowcaseApp {
             return;
         }
         let origin = self.ripple_origin(ctx);
+        let prev_preset = self.theme_engine.preset();
         self.mode = target;
         if target == ShowcaseMode::Xuan && self.xuan_brush.drop_count() == 0 {
             self.xuan_brush.drop_ink([0.36, 0.48], InkColor::HuizhouBlack, 1.50, 0.044);
         }
-        self.theme_engine.switch_preset(Self::preset_for(self.mode, self.bento_is_light), Some(origin));
+        let next_preset = Self::preset_for(self.mode, self.bento_is_light);
+        let (mat_id, ring_color) = match target {
+            ShowcaseMode::Xuan => (
+                MaterialId::TRANSITION_INK_BLOOM,
+                Color::from_rgba8(176, 54, 40, 225),
+            ),
+            ShowcaseMode::Aurora => (
+                MaterialId::TRANSITION_AURORA_CURTAIN,
+                self.aurora_mood.swatches()[0],
+            ),
+            ShowcaseMode::Bento | ShowcaseMode::Ferro => (
+                MaterialId::TRANSITION_PRISM_BLADE,
+                next_preset.resolve(None).semantic.accent,
+            ),
+        };
+        if prev_preset != next_preset {
+            self.theme_engine.switch_preset_with_material(
+                next_preset,
+                Some(origin),
+                Some(mat_id),
+                [0.0; 4],
+            );
+        } else {
+            self.mood_ripple
+                .trigger_with_material(origin, ring_color, Some(mat_id), [0.0; 4]);
+        }
         self.theme_engine.sync_ui_context(ctx);
     }
 
     fn toggle_bento_theme(&mut self, ctx: &mut UiContext) {
         let origin = self.ripple_origin(ctx);
         self.bento_is_light = !self.bento_is_light;
-        self.theme_engine.switch_preset(Self::preset_for(self.mode, self.bento_is_light), Some(origin));
+        self.theme_engine.switch_preset_with_material(
+            Self::preset_for(self.mode, self.bento_is_light),
+            Some(origin),
+            Some(MaterialId::TRANSITION_PRISM_BLADE),
+            [0.0; 4],
+        );
         self.theme_engine.sync_ui_context(ctx);
     }
 
@@ -336,7 +367,12 @@ impl PrismApplication for StyleShowcaseApp {
                 t if (ACT_MOOD_BASE..ACT_MOOD_BASE + 3).contains(&t) => {
                     let mood = AuroraMood::from_id((t - ACT_MOOD_BASE) as u8);
                     if mood != self.aurora_mood {
-                        self.mood_ripple.trigger(self.ripple_origin(ctx), mood.swatches()[0]);
+                        self.mood_ripple.trigger_with_material(
+                            self.ripple_origin(ctx),
+                            mood.swatches()[0],
+                            Some(MaterialId::TRANSITION_AURORA_CURTAIN),
+                            [0.0; 4],
+                        );
                     }
                     self.aurora_mood = mood;
                     self.track_index = mood.id() as usize;

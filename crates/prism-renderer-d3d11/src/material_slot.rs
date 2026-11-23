@@ -15,6 +15,12 @@ impl MaterialId {
     pub const DEMO_HOLO: Self = Self::from_name("demo_holo");
     /// 内置示例卡带：实时折射色散光学玻璃透镜
     pub const DEMO_REFRACT_LENS: Self = Self::from_name("demo_refract_lens");
+    /// 内置转场卡带：零偏移光学棱镜光刃转场
+    pub const TRANSITION_PRISM_BLADE: Self = Self::from_name("transition_prism_blade");
+    /// 内置转场卡带：宣纸水墨渗透晕染转场
+    pub const TRANSITION_INK_BLOOM: Self = Self::from_name("transition_ink_bloom");
+    /// 内置转场卡带：极光流光帷幕扫屏转场
+    pub const TRANSITION_AURORA_CURTAIN: Self = Self::from_name("transition_aurora_curtain");
 
     /// 通过名称计算确定性 FNV-1a 64-bit 哈希，可用于 `const` 常量声明
     pub const fn from_name(name: &str) -> Self {
@@ -117,7 +123,7 @@ pub(crate) struct MaterialParamsCb {
     pub rect_ltrb: [f32; 4],
     pub clip_ltrb: [f32; 4],
     pub radii: [f32; 4],
-    /// `x = opacity`, `y = padding_px`, `z = live_capture (1/0)`, `w = reserved`
+    /// `x = opacity`, `y = padding_px`, `z = live_capture (1/0)`, `w = fullscreen_mode (1/0)`
     pub meta: [f32; 4],
     pub u0: [f32; 4],
     pub u1: [f32; 4],

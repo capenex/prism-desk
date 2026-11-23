@@ -252,6 +252,7 @@ impl D3d11Renderer {
             &self.atlas,
             &mut self.backdrop_cache,
             &mut self.transition_cache,
+            &mut self.materials,
             scene,
             &self.batches,
             w,
@@ -268,7 +269,7 @@ impl D3d11Renderer {
                 let retry_start = std::time::Instant::now();
                 let retry_dc = theme_transition::execute_scene_with_transition(
                     &mut self.gpu, &new_rtv, &self.atlas, &mut self.backdrop_cache,
-                    &mut self.transition_cache, scene, &self.batches, w, h,
+                    &mut self.transition_cache, &mut self.materials, scene, &self.batches, w, h,
                 )?;
                 let _ = self.swapchain.present(vsync);
                 self.last_gpu_submit_ms = retry_start.elapsed().as_secs_f32() * 1000.0;

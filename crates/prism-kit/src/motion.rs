@@ -4,7 +4,7 @@ use crate::theme::{
     apply_visual_tuning, ContrastProfile, DesignTheme, GlassTier, LiuliPalette, StylePreset,
     VisualTuning, MAX_BLUR_RADIUS_PX, MIN_BLUR_RADIUS_PX,
 };
-use prism_core::{SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
+use prism_core::{MaterialId, SceneBackdrop, ThemeId, ThemeTransitionSpec, UiContext};
 use prism_math::{Color, PhysicalPx, Point};
 use std::sync::Arc;
 
@@ -124,12 +124,14 @@ enum RipplePhase {
     Running,
 }
 
-/// 纯 GPU HLSL 径向波纹切主题状态机（460ms 丝滑扩散，结束自动返回 `None` 零开销）
+/// 纯 GPU HLSL 切主题转场状态机（460ms 丝滑扩散，支持可插拔转场材质卡带，结束自动返回 `None` 零开销）
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeRippleState {
     phase: RipplePhase,
     origin: Point<PhysicalPx>,
     ring_color: Color,
+    material_id: Option<MaterialId>,
+    custom_params: [f32; 4],
     elapsed: f32,
 }
 
@@ -139,6 +141,8 @@ impl Default for ThemeRippleState {
             phase: RipplePhase::Idle,
             origin: Point::new(PhysicalPx(1060.0), PhysicalPx(28.0)),
             ring_color: Color::WHITE,
+            material_id: Some(MaterialId::TRANSITION_PRISM_BLADE),
+            custom_params: [0.0; 4],
             elapsed: 0.0,
         }
     }
@@ -146,9 +150,26 @@ impl Default for ThemeRippleState {
 
 impl ThemeRippleState {
     pub fn trigger(&mut self, origin: Point<PhysicalPx>, ring_color: Color) {
+        self.trigger_with_material(
+            origin,
+            ring_color,
+            Some(MaterialId::TRANSITION_PRISM_BLADE),
+            [0.0; 4],
+        );
+    }
+
+    pub fn trigger_with_material(
+        &mut self,
+        origin: Point<PhysicalPx>,
+        ring_color: Color,
+        material_id: Option<MaterialId>,
+        custom_params: [f32; 4],
+    ) {
         self.phase = RipplePhase::JustTriggered;
         self.origin = origin;
         self.ring_color = ring_color;
+        self.material_id = material_id;
+        self.custom_params = custom_params;
         self.elapsed = 0.0;
     }
 
@@ -196,6 +217,8 @@ impl ThemeRippleState {
                 progress: 0.0,
                 ring_color: self.ring_color,
                 capture_prev: true,
+                material_id: self.material_id,
+                custom_params: self.custom_params,
             }),
             RipplePhase::Running => {
                 let progress = (self.elapsed / RIPPLE_DURATION_SECS).clamp(0.0, 1.0);
@@ -204,6 +227,8 @@ impl ThemeRippleState {
                     progress,
                     ring_color: self.ring_color,
                     capture_prev: false,
+                    material_id: self.material_id,
+                    custom_params: self.custom_params,
                 })
             }
         }
@@ -372,8 +397,24 @@ impl ThemeEngine {
         self.backdrop()
     }
 
-    /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 纯 GPU 径向波纹转场
+    /// 切换风格预设；若提供 `origin` 且预设发生变化，自动触发 460ms 零偏移光刃转场
     pub fn switch_preset(&mut self, next: StylePreset, origin: Option<Point<PhysicalPx>>) {
+        self.switch_preset_with_material(
+            next,
+            origin,
+            Some(MaterialId::TRANSITION_PRISM_BLADE),
+            [0.0; 4],
+        );
+    }
+
+    /// 切换风格预设并指定可插拔转场材质卡带（如 `TRANSITION_INK_BLOOM` / `TRANSITION_AURORA_CURTAIN`）
+    pub fn switch_preset_with_material(
+        &mut self,
+        next: StylePreset,
+        origin: Option<Point<PhysicalPx>>,
+        material_id: Option<MaterialId>,
+        custom_params: [f32; 4],
+    ) {
         let changed = self.preset != next;
         if let StylePreset::Liuli { palette, tier } = next {
             self.last_liuli_palette = palette;
@@ -383,7 +424,12 @@ impl ThemeEngine {
         self.rebuild_theme();
         if changed {
             if let Some(pt) = origin {
-                self.ripple.trigger(pt, self.cached_theme.semantic.accent);
+                self.ripple.trigger_with_material(
+                    pt,
+                    self.cached_theme.semantic.accent,
+                    material_id,
+                    custom_params,
+                );
             }
         }
     }

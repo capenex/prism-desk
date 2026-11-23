@@ -210,6 +210,7 @@ impl HeadlessSession {
             &self.atlas,
             &mut self.backdrop_cache,
             &mut self.transition_cache,
+            &mut self.materials,
             scene,
             &self.batches,
             self.width,

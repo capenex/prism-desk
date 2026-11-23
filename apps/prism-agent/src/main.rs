@@ -310,12 +310,12 @@ fn render_demo_ripple_midframe(cli: &CliArgs, out_path: &Path, force_warp: bool)
     prev_cli.preset = Some(target_preset);
     let mut curr_app = PrismCoderApp::new_with_cli(&prev_cli);
     let ring_color = target_preset.resolve(None).semantic.accent;
-    let spec = ThemeTransitionSpec {
-        origin: Point::new(PhysicalPx(1060.0), PhysicalPx(28.0)),
-        progress: 0.48,
+    let spec = ThemeTransitionSpec::new(
+        Point::new(PhysicalPx(1060.0), PhysicalPx(28.0)),
+        0.48,
         ring_color,
-        capture_prev: true,
-    };
+        true,
+    );
     let curr_scene = build_scene_for_app(&mut curr_app, w, h, scale, Some(spec))?;
     let rgba = render_headless_transition_rgba8(&prev_scene, &curr_scene, w, h, scale, force_warp)?;
     save_rgba8_png(out_path, &rgba, w, h)
