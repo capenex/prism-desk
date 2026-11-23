@@ -133,17 +133,10 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
     if (p.life >= 1.0 || p.life < 0.0 || out_of_bounds)
     {
         float2 rnd = sw_hash21((float)idx * 0.731 + t * 13.37 + p.seed * 19.1);
-        // 30% spawn near left/top windward edges for continuous inflow, 70% anywhere across sky
-        if (rnd.x < 0.30)
-        {
-            p.pos = float2(-8.0 * ds + rnd.x * 80.0 * ds, rnd.y * dims.y);
-        }
-        else
-        {
-            p.pos = rnd * dims;
-        }
+        // Uniform full-sky spawn (avoids heavy left-edge band crowding!)
+        p.pos = rnd * dims;
         float2 init_flow = sw_curl_velocity(p.pos, dims, t, kp);
-        p.vel = init_flow * (lerp(36.0, 128.0, kp) * ds);
+        p.vel = init_flow * (lerp(30.0, 92.0, kp) * ds);
         p.life = frac(p.life) * 0.15;
         p.spark = 0.0;
         p.vis = 1.0;
@@ -159,15 +152,15 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
     {
         float2 d_cur = p.pos - cursor_info.xy;
         float r_cur = length(d_cur);
-        float swirl_rad = 155.0 * ds;
+        float swirl_rad = 70.0 * ds;
         if (r_cur < swirl_rad && r_cur > 0.5)
         {
             float fall = 1.0 - (r_cur / swirl_rad);
             float env = fall * fall;
             float2 rad_n = d_cur / r_cur;
             float2 tan_n = float2(-rad_n.y, rad_n.x);
-            target_vel += (tan_n * 240.0 + rad_n * 60.0) * env * ds * (0.65 + 0.65 * kp);
-            p.spark = min(p.spark + dt * env * (3.5 + 5.0 * kp), 1.85);
+            target_vel += (tan_n * 135.0 + rad_n * 38.0) * env * ds * (0.65 + 0.65 * kp);
+            p.spark = min(p.spark + dt * env * (1.6 + 2.4 * kp), 1.35);
         }
     }
 
@@ -193,7 +186,7 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
     }
 
     float deflect_r = 24.0 * ds;
-    float spark_r = 8.5 * ds;
+    float spark_r = 8.0 * ds;
     float vis = 1.0;
 
     if (card_count > 0 && min_sd < deflect_r)
@@ -202,34 +195,25 @@ void cs_solar_wind(uint3 tid : SV_DispatchThreadID)
         float tan_sign = (dot(p.vel, tan_cw) >= 0.0) ? 1.0 : -1.0;
         float2 tangent = tan_cw * tan_sign;
 
-        // Smooth tangential bow-shock deflection around the card contour
+        // Feather-light aerodynamic curve past card rims without jamming particles into narrow seams
         float prox = saturate(1.0 - max(min_sd, 0.0) / deflect_r);
-        float spd = max(length(p.vel), lerp(55.0, 155.0, kp) * ds);
+        float spd = max(length(p.vel), lerp(32.0, 82.0, kp) * ds);
         float inward = min(dot(p.vel, best_n), 0.0);
-        // Cancel inward component and redirect into fast tangential graze!
-        p.vel -= best_n * (inward * (0.85 + 0.55 * prox));
-        p.vel = lerp(p.vel, tangent * (spd * (1.15 + 0.45 * kp)), saturate(prox * dt * 16.0));
-        // Gentle outward magnetopause cushion
-        p.vel += best_n * (prox * prox * (95.0 + 115.0 * kp) * ds * dt * 6.0);
+        p.vel -= best_n * (inward * (0.45 + 0.25 * prox));
+        p.vel = lerp(p.vel, tangent * (spd * (0.92 + 0.14 * kp)), saturate(prox * dt * 5.0));
 
-    // Edge ionization spark ignition when grazing card perimeter!
-        float edge_band = 1.0 - saturate(abs(min_sd - 2.2 * ds) / spark_r);
-        if (edge_band > 0.01)
+        // Sparse jewel-like stardust glints near rim (only top 25% brightest seeds ignite, zero white foam!)
+        float edge_band = 1.0 - saturate(abs(min_sd - 6.0 * ds) / spark_r);
+        if (edge_band > 0.01 && p.seed > 0.72)
         {
-            float ignite = edge_band * edge_band * (5.2 + 10.5 * kp + audio_p * 9.5);
-            p.spark = min(p.spark + dt * ignite, 1.55 + audio_p * 0.45);
+            float ignite = edge_band * edge_band * (1.8 + 2.8 * kp + audio_p * 2.5);
+            p.spark = min(p.spark + dt * ignite, 0.90 + audio_p * 0.20);
         }
 
-        // Keep glass card interiors clean & readable: softly push out and fade interior particles
-        if (min_sd < -0.5 * ds)
+        // Smoothly glide behind glass cards (invisible inside) rather than pushing/respawning into gaps!
+        if (min_sd < 1.5 * ds)
         {
-            p.pos += best_n * (min(-min_sd + 2.0 * ds, 14.0 * ds) * saturate(dt * 26.0));
-            vis = saturate(1.0 + (min_sd + 0.5 * ds) / (3.0 * ds));
-            if (min_sd < -12.0 * ds)
-            {
-                p.life = 1.01;
-                vis = 0.0;
-            }
+            vis = saturate((min_sd + 1.5 * ds) / (3.0 * ds));
         }
     }
 
@@ -296,9 +280,9 @@ VSOut vs_solar_wind(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 
     float sp = saturate(p.spark);
     float audio_p = clamp(audio_params.x, 0.0, 2.0);
-    // Razor-fine luminous micro-stardust in open sky; crisp jewel-like electric spark needles grazing card rims!
-    float half_len = (lerp(1.2, 3.6, p.seed) + min(spd * 0.010, 2.8) + sp * lerp(2.8, 6.2, kp) * (1.0 + audio_p * 0.34)) * ds;
-    float half_wid = (lerp(0.42, 0.78, p.seed) + sp * (0.42 + audio_p * 0.14)) * ds;
+    // Soft luminous cosmic stardust grains with delicate short tails (no long rigid hairline scratches!)
+    float half_len = (lerp(0.85, 1.85, p.seed) + min(spd * 0.0042, 1.15) + sp * lerp(0.75, 1.65, kp) * (1.0 + audio_p * 0.22)) * ds;
+    float half_wid = (lerp(0.62, 1.18, p.seed) + sp * (0.45 + audio_p * 0.14)) * ds;
 
     // Gently keep top header text ultra-legible while preserving subtle cosmic shimmer
     float header_fade = lerp(0.24, 1.0, smoothstep(16.0 * ds, 86.0 * ds, p.pos.y));
@@ -349,12 +333,13 @@ VSOut vs_solar_wind(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     float3 sp_col = lerp(col_main, col_spark, smoothstep(0.22, 0.78, spark_hue));
     float3 final_col = lerp(base_col, sp_col, saturate(sp * 1.15));
 
-    // Refined atmospheric hierarchy: delicate starry shimmer across sky, vivid emerald & magenta sparks along card borders!
-    float twinkle = 0.62 + 0.38 * sin(sim_params.w * (3.2 + p.seed * 5.0) + p.seed * 41.0);
-    float sky_tier = smoothstep(0.58, 0.98, p.seed);
-    float base_int = lerp(0.015, 0.044, kp) * (0.24 + 1.45 * sky_tier) * twinkle;
-    float spark_gate = lerp(0.18, 1.0, smoothstep(0.40, 0.92, frac(p.seed * 13.7)));
-    float spark_int = sp * sp * lerp(0.34, 0.84, kp) * (1.0 + audio_p * 0.48) * spark_gate;
+    // Refined atmospheric hierarchy: crisp sparse cosmic stardust (never milky additive crowding in seams)
+    float twinkle = 0.50 + 0.50 * sin(sim_params.w * (2.4 + p.seed * 4.2) + p.seed * 41.0);
+    float density_keep = step(0.62, frac(p.seed * 19.37 + (float)(iid & 31u) * 0.03125));
+    float sky_tier = smoothstep(0.55, 0.98, p.seed);
+    float base_int = lerp(0.018, 0.044, kp) * (0.30 + 1.35 * sky_tier) * twinkle * density_keep;
+    float spark_gate = lerp(0.0, 1.0, smoothstep(0.66, 0.96, frac(p.seed * 13.7)));
+    float spark_int = sp * sp * lerp(0.16, 0.36, kp) * (1.0 + audio_p * 0.26) * spark_gate;
 
     o.position = float4(ndc, 0.0, 1.0);
     o.local_uv = q;
@@ -377,21 +362,21 @@ float4 ps_solar_wind(VSOut input) : SV_TARGET
 
     float2 q = input.local_uv;
     float along = saturate((q.x + 1.0) * 0.5);
-    float head_dist = abs(q.x - 0.50) / (q.x > 0.50 ? 0.50 : 1.50);
-    float tail_fade = smoothstep(0.0, 0.78, along) * (1.0 - smoothstep(0.84, 1.0, along));
-    float cross_fall = exp(-q.y * q.y * lerp(6.0, 9.5, input.spark));
-    float core = exp(-(head_dist * head_dist * 5.2 + q.y * q.y * 12.0));
+    float head_dist = abs(q.x - 0.35) / (q.x > 0.35 ? 0.65 : 1.35);
+    float tail_fade = smoothstep(0.0, 0.72, along) * (1.0 - smoothstep(0.80, 1.0, along));
+    float cross_fall = exp(-q.y * q.y * lerp(3.4, 4.8, input.spark));
+    float core = exp(-(head_dist * head_dist * 3.6 + q.y * q.y * 5.5));
 
-    float shape = (tail_fade * cross_fall * 0.65 + core * (0.55 + 0.50 * input.spark));
+    float shape = (tail_fade * cross_fall * 0.45 + core * (0.72 + 0.40 * input.spark));
     float energy = shape * input.color_sp.a;
     if (energy <= 0.0015)
         discard;
 
-    // Keep rich emerald/magenta chromatic purity on sparks with a pinpoint incandescent tip
-    float3 rgb = lerp(input.color_sp.rgb, float3(1.0, 1.0, 1.0), core * (0.18 + 0.30 * input.spark)) * energy;
+    // Preserve pure aurora jewel color without harsh bleached white scratches
+    float3 rgb = lerp(input.color_sp.rgb, float3(1.0, 1.0, 1.0), core * (0.10 + 0.14 * input.spark)) * energy;
     rgb = rgb / (1.0 + rgb * 0.55);
 
-    float out_a = saturate(energy * (0.08 + 0.14 * input.spark));
+    float out_a = saturate(energy * (0.08 + 0.12 * input.spark));
     if (enable_srgb_manual_encode > 0.5)
     {
         float3 s = lin_to_srgb3(rgb);

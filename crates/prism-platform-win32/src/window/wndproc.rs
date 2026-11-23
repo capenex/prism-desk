@@ -6,22 +6,24 @@ use crate::event::{
     CursorIcon, FrameSchedule, HitTestRegions, KeyCode, MouseButton, PlatformEvent,
 };
 use crate::hit_test::{
-    compute_nchittest, screen_to_logical_client, sync_os_passthrough_state,
+    compute_nchittest, screen_to_logical_client, sync_os_passthrough_state, unpack_screen_point,
     TIMER_ID_PASSTHROUGH_WATCH,
 };
 use crate::system_io::WM_PRISM_WAKE;
 use crate::{drop_target, hotkey, tray};
 use prism_math::{LogicalPx, PhysicalPx, Point, Rect, ScaleFactor, Size};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) const TIMER_ID_CARET_BLINK: usize = 0x5052_0002;
 const MAX_QUEUED_PLATFORM_EVENTS: usize = 2048;
+const WM_NCMOUSELEAVE_MSG: u32 = 0x02A2;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 /// 纯数据窗口状态：严禁在持有 `WIN_STATE` 借用期间调用可能同步触发 `prism_wnd_proc` 的 Win32 API！
@@ -67,6 +69,26 @@ pub(crate) type LiveFrameRunner = Box<dyn FnMut(HWND) -> FrameSchedule>;
 thread_local! {
     pub(crate) static WIN_STATE: RefCell<Option<WindowSharedState>> = const { RefCell::new(None) };
     pub(crate) static LIVE_FRAME_RUNNER: RefCell<Option<LiveFrameRunner>> = const { RefCell::new(None) };
+    static TRACKING_NC_MOUSE_LEAVE: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe fn is_cursor_inside_window(hwnd: HWND) -> bool {
+    let mut screen_pt = POINT::default();
+    if GetCursorPos(&mut screen_pt).is_err() {
+        return false;
+    }
+    if WindowFromPoint(screen_pt) != hwnd {
+        return false;
+    }
+    let mut client_pt = screen_pt;
+    let mut client_rc = RECT::default();
+    if !ScreenToClient(hwnd, &mut client_pt).as_bool() || GetClientRect(hwnd, &mut client_rc).is_err() {
+        return false;
+    }
+    client_pt.x >= client_rc.left
+        && client_pt.y >= client_rc.top
+        && client_pt.x < client_rc.right
+        && client_pt.y < client_rc.bottom
 }
 
 pub(crate) fn with_state<R>(f: impl FnOnce(&WindowSharedState) -> R) -> Option<R> {
@@ -314,11 +336,47 @@ unsafe fn prism_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             LRESULT(0)
         }
-        WM_MOUSELEAVE_MSG => {
-            let _ = with_state_mut(|s| {
-                s.tracking_mouse_leave = false;
-                s.push_event(PlatformEvent::PointerLeft);
-            });
+        WM_NCMOUSEMOVE => {
+            let modifiers = ime::current_modifiers();
+            let screen_pt = unpack_screen_point(lparam.0);
+            if let Some(scale) = with_state(|s| s.scale_factor) {
+                let position = screen_to_logical_client(hwnd, screen_pt, scale);
+                if let Some(snap) = with_state_mut(|s| {
+                    s.push_event(PlatformEvent::PointerMoved { position, modifiers });
+                    (s.scale_factor, s.hit_regions.clone(), s.passthrough_active)
+                }) {
+                    let need_nc_track = TRACKING_NC_MOUSE_LEAVE.with(|flag| {
+                        let need = !flag.get();
+                        flag.set(true);
+                        need
+                    });
+                    if need_nc_track {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: core::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE | TME_NONCLIENT,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                    }
+                    refresh_passthrough(hwnd, Some(snap));
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_MOUSELEAVE_MSG | WM_NCMOUSELEAVE_MSG => {
+            if msg == WM_NCMOUSELEAVE_MSG {
+                TRACKING_NC_MOUSE_LEAVE.with(|flag| flag.set(false));
+            } else {
+                let _ = with_state_mut(|s| s.tracking_mouse_leave = false);
+            }
+            if !is_cursor_inside_window(hwnd) {
+                TRACKING_NC_MOUSE_LEAVE.with(|flag| flag.set(false));
+                let _ = with_state_mut(|s| {
+                    s.tracking_mouse_leave = false;
+                    s.push_event(PlatformEvent::PointerLeft);
+                });
+            }
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP

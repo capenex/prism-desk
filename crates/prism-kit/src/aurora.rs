@@ -546,13 +546,21 @@ pub fn aurora_mood_switcher(
             .child(Div::new().height(8.0).flex_grow(1.2).radius(4.0).bg_gradient(c0, c1))
             .child(Div::new().height(8.0).flex_grow(0.7).radius(4.0).bg_gradient(c1, c2));
 
-        let mut head = row().align(Align::Center).justify(Justify::SpaceBetween).gap(6.0);
+        let mut head = row()
+            .height(18.0)
+            .align(Align::Center)
+            .justify(Justify::SpaceBetween)
+            .gap(6.0);
         head = head.child(Text::new(mood.label()).size(13.0).semibold().color(Color::WHITE));
         if is_active {
             head = head.child(kit_icon(KitIcon::Check, 13.0, c0.lerp_linear(Color::WHITE, 0.45)));
+        } else {
+            head = head.child(Div::new().width(13.0).height(13.0));
         }
 
         let mut item = col()
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0)
             .padding_xy(12.0, 10.0)
             .gap(6.0)

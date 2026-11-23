@@ -19,6 +19,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
 
     // 左侧大片透气宣纸挥毫区（留白高达 75%，绝不遮挡水墨晕染主角）
     let canvas_area = col()
+        .width(0.0)
+        .min_width(0.0)
         .flex_grow(1.0)
         .height_full()
         .justify(Justify::End)
@@ -72,6 +74,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 Some(KitIcon::Plus),
                 true,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         )
         .child(
@@ -83,6 +87,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 Some(KitIcon::Sparkles),
                 true,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         );
 
@@ -97,6 +103,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 None,
                 is_black,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         )
         .child(
@@ -108,6 +116,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 None,
                 !is_black,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         );
 
@@ -122,6 +132,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 None,
                 is_high_wet,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         )
         .child(
@@ -133,6 +145,8 @@ pub fn build_xuan_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 None,
                 !is_high_wet,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.0),
         );
 

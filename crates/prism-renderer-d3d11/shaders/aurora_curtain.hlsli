@@ -127,7 +127,7 @@ float2 apply_aurora_cursor_curl(float2 uv, float aspect, float t, out float cur_
     float2 cur_uv = saturate(curved_params.xy);
     float2 d = (uv - cur_uv) * float2(aspect, 1.0);
     float r2 = dot(d, d);
-    float env = exp(-r2 * 11.0) * cur_on;
+    float env = exp(-r2 * 28.0) * cur_on;
 
     float theta = (1.24 + 0.18 * sin(t * 1.4)) * env;
     float s = sin(theta);
@@ -137,7 +137,7 @@ float2 apply_aurora_cursor_curl(float2 uv, float aspect, float t, out float cur_
     float push = 0.048 * env * exp(-r2 * 5.0);
     float2 curled_d = lerp(d, rot, 0.90) + d * (inv_len * push);
 
-    cur_energy = exp(-r2 * 22.0) * cur_on;
+    cur_energy = exp(-r2 * 56.0) * cur_on;
     return cur_uv + curled_d / float2(aspect, 1.0);
 }
 
@@ -278,7 +278,7 @@ float3 eval_aurora_curtain(float2 uv, float aspect, float2 pixel_pos)
     if (cur_energy > 0.001)
     {
         float3 cur_tint = lerp(pal.c_edge, pal.c_n2_low, 0.30 + 0.40 * kp);
-        vol_accum += cur_tint * (cur_energy * lerp(0.32, 0.58, kp));
+        vol_accum += cur_tint * (cur_energy * lerp(0.14, 0.24, kp));
     }
 
     // 暗角收拢边缘 + 顶部标题区轻柔减光，稳稳托起深黑夜幕景深与标题可读性

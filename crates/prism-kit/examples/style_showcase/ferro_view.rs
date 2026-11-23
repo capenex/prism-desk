@@ -141,6 +141,8 @@ pub fn build_ferro_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 Some(KitIcon::Activity),
                 true,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(1.15),
         )
         .child(
@@ -152,6 +154,8 @@ pub fn build_ferro_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
                 Some(KitIcon::RefreshCw),
                 false,
             )
+            .width(0.0)
+            .min_width(0.0)
             .flex_grow(0.85),
         );
 

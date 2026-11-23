@@ -593,16 +593,16 @@ float4 ps_main(PSInput input) : SV_TARGET
             {
                 float2 delta_c = (p - cursor_params.xy) / ds + fluid_wave.xy * (6.5 * local_flow);
                 float dist_sq = dot(delta_c, delta_c);
-                float sheen_r = is_liquid ? 156.0 : 150.0;
-                float border_r = is_liquid ? 118.0 : 96.0;
+                float sheen_r = is_liquid ? 82.0 : 72.0;
+                float border_r = is_liquid ? 58.0 : 48.0;
                 float radial = exp(-dist_sq / (2.0 * sheen_r * sheen_r));
                 float border_radial = exp(-dist_sq / (2.0 * border_r * border_r));
                 float edge_band = saturate(1.0 - dist_in / ((is_liquid ? 2.8 : 2.0) * ds));
                 float top_bias = 1.0 + 0.28 * saturate(1.0 - (p.y - input.rect_ltrb.y) / (6.0 * ds));
                 float body_lum = dot(body_pm.rgb / max(body_pm.a, 0.001), float3(0.2126, 0.7152, 0.0722));
                 float lum_t = smoothstep(0.12, 0.60, body_lum);
-                float fill_sheen = radial * hover_sheen * lerp(is_liquid ? 0.05 : 0.065, is_liquid ? 0.14 : 0.18, lum_t);
-                float rim_sheen = border_radial * (edge_band * edge_band) * top_bias * hover_sheen * lerp(is_liquid ? 0.34 : 0.32, is_liquid ? 0.58 : 0.54, lum_t);
+                float fill_sheen = radial * hover_sheen * lerp(is_liquid ? 0.032 : 0.042, is_liquid ? 0.090 : 0.115, lum_t);
+                float rim_sheen = border_radial * (edge_band * edge_band) * top_bias * hover_sheen * lerp(is_liquid ? 0.26 : 0.24, is_liquid ? 0.44 : 0.40, lum_t);
                 float sheen_alpha = saturate(fill_sheen + rim_sheen);
                 if (sheen_alpha > 0.001)
                 {

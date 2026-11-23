@@ -49,13 +49,28 @@ pub fn build_aurora_view(app: &StyleShowcaseApp, ctx: &mut UiContext) -> Div {
     let mood = app.aurora_mood;
     let track = &TRACKS[app.track_index % TRACKS.len()];
 
-    let left_player = build_music_card(app, ctx, mood, track).flex_grow(1.48);
+    let left_player = build_music_card(app, ctx, mood, track)
+        .width(0.0)
+        .min_width(0.0)
+        .flex_grow(1.48);
     let right_col = col()
+        .width(0.0)
+        .min_width(0.0)
         .flex_grow(1.0)
         .gap(16.0)
         .align(Align::Stretch)
-        .child(build_focus_card(app, ctx, mood).flex_grow(1.02))
-        .child(build_mood_control_card(app, ctx, mood).flex_grow(1.0));
+        .child(
+            build_focus_card(app, ctx, mood)
+                .height(0.0)
+                .min_height(0.0)
+                .flex_grow(1.02),
+        )
+        .child(
+            build_mood_control_card(app, ctx, mood)
+                .height(0.0)
+                .min_height(0.0)
+                .flex_grow(1.0),
+        );
 
     row()
         .flex_grow(1.0)
@@ -137,11 +152,16 @@ fn bass_pulse_meter(pulse: f32, mood: AuroraMood) -> Div {
         )
         .child(bar)
         .child(
-            Text::new(format!("{pct:02}%"))
-                .mono()
-                .size(11.5)
-                .semibold()
-                .color(c0.lerp_linear(Color::WHITE, 0.30)),
+            row()
+                .width(34.0)
+                .justify(Justify::End)
+                .child(
+                    Text::new(format!("{pct:02}%"))
+                        .mono()
+                        .size(11.5)
+                        .semibold()
+                        .color(c0.lerp_linear(Color::WHITE, 0.30)),
+                ),
         )
 }
 
@@ -157,7 +177,7 @@ fn build_music_card(
     let tot_str = format!("{:02}:{:02}", track.duration_secs / 60, track.duration_secs % 60);
     let pulse = app.mhd_wave.audio_pulse();
 
-    let cover = build_aurora_orb_cover(mood, app.fluid_time, pulse);
+    let cover = build_aurora_orb_cover(mood, app.fluid_time, pulse).flex_shrink(0.0);
     let status_pill = audio_status_badge(app, mood);
 
     let mut tag_row = row().gap(8.0).align(Align::Center);
@@ -174,20 +194,30 @@ fn build_music_card(
     }
 
     let meta_col = col()
+        .width(0.0)
+        .min_width(0.0)
         .flex_grow(1.0)
+        .height(142.0)
         .justify(Justify::Center)
         .gap(10.0)
         .child(row().align(Align::Center).gap(8.0).child(status_pill))
-        .child(Text::new(track.title).size(26.0).semibold().color(Color::WHITE).wrap())
+        .child(
+            Text::new(track.title)
+                .size(24.0)
+                .semibold()
+                .color(Color::WHITE)
+                .ellipsis(),
+        )
         .child(
             Text::new(track.artist)
                 .size(13.5)
                 .color(Color::from_rgba8(216, 228, 248, 222))
-                .wrap(),
+                .ellipsis(),
         )
         .child(tag_row);
 
     let top_section = row()
+        .height(146.0)
         .align(Align::Center)
         .gap(20.0)
         .child(cover)
@@ -447,15 +477,20 @@ fn build_mood_control_card(app: &StyleShowcaseApp, ctx: &mut UiContext, mood: Au
             DRAG_AURORA_KP,
             app.aurora_kp,
             mood,
-            224.0,
+            196.0,
             app.fluid_time,
         ))
         .child(
-            Text::new(format!("Kp {:.1}", kp_val))
-                .mono()
-                .size(12.0)
-                .semibold()
-                .color(kp_col),
+            row()
+                .width(48.0)
+                .justify(Justify::End)
+                .child(
+                    Text::new(format!("Kp {:.1}", kp_val))
+                        .mono()
+                        .size(12.0)
+                        .semibold()
+                        .color(kp_col),
+                ),
         );
 
     let beam_s = (0.58 + 0.36 * app.aurora_kp + 0.12 * app.mhd_wave.audio_pulse()).clamp(0.45, 1.0);

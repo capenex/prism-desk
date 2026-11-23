@@ -176,6 +176,8 @@ fn build_palette_warm_card(theme: &DesignTheme, is_light: bool) -> BentoCard {
 
 fn swatch_chip(label: &str, bg: Color, fg: Color) -> Div {
     col()
+        .width(0.0)
+        .min_width(0.0)
         .flex_grow(1.0)
         .height(54.0)
         .align(Align::Center)

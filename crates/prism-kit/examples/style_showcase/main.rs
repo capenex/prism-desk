@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 //! Prism 视觉风格四合一展台：便当盒 | 极光流彩 | 宣纸水墨 | 液态磁流体
 //!
 //! CLI 离屏渲染与录屏：
@@ -10,22 +11,23 @@ mod aurora_view;
 mod bento_view;
 mod cli;
 mod ferro_view;
+mod header_bar;
 mod recording;
 mod showcase_ids;
+mod verify_fix;
 mod xuan_view;
 
 pub use showcase_ids::*;
 
 use prism_core::{
-    col, row, run_app, Align, AppCommandSink, AppEvent, AudioSpectrumSnapshot, ClickPulseSpec,
-    DispatchedAction, Div, DragPhase, Element, EngineFrameMetrics, FluidFieldInput, Justify,
-    MaterialId, MetaballFieldSpec, PrismApplication, SceneBackdrop, Text, ThemeTransitionSpec,
-    UiContext, WasapiLoopbackCapture, WidgetFxMode, WidgetId, WindowConfig,
+    col, run_app, AppCommandSink, AppEvent, AudioSpectrumSnapshot, ClickPulseSpec,
+    DispatchedAction, DragPhase, Element, EngineFrameMetrics, FluidFieldInput, MaterialId,
+    MetaballFieldSpec, PrismApplication, SceneBackdrop, ThemeTransitionSpec, UiContext,
+    WasapiLoopbackCapture, WindowCommand, WindowConfig,
 };
 use prism_kit::{
-    ferro_backdrop, kit_icon, xuan_backdrop, AuroraMood, FerrofluidState, GlassTier, InkColor,
-    KitIcon, LiuliPalette, MhdWaveState, StylePreset, ThemeEngine, ThemeRippleState,
-    XuanBrushState,
+    ferro_backdrop, xuan_backdrop, AuroraMood, FerrofluidState, GlassTier, InkColor, LiuliPalette,
+    MhdWaveState, StylePreset, ThemeEngine, ThemeRippleState, XuanBrushState,
 };
 use prism_math::{Color, LogicalPx, PhysicalPx, Point, Rect};
 
@@ -205,102 +207,6 @@ impl StyleShowcaseApp {
             InkColor::CinnabarRed => self.xuan_brush.drop_ink(RED[idx % RED.len()], color, 1.45, 0.028),
         }
     }
-
-    fn build_header(&self) -> Div {
-        let (is_xuan, is_ferro, is_aurora) = (
-            self.mode == ShowcaseMode::Xuan,
-            self.mode == ShowcaseMode::Ferro,
-            self.mode == ShowcaseMode::Aurora,
-        );
-        let is_light = is_xuan || (self.mode == ShowcaseMode::Bento && self.bento_is_light);
-        let (title_col, sub_col) = if is_xuan {
-            (Color::from_rgba8(28, 27, 24, 255), Color::from_rgba8(108, 100, 88, 235))
-        } else if is_light {
-            (Color::from_rgba8(15, 23, 42, 255), Color::from_rgba8(100, 116, 139, 255))
-        } else {
-            (Color::WHITE, Color::from_rgba8(202, 214, 238, 215))
-        };
-        let (logo_top, logo_bot, subtitle) = match self.mode {
-            ShowcaseMode::Aurora => (self.aurora_mood.swatches()[0], self.aurora_mood.swatches()[1], "3D 体积电离层极光 · MHD 音频频谱共振与 15k 太阳风绕卡"),
-            ShowcaseMode::Xuan => (Color::from_rgba8(182, 46, 36, 255), Color::from_rgba8(146, 32, 24, 255), "宣纸水墨特效库 · 手工纸纤维毛细晕染与干湿沉淀"),
-            ShowcaseMode::Ferro => (Color::from_rgba8(96, 118, 148, 255), Color::from_rgba8(32, 40, 56, 255), "液态磁流体特效库 · 3D 磁尖刺与液态铬银水银拉桥"),
-            ShowcaseMode::Bento => (Color::from_rgba8(37, 99, 235, 255), Color::from_rgba8(29, 78, 216, 255), "便当盒通用库 · 黑白强反差与清晰数据分区"),
-        };
-
-        let left = row()
-            .align(Align::Center).gap(12.0)
-            .child(
-                row().width(36.0).height(36.0).align(Align::Center).justify(Justify::Center).radius(12.0)
-                    .bg_gradient(logo_top, logo_bot).shadow(14.0, 4.0, logo_top.with_alpha(0.32))
-                    .child(kit_icon(KitIcon::Layers, 18.0, Color::WHITE)),
-            )
-            .child(
-                col().gap(2.0)
-                    .child(Text::new("Prism 界面风格展台").size(16.0).semibold().color(title_col))
-                    .child(Text::new(subtitle).size(12.0).color(sub_col)),
-            );
-
-        let (track_bg, track_border) = if is_xuan {
-            (Color::from_rgba8(242, 236, 223, 215), Color::from_rgba8(44, 41, 36, 36))
-        } else if is_light {
-            (Color::from_rgba8(226, 232, 240, 220), Color::from_rgba8(15, 23, 42, 18))
-        } else if is_ferro {
-            (Color::from_rgba8(24, 29, 40, 225), Color::from_rgba8(190, 210, 236, 40))
-        } else {
-            (Color::from_rgba8(255, 255, 255, 24), Color::from_rgba8(255, 255, 255, 48))
-        };
-
-        let tabs = [
-            (ID_MODE_BENTO, ACT_MODE_BENTO, "便当盒", KitIcon::Layout, ShowcaseMode::Bento),
-            (ID_MODE_AURORA, ACT_MODE_AURORA, "极光流彩", KitIcon::Sparkles, ShowcaseMode::Aurora),
-            (ID_MODE_XUAN, ACT_MODE_XUAN, "宣纸水墨", KitIcon::File, ShowcaseMode::Xuan),
-            (ID_MODE_FERRO, ACT_MODE_FERRO, "液态磁流体", KitIcon::Activity, ShowcaseMode::Ferro),
-        ];
-        let mut switcher = row()
-            .align(Align::Center).gap(4.0).padding_xy(4.0, 4.0).radius(999.0)
-            .bg(track_bg).border(1.0, track_border).backdrop_glass(if is_aurora { 0.72 } else { 0.0 });
-        for (id, act, lbl, icon, m) in tabs {
-            switcher = switcher.child(mode_tab_btn(id, act, lbl, icon, self.mode == m, self.mode, is_light, self.aurora_mood));
-        }
-        row().align(Align::Center).justify(Justify::SpaceBetween).height(46.0).child(left).child(switcher)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn mode_tab_btn(
-    id: WidgetId, action_tag: u32, label: &str, icon: KitIcon,
-    active: bool, cur_mode: ShowcaseMode, is_light: bool, mood: AuroraMood,
-) -> Div {
-    let [c0, c1, _] = mood.swatches();
-    let (bg_top, bg_bot, fg) = if active {
-        match cur_mode {
-            ShowcaseMode::Xuan => (Color::from_rgba8(34, 33, 30, 255), Color::from_rgba8(22, 21, 19, 255), Color::from_rgba8(250, 246, 238, 255)),
-            ShowcaseMode::Ferro => (Color::from_rgba8(82, 106, 138, 255), Color::from_rgba8(44, 58, 82, 255), Color::from_rgba8(242, 248, 255, 255)),
-            ShowcaseMode::Bento if is_light => (Color::WHITE, Color::from_rgba8(248, 250, 252, 255), Color::from_rgba8(15, 23, 42, 255)),
-            _ => (c0.with_alpha(0.92), c1.with_alpha(0.90), Color::WHITE),
-        }
-    } else if cur_mode == ShowcaseMode::Xuan {
-        (Color::TRANSPARENT, Color::TRANSPARENT, Color::from_rgba8(78, 72, 62, 245))
-    } else if is_light {
-        (Color::TRANSPARENT, Color::TRANSPARENT, Color::from_rgba8(71, 85, 105, 255))
-    } else {
-        (Color::TRANSPARENT, Color::TRANSPARENT, Color::from_rgba8(212, 222, 242, 225))
-    };
-    let fx = match cur_mode {
-        ShowcaseMode::Ferro if active => WidgetFxMode::Ferrofluid(0.88),
-        ShowcaseMode::Aurora if active => WidgetFxMode::AuroraBeam(0.88),
-        ShowcaseMode::Xuan if active => WidgetFxMode::XuanInk(0.85),
-        _ => WidgetFxMode::None,
-    };
-    let sh_col = if active { Color::from_rgba8(15, 23, 42, if is_light { 28 } else { 64 }) } else { Color::TRANSPARENT };
-
-    row()
-        .align(Align::Center).gap(6.0).padding_xy(13.0, 7.0).radius(999.0)
-        .bg_gradient(bg_top, bg_bot).widget_fx(fx)
-        .shadow(if active { 10.0 } else { 0.0 }, if active { 3.0 } else { 0.0 }, sh_col)
-        .on_click(id, action_tag)
-        .child(kit_icon(icon, 13.5, fg))
-        .child(Text::new(label).size(12.5).semibold().color(fg))
 }
 
 #[inline]
@@ -346,13 +252,16 @@ impl PrismApplication for StyleShowcaseApp {
         }
     }
 
-    fn on_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, _sink: &mut AppCommandSink) {
+    fn on_actions(&mut self, actions: &[DispatchedAction], ctx: &mut UiContext, sink: &mut AppCommandSink) {
         for act in actions {
             match act.action_tag {
                 ACT_MODE_BENTO => self.switch_mode(ShowcaseMode::Bento, ctx),
                 ACT_MODE_AURORA => self.switch_mode(ShowcaseMode::Aurora, ctx),
                 ACT_MODE_XUAN => self.switch_mode(ShowcaseMode::Xuan, ctx),
                 ACT_MODE_FERRO => self.switch_mode(ShowcaseMode::Ferro, ctx),
+                ACT_WIN_MIN => sink.window_commands.push(WindowCommand::Minimize),
+                ACT_WIN_MAX => sink.window_commands.push(WindowCommand::ToggleMaximize),
+                ACT_WIN_CLOSE => sink.window_commands.push(WindowCommand::Close),
                 ACT_BENTO_THEME_TOGGLE => self.toggle_bento_theme(ctx),
                 ACT_PLAY_TOGGLE => self.is_playing = !self.is_playing,
                 ACT_PREV_TRACK => { self.track_index = (self.track_index + 2) % 3; self.wave_progress = 0.18; }
@@ -489,7 +398,7 @@ impl PrismApplication for StyleShowcaseApp {
         if self.mode == ShowcaseMode::Bento {
             root = root.bg(if self.bento_is_light { Color::from_rgba8(238, 241, 246, 255) } else { Color::from_rgba8(10, 14, 23, 255) });
         }
-        root.child(self.build_header()).child(body).into()
+        root.child(header_bar::build_header(self, ctx)).child(body).into()
     }
 }
 
@@ -497,6 +406,7 @@ fn main() {
     let opts = cli::parse_cli();
     let ran_batch = opts.has_batch_job();
     if let Some(p) = opts.headless_png { cli::exit_on_err("headless PNG", recording::export_headless_png(&p, opts.mode, opts.mood, opts.kp, opts.scale)); }
+    if let Some(d) = opts.verify_fix_dir { cli::exit_on_err("verify fix pack", verify_fix::export_fix_verification_pack(&d, opts.scale)); }
     if let Some(p) = opts.record_mp4 { cli::exit_on_err("MP4 recording", recording::record_aurora_mp4(&p, opts.scale)); }
     if let Some(p) = opts.record_aurora_30s_mp4 { cli::exit_on_err("Aurora 30s MP4", recording::record_aurora_3themes_30s_mp4(&p, opts.scale)); }
     if let Some(p) = opts.record_xuan_ferro_mp4 { cli::exit_on_err("Xuan+Ferro MP4", recording::record_xuan_ferro_mp4(&p, opts.scale)); }

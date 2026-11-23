@@ -131,15 +131,15 @@ float4 eval_aurora_beam_overlay(
     {
         float2 d_cur_l = (p - cursor_p.xy) / max(ds, 0.5);
         float d_cur = length(d_cur_l);
-        cur_arc = exp(-(d_cur * d_cur) / (2.0 * 92.0 * 92.0));
+        cur_arc = exp(-(d_cur * d_cur) / (2.0 * 42.0 * 42.0));
         float3 cur_col = lerp(col_a, float3(1.0, 1.0, 1.0), 0.54);
-        beam_rgb += cur_col * (cur_arc * lerp(1.75, 2.60, kp));
-        energy = saturate(energy + cur_arc * 1.35);
+        beam_rgb += cur_col * (cur_arc * lerp(0.55, 0.95, kp));
+        energy = saturate(energy + cur_arc * 0.65);
 
         // Magnetic Storm Arc filaments crackling outward from rim near cursor!
-        if (d_cur < 155.0 && d_l > -3.5 && d_l < 14.3)
+        if (d_cur < 72.0 && d_l > -3.5 && d_l < 14.3)
         {
-            float arc_prox = exp(-(d_cur * d_cur) / (2.0 * 66.0 * 66.0));
+            float arc_prox = exp(-(d_cur * d_cur) / (2.0 * 28.0 * 28.0));
             float out_t = saturate((d_l + 0.8) / 12.2);
             float tang = atan2(d_cur_l.y, d_cur_l.x);
             float perim_s = theta * (length(half_size) / max(ds, 0.5)) * 0.072;
@@ -161,8 +161,8 @@ float4 eval_aurora_beam_overlay(
             float arc_energy = arc_acc * arc_prox * quad_fade * lerp(1.05, 2.35, kp);
             float3 arc_col = lerp(col_a, col_c, smoothstep(0.10, 0.80, out_t));
             arc_col = lerp(arc_col, float3(1.0, 1.0, 1.0), saturate(arc_acc * 0.72));
-            storm_arc_rgb = arc_col * (arc_energy * 2.10);
-            storm_arc_a = saturate(arc_energy * 0.86);
+            storm_arc_rgb = arc_col * (arc_energy * 0.85);
+            storm_arc_a = saturate(arc_energy * 0.55);
         }
     }
 

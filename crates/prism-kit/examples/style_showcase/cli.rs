@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 pub struct CliOpts {
     pub headless_png: Option<PathBuf>,
+    pub verify_fix_dir: Option<PathBuf>,
     pub record_mp4: Option<PathBuf>,
     pub record_aurora_30s_mp4: Option<PathBuf>,
     pub record_xuan_ferro_mp4: Option<PathBuf>,
@@ -19,6 +20,7 @@ pub struct CliOpts {
 impl CliOpts {
     pub fn has_batch_job(&self) -> bool {
         self.headless_png.is_some()
+            || self.verify_fix_dir.is_some()
             || self.record_mp4.is_some()
             || self.record_aurora_30s_mp4.is_some()
             || self.record_xuan_ferro_mp4.is_some()
@@ -30,6 +32,7 @@ pub fn parse_cli() -> CliOpts {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut opts = CliOpts {
         headless_png: None,
+        verify_fix_dir: None,
         record_mp4: None,
         record_aurora_30s_mp4: None,
         record_xuan_ferro_mp4: None,
@@ -44,6 +47,10 @@ pub fn parse_cli() -> CliOpts {
         match args[i].as_str() {
             "--headless-png" if i + 1 < args.len() => {
                 opts.headless_png = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--verify-fix-dir" if i + 1 < args.len() => {
+                opts.verify_fix_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--record-mp4" | "--record-aurora-phase1" if i + 1 < args.len() => {
