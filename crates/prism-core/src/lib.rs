@@ -24,8 +24,8 @@ pub use context::{TextInputState, TextSelectionState, UiContext, VirtualListStat
 pub use executor::BackgroundExecutor;
 pub use headless_render::{
     render_app_headless_png, render_element_headless_png,
-    render_element_with_backdrop_headless_png, render_element_with_overlays_headless_png,
-    HeadlessAppDriver,
+    render_element_with_backdrop_headless_png, render_element_with_offscreen_headless_png,
+    render_element_with_overlays_headless_png, HeadlessAppDriver,
 };
 pub use host_io::{AppEvent, SystemIoCommand};
 pub use interaction::{DispatchedAction, DragEvent, DragPhase};
@@ -44,9 +44,11 @@ pub use prism_platform_win32::{
     WindowPlacementState,
 };
 pub use prism_renderer_d3d11::{
-    save_headless_png, ClickPulseSpec, FluidFieldInput, FluidSimMode, FontRole, HotReloadReport,
-    MaterialCartridgeSpec, MaterialId, MetaballFieldSpec, MetaballOrb, RendererBackend,
-    RendererTelemetry, SceneBackdrop, ThemeTransitionSpec, WidgetFxMode, MAX_METABALLS,
+    save_headless_png, ClickPulseSpec, ComputeBufferSpec, ComputePassSpec, FluidFieldInput,
+    FluidSimMode, FontRole, HotReloadReport, MaterialCartridgeSpec, MaterialId, MetaballFieldSpec,
+    MetaballOrb, OffscreenPassSpec, OffscreenShaderSpec, OffscreenSurfaceId, PingPongPassSpec,
+    RendererBackend, RendererTelemetry, SceneBackdrop, ThemeTransitionSpec, WidgetFxMode,
+    MAX_METABALLS,
 };
 pub use system_action::{
     drain_clipboard_actions, ClipboardProvider, MemoryClipboard, SystemAction, SystemClipboard,
@@ -148,6 +150,8 @@ pub trait PrismApplication: 'static {
     fn fluid_field_input(&self, _ctx: &UiContext) -> Option<FluidFieldInput> { None }
     /// 可选 Smooth-Min 多水滴隐式液桥拓扑场（默认 `None` 时 0 额外开销）。
     fn metaball_field(&self, _ctx: &UiContext) -> Option<MetaballFieldSpec> { None }
+    /// 可选通用离屏乒乓 PS（`ps_4_0`）与计算着色器（`cs_5_0`）通道列表（默认为空，0 显存、0 额外 DrawCall）。
+    fn offscreen_passes(&self, _ctx: &UiContext) -> Vec<OffscreenPassSpec> { Vec::new() }
     /// 按需唤醒硬件 VSync 动效帧：返回 `true` 时直走 DXGI `Present(1, 0)` 锁步推进；返回 `false` 立即 `WaitMessage` 休眠（0.000% 空闲 CPU）。
     fn needs_animation_frame(&self) -> bool { false }
 }
@@ -371,6 +375,7 @@ pub fn run_app<A: PrismApplication>(config: WindowConfig, mut app: A) -> Result<
         scene.fluid_intensity = fluid_intensity;
         scene.fluid_field = app.fluid_field_input(&ui_ctx);
         scene.metaball_field = app.metaball_field(&ui_ctx);
+        scene.offscreen_passes = app.offscreen_passes(&ui_ctx);
 
         let layout_start = Instant::now();
         let mut artifacts = layout_pipe.evaluate_and_emit(

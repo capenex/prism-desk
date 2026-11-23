@@ -202,6 +202,8 @@ impl<'a> CanvasPainter<'a> {
             opacity: self.opacity,
             needs_live_backdrop: attachment.needs_live_backdrop,
             padding_px: pad_phys,
+            offscreen_t3: attachment.offscreen_t3,
+            offscreen_t4: attachment.offscreen_t4,
         });
     }
 }

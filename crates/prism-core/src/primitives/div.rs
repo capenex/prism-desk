@@ -4,7 +4,7 @@ use crate::context::WidgetId;
 use crate::primitives::{Align, Axis, Element, Justify, LayoutBoxStyle};
 use prism_math::{Color, Corners, Edges, LogicalPx};
 use prism_platform_win32::CursorIcon;
-use prism_renderer_d3d11::{MaterialId, WidgetFxMode};
+use prism_renderer_d3d11::{MaterialId, OffscreenSurfaceId, WidgetFxMode};
 
 /// 可插拔 GPU 材质卡带挂载配置（L2 纯数据声明，零 D3D11 依赖）
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,6 +13,8 @@ pub struct MaterialAttachment {
     pub uniforms: [[f32; 4]; 4],
     pub needs_live_backdrop: bool,
     pub padding_logical: f32,
+    pub offscreen_t3: Option<OffscreenSurfaceId>,
+    pub offscreen_t4: Option<OffscreenSurfaceId>,
 }
 
 impl MaterialAttachment {
@@ -23,6 +25,8 @@ impl MaterialAttachment {
             uniforms: [[0.0; 4]; 4],
             needs_live_backdrop: false,
             padding_logical: 0.0,
+            offscreen_t3: None,
+            offscreen_t4: None,
         }
     }
 
@@ -64,6 +68,18 @@ impl MaterialAttachment {
     #[inline]
     pub const fn padding(mut self, logical_px: f32) -> Self {
         self.padding_logical = logical_px;
+        self
+    }
+
+    #[inline]
+    pub const fn with_offscreen(mut self, id: OffscreenSurfaceId) -> Self {
+        self.offscreen_t3 = Some(id);
+        self
+    }
+
+    #[inline]
+    pub const fn with_offscreen_2(mut self, id: OffscreenSurfaceId) -> Self {
+        self.offscreen_t4 = Some(id);
         self
     }
 }

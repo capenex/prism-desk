@@ -10,7 +10,7 @@ use crate::device::GpuDeviceContext;
 use crate::device_helpers::{
     create_dynamic_cb, create_opaque_blend_state, create_ps, create_vs, upload_dynamic_buffer,
 };
-use crate::execute_passes_on_rtv;
+use crate::execute_passes_on_rtv_with_materials;
 use crate::glass_backdrop::GlassBackdropCache;
 use crate::material_registry::MaterialRegistry;
 use crate::material_slot::MaterialId;
@@ -382,11 +382,12 @@ pub(crate) fn execute_scene_with_transition(
         if transition_cache.prev_frame.is_some() || transition_cache.curr_frame.is_some() {
             transition_cache.invalidate();
         }
-        return execute_passes_on_rtv(
+        return execute_passes_on_rtv_with_materials(
             gpu,
             main_rtv,
             atlas,
             backdrop_cache,
+            Some(materials),
             scene,
             batches,
             width,
@@ -404,11 +405,12 @@ pub(crate) fn execute_scene_with_transition(
 
     if active_ripple {
         let curr_rtv = transition_cache.ensure_curr_rtv(&gpu.device, width, height)?;
-        let mut dc = execute_passes_on_rtv(
+        let mut dc = execute_passes_on_rtv_with_materials(
             gpu,
             &curr_rtv,
             atlas,
             backdrop_cache,
+            Some(materials),
             scene,
             batches,
             width,
@@ -418,11 +420,12 @@ pub(crate) fn execute_scene_with_transition(
         dc += 1;
         Ok(dc)
     } else {
-        execute_passes_on_rtv(
+        execute_passes_on_rtv_with_materials(
             gpu,
             main_rtv,
             atlas,
             backdrop_cache,
+            Some(materials),
             scene,
             batches,
             width,

@@ -9,6 +9,8 @@ use crate::device_helpers::{create_dynamic_cb, create_ps, create_vs, upload_dyna
 use crate::glass_backdrop::GlassBackdropCache;
 use crate::material_hot_reload::{HotReloadReport, MaterialHotReloader};
 use crate::material_slot::{MaterialCartridgeSpec, MaterialId, MaterialParamsCb, MaterialPrimitive};
+use crate::offscreen_pass::OffscreenPassRegistry;
+use crate::offscreen_slot::OffscreenSurfaceId;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -46,6 +48,7 @@ pub struct MaterialRegistry {
     shaders: Rc<HashMap<MaterialId, ID3D11PixelShader>>,
     custom_specs: Vec<MaterialCartridgeSpec>,
     hot_reloader: MaterialHotReloader,
+    offscreen: OffscreenPassRegistry,
     last_throttled_poll: Instant,
 }
 
@@ -56,6 +59,7 @@ impl MaterialRegistry {
         let mut shaders_map = HashMap::with_capacity(BUILTIN_MATERIALS.len());
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut hot_reloader = MaterialHotReloader::new();
+        let offscreen = OffscreenPassRegistry::new(device)?;
 
         for asset in BUILTIN_MATERIALS {
             let id = MaterialId::from_name(asset.name);
@@ -73,11 +77,12 @@ impl MaterialRegistry {
             shaders: Rc::new(shaders_map),
             custom_specs: Vec::new(),
             hot_reloader,
+            offscreen,
             last_throttled_poll: Instant::now(),
         })
     }
 
-    /// 设备丢失（DEVICE_REMOVED）恢复后，在新 D3D11 设备上重建全部内置与外部已注册材质
+    /// 设备丢失（DEVICE_REMOVED）恢复后，在新 D3D11 设备上重建全部内置与外部已注册材质及离屏通道
     pub fn rebuild_for_device(&mut self, device: &ID3D11Device) -> Result<(), String> {
         self.quad_vs = create_vs(device, MATERIAL_QUAD_VS_DXBC)?;
         self.params_cb = create_dynamic_cb(device, core::mem::size_of::<MaterialParamsCb>())?;
@@ -92,6 +97,7 @@ impl MaterialRegistry {
             shaders_map.insert(spec.id, create_ps(device, &spec.dxbc)?);
         }
         self.shaders = Rc::new(shaders_map);
+        self.offscreen.rebuild_for_device(device)?;
         Ok(())
     }
 
@@ -148,6 +154,7 @@ impl MaterialRegistry {
     #[inline]
     pub fn enable_hot_reload(&mut self, enabled: bool) {
         self.hot_reloader.set_enabled(enabled);
+        self.offscreen.set_hot_reload_enabled(enabled);
     }
 
     #[inline]
@@ -155,13 +162,43 @@ impl MaterialRegistry {
         self.hot_reloader.is_enabled()
     }
 
-    /// 立即轮询所有已注册的 `dev_hlsl_path` 并热更新变更的像素着色器（Release 下为零开销空操作）
+    #[inline]
+    pub fn offscreen(&self) -> &OffscreenPassRegistry {
+        &self.offscreen
+    }
+
+    #[inline]
+    pub fn offscreen_mut(&mut self) -> &mut OffscreenPassRegistry {
+        &mut self.offscreen
+    }
+
+    pub fn register_offscreen_ps_dxbc(
+        &mut self,
+        id: OffscreenSurfaceId,
+        dxbc: &[u8],
+        dev_hlsl_path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        self.offscreen.register_ps_dxbc(id, dxbc, dev_hlsl_path)
+    }
+
+    pub fn register_offscreen_cs_dxbc(
+        &mut self,
+        id: OffscreenSurfaceId,
+        dxbc: &[u8],
+        dev_hlsl_path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        self.offscreen.register_cs_dxbc(id, dxbc, dev_hlsl_path)
+    }
+
+    /// 立即轮询所有已注册的 `dev_hlsl_path` 并热更新变更的材质与离屏着色器（Release 下为零开销空操作）
     pub fn poll_hot_reload(&mut self, device: &ID3D11Device) -> HotReloadReport {
         if !self.hot_reloader.is_enabled() {
             return HotReloadReport::default();
         }
         let map = Rc::make_mut(&mut self.shaders);
-        self.hot_reloader.poll(device, map)
+        let mut report = self.hot_reloader.poll(device, map);
+        self.offscreen.poll_hot_reload(device, &mut report);
+        report
     }
 
     /// 渲染主循环节流轮询（每 250ms 最多检查一次文件变动，避免高频 IO 抖动）
@@ -261,6 +298,7 @@ pub(crate) fn draw_material_layer(
     rtv: &ID3D11RenderTargetView,
     backdrop_cache: &mut GlassBackdropCache,
     handle: Option<&MaterialDrawHandle>,
+    offscreen: Option<&OffscreenPassRegistry>,
     materials: &[MaterialPrimitive],
     has_backdrop: bool,
     fluid_srv: &ID3D11ShaderResourceView,
@@ -281,7 +319,7 @@ pub(crate) fn draw_material_layer(
 
     let live_capture_srv = if any_live {
         unsafe {
-            let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
+            let null_srvs: [Option<ID3D11ShaderResourceView>; 5] = [None, None, None, None, None];
             gpu.context.PSSetShaderResources(0, Some(&null_srvs));
             gpu.context.OMSetRenderTargets(None, None);
         }
@@ -327,6 +365,8 @@ pub(crate) fn draw_material_layer(
             } else {
                 (default_sharp_srv, 0.0f32)
             };
+            let t3_srv = offscreen.map(|o| o.srv_or_dummy(mat.offscreen_t3).clone());
+            let t4_srv = offscreen.map(|o| o.srv_or_dummy(mat.offscreen_t4).clone());
 
             let cb = MaterialParamsCb {
                 rect_ltrb: mat.rect,
@@ -352,11 +392,15 @@ pub(crate) fn draw_material_layer(
                     Some(blurred_srv.clone()),
                     Some(sharp_srv.clone()),
                     Some(fluid_srv.clone()),
+                    t3_srv,
+                    t4_srv,
                 ]),
             );
             ctx.Draw(4, 0);
             draw_calls += 1;
         }
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 5] = [None, None, None, None, None];
+        ctx.PSSetShaderResources(0, Some(&null_srvs));
     }
 
     Ok((draw_calls, live_capture_srv.is_some()))

@@ -10,6 +10,8 @@ pub mod headless;
 pub mod material_hot_reload;
 pub mod material_registry;
 pub mod material_slot;
+pub mod offscreen_pass;
+pub mod offscreen_slot;
 pub mod solar_wind;
 pub mod stage1_contract;
 pub mod svg_raster;
@@ -36,6 +38,8 @@ mod v07_fx_tests;
 mod widget_fx_tests;
 #[cfg(test)]
 mod material_tests;
+#[cfg(test)]
+mod offscreen_tests;
 
 pub use atlas::{AtlasEntry, GlyphTextureAtlas, ATLAS_SIZE};
 pub use batcher::{
@@ -55,6 +59,8 @@ pub use headless::{
 pub use material_hot_reload::HotReloadReport;
 pub use material_registry::MaterialRegistry;
 pub use material_slot::{MaterialCartridgeSpec, MaterialId, MaterialPrimitive};
+pub use offscreen_pass::OffscreenPassRegistry;
+pub use offscreen_slot::{ComputeBufferSpec, ComputePassSpec, OffscreenPassSpec, OffscreenShaderSpec, OffscreenSurfaceId, PingPongPassSpec};
 pub use stage1_contract::{
     compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, DecodedPremulImage,
     GlyphCacheKey, ImageFit, PositionedGlyph, SvgRasterSpec,
@@ -332,16 +338,20 @@ impl D3d11Renderer {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_passes_on_rtv(
-    gpu: &mut GpuDeviceContext,
-    rtv: &ID3D11RenderTargetView,
-    atlas: &GlyphTextureAtlas,
-    backdrop_cache: &mut GlassBackdropCache,
-    scene: &ScenePrimitiveList,
-    batches: &CompiledFrameBatches,
-    width: u32,
-    height: u32,
+    gpu: &mut GpuDeviceContext, rtv: &ID3D11RenderTargetView, atlas: &GlyphTextureAtlas,
+    backdrop_cache: &mut GlassBackdropCache, scene: &ScenePrimitiveList, batches: &CompiledFrameBatches, width: u32, height: u32,
+) -> Result<u32, String> {
+    execute_passes_on_rtv_with_materials(gpu, rtv, atlas, backdrop_cache, None, scene, batches, width, height)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_passes_on_rtv_with_materials(
+    gpu: &mut GpuDeviceContext, rtv: &ID3D11RenderTargetView, atlas: &GlyphTextureAtlas,
+    backdrop_cache: &mut GlassBackdropCache, mut materials: Option<&mut MaterialRegistry>,
+    scene: &ScenePrimitiveList, batches: &CompiledFrameBatches, width: u32, height: u32,
 ) -> Result<u32, String> {
     let hole_ltrb = scene
         .punch_out_hole
@@ -440,6 +450,10 @@ pub(crate) fn execute_passes_on_rtv(
         aurora_fx_params,
     };
     gpu.upload_globals(&globals)?;
+    let offscreen_dc = if let Some(mat_reg) = materials.as_deref_mut() {
+        let cu = scene.cursor_pos.map(|p| [p.x.0 / width.max(1) as f32, p.y.0 / height.max(1) as f32]);
+        mat_reg.offscreen_mut().prepare_and_step(gpu, &scene.offscreen_passes, cu, scene.fluid_time)?
+    } else { 0 };
     gpu.upload_sdf_instances(&batches.all_sdf)?;
     gpu.upload_glyph_instances(&batches.all_glyphs)?;
 
@@ -464,7 +478,7 @@ pub(crate) fn execute_passes_on_rtv(
         MaxDepth: 1.0,
     };
 
-    let mut draw_calls = fluid_dc;
+    let mut draw_calls = fluid_dc + offscreen_dc;
 
     unsafe {
         gpu.context.ClearRenderTargetView(rtv, &clear_pm_srgb);
@@ -500,8 +514,9 @@ pub(crate) fn execute_passes_on_rtv(
     }
 
     // Pass 1.2 (Optional): Base Material Cartridges (0 DC when empty)
+    let offscreen_ref = materials.as_deref().map(|m| m.offscreen());
     let (base_mat_dc, base_mat_live) = material_registry::draw_material_layer(
-        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), &batches.base_materials,
+        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), offscreen_ref, &batches.base_materials,
         scene.backdrop.is_some(), &fluid_srv, &vp, width, height,
     )?;
     draw_calls += base_mat_dc;
@@ -551,7 +566,7 @@ pub(crate) fn execute_passes_on_rtv(
 
     // Pass 3.2 (Optional): Overlay Material Cartridges (supports live-backdrop capture over Base UI!)
     let (overlay_mat_dc, overlay_mat_live) = material_registry::draw_material_layer(
-        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), &batches.overlay_materials,
+        gpu, rtv, backdrop_cache, batches.material_handle.as_ref(), offscreen_ref, &batches.overlay_materials,
         scene.backdrop.is_some(), &fluid_srv, &vp, width, height,
     )?;
     draw_calls += overlay_mat_dc;
@@ -573,7 +588,7 @@ pub(crate) fn execute_passes_on_rtv(
         }
 
         // 每帧绘制完毕立即解绑 BackBuffer RTV 与 SRV，防止 ResizeBuffers 与 SRV/RTV 绑定冲突
-        let null_srvs: [Option<ID3D11ShaderResourceView>; 3] = [None, None, None];
+        let null_srvs: [Option<ID3D11ShaderResourceView>; 5] = [None, None, None, None, None];
         ctx.PSSetShaderResources(0, Some(&null_srvs));
         ctx.OMSetRenderTargets(None, None);
     }

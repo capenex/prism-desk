@@ -6,6 +6,7 @@ use crate::fluid_sim::{FluidFieldInput, MetaballFieldSpec};
 use crate::glass_backdrop::SceneBackdrop;
 use crate::material_registry::MaterialDrawHandle;
 use crate::material_slot::MaterialPrimitive;
+use crate::offscreen_slot::OffscreenPassSpec;
 use crate::theme_transition::ThemeTransitionSpec;
 use crate::stage1_contract::{
     compute_fitted_rect_and_uv, sanitize_bitmap_atlas_key, AtlasSamplingMode, ImageFit,
@@ -220,6 +221,8 @@ pub struct ScenePrimitiveList {
     pub bitmaps: Vec<RasterBitmapPrimitive>,
     /// 可插拔自定义材质卡带图元（为空时 0 额外 DrawCall）
     pub materials: Vec<MaterialPrimitive>,
+    /// 通用离屏乒乓 PS（`ps_4_0`）与计算着色器（`cs_5_0`）通道列表（为空时 0 VRAM / 0 DC）
+    pub offscreen_passes: Vec<OffscreenPassSpec>,
 }
 
 impl ScenePrimitiveList {
@@ -240,6 +243,7 @@ impl ScenePrimitiveList {
         self.rich_texts.clear();
         self.bitmaps.clear();
         self.materials.clear();
+        self.offscreen_passes.clear();
     }
 }
 

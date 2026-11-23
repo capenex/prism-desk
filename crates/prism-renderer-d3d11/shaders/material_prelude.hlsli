@@ -30,10 +30,12 @@ cbuffer MaterialParamsCb : register(b1)
     float4 u3;
 };
 
-Texture2D<float4> g_blurred_backdrop : register(t0);
-Texture2D<float4> g_sharp_backdrop   : register(t1);
-Texture2D<float4> g_fluid_field      : register(t2);
-SamplerState      g_linear_sampler   : register(s0);
+Texture2D<float4> g_blurred_backdrop    : register(t0);
+Texture2D<float4> g_sharp_backdrop      : register(t1);
+Texture2D<float4> g_fluid_field         : register(t2);
+Texture2D<float4> g_offscreen_primary   : register(t3);
+Texture2D<float4> g_offscreen_secondary : register(t4);
+SamplerState      g_linear_sampler      : register(s0);
 
 struct MaterialVSOut
 {
@@ -133,6 +135,16 @@ float4 prism_sample_blurred(float2 uv)
 float4 prism_sample_fluid(float2 uv)
 {
     return g_fluid_field.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
+}
+
+float4 prism_sample_offscreen(float2 uv)
+{
+    return g_offscreen_primary.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
+}
+
+float4 prism_sample_offscreen_2(float2 uv)
+{
+    return g_offscreen_secondary.SampleLevel(g_linear_sampler, saturate(uv), 0.0);
 }
 
 float4 prism_premul_srgb_to_linear(float4 srgb_pm)

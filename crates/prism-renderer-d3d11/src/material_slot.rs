@@ -3,6 +3,7 @@
 //! L1 纯渲染原语层：零 UI 概念，仅定义材质 ID、卡带描述、场景材质图元与 GPU 常量布局。
 
 use crate::batcher::PaintLayer;
+use crate::offscreen_slot::OffscreenSurfaceId;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -15,6 +16,8 @@ impl MaterialId {
     pub const DEMO_HOLO: Self = Self::from_name("demo_holo");
     /// 内置示例卡带：实时折射色散光学玻璃透镜
     pub const DEMO_REFRACT_LENS: Self = Self::from_name("demo_refract_lens");
+    /// 内置示例卡带：通用离屏表面（`t3`/`t4`）色彩映射与 HDR 展示卡带
+    pub const DEMO_OFFSCREEN_VIEW: Self = Self::from_name("demo_offscreen_view");
     /// 内置转场卡带：零偏移光学棱镜光刃转场
     pub const TRANSITION_PRISM_BLADE: Self = Self::from_name("transition_prism_blade");
     /// 内置转场卡带：宣纸水墨渗透晕染转场
@@ -98,6 +101,10 @@ pub struct MaterialPrimitive {
     pub needs_live_backdrop: bool,
     /// 向外扩展的渲染留白边距（物理像素，用于外发光/光晕）
     pub padding_px: f32,
+    /// 可选主离屏表面绑定（`t3`，供材质通过 `prism_sample_offscreen(uv)` 采样）
+    pub offscreen_t3: Option<OffscreenSurfaceId>,
+    /// 可选副离屏表面绑定（`t4`，供材质通过 `prism_sample_offscreen_2(uv)` 采样）
+    pub offscreen_t4: Option<OffscreenSurfaceId>,
 }
 
 impl Default for MaterialPrimitive {
@@ -112,6 +119,8 @@ impl Default for MaterialPrimitive {
             opacity: 1.0,
             needs_live_backdrop: false,
             padding_px: 0.0,
+            offscreen_t3: None,
+            offscreen_t4: None,
         }
     }
 }

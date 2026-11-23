@@ -11,8 +11,8 @@ use prism_math::{Color, Corners, LogicalPx, PhysicalPx, Point, Rect, ScaleFactor
 use prism_platform_win32::PlatformEvent;
 use prism_renderer_d3d11::{
     save_headless_png, ClickPulseSpec, FluidFieldInput, HeadlessSession, HotReloadReport,
-    MaterialId, MetaballFieldSpec, PaintLayer, RendererBackend, RendererTelemetry, SceneBackdrop,
-    ScenePrimitiveList, SdfRectPrimitive,
+    MaterialId, MetaballFieldSpec, OffscreenPassSpec, PaintLayer, RendererBackend,
+    RendererTelemetry, SceneBackdrop, ScenePrimitiveList, SdfRectPrimitive,
 };
 
 /// 为无边框根窗口叠加与圆角裁切严丝合缝的 1px 外轮廓描边（无浮层时并入 Base SDF 批次，0 额外 DrawCall）
@@ -71,7 +71,7 @@ pub fn render_element_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, &[], None, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
+        root, &[], None, None, (0.0, 0.0), None, None, Vec::new(), ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -82,7 +82,7 @@ pub fn render_element_with_overlays_headless_png(
     scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, None, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
+        root, overlays, None, None, (0.0, 0.0), None, None, Vec::new(), ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -93,7 +93,20 @@ pub fn render_element_with_backdrop_headless_png(
     width: u32, height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
     render_element_with_backdrop_and_pulse_headless_png(
-        root, overlays, backdrop, None, (0.0, 0.0), None, None, ctx, width, height, scale, force_warp, out_path,
+        root, overlays, backdrop, None, (0.0, 0.0), None, None, Vec::new(), ctx, width, height, scale, force_warp, out_path,
+    )
+}
+
+/// 无窗口离屏渲染主视图树 + 自定义离屏乒乓/计算通道列表（`offscreen_passes`）为 PNG 快照
+#[allow(clippy::too_many_arguments)]
+pub fn render_element_with_offscreen_headless_png(
+    root: &Element, overlays: &[Element], offscreen_passes: Vec<OffscreenPassSpec>,
+    fluid_time: f32, ctx: &mut UiContext, width: u32, height: u32,
+    scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
+) -> Result<(), String> {
+    render_element_with_backdrop_and_pulse_headless_png(
+        root, overlays, None, None, (fluid_time, 0.0), None, None, offscreen_passes,
+        ctx, width, height, scale, force_warp, out_path,
     )
 }
 
@@ -102,6 +115,7 @@ fn render_element_with_backdrop_and_pulse_headless_png(
     root: &Element, overlays: &[Element], backdrop: Option<SceneBackdrop>,
     click_pulse: Option<ClickPulseSpec>, fluid_params: (f32, f32),
     fluid_field: Option<FluidFieldInput>, metaball_field: Option<MetaballFieldSpec>,
+    offscreen_passes: Vec<OffscreenPassSpec>,
     ctx: &mut UiContext, width: u32,
     height: u32, scale: ScaleFactor, force_warp: bool, out_path: &std::path::Path,
 ) -> Result<(), String> {
@@ -116,6 +130,7 @@ fn render_element_with_backdrop_and_pulse_headless_png(
         fluid_intensity: fluid_params.1,
         fluid_field,
         metaball_field,
+        offscreen_passes,
         ..Default::default()
     };
     let mut text_engine = prism_renderer_d3d11::DirectWriteTextEngine::new()?;
@@ -172,6 +187,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
     let fluid_params = app.fluid_params(ctx);
     let fluid_field = app.fluid_field_input(ctx);
     let metaball_field = app.metaball_field(ctx);
+    let offscreen_passes = app.offscreen_passes(ctx);
     let metrics = EngineFrameMetrics {
         draw_calls: if backdrop.is_some() { 3 } else { 2 },
         scale_factor: scale,
@@ -188,6 +204,7 @@ pub fn render_app_headless_png<A: PrismApplication>(
         fluid_params,
         fluid_field,
         metaball_field,
+        offscreen_passes,
         ctx,
         width,
         height,
@@ -360,6 +377,7 @@ impl HeadlessAppDriver {
         self.scene.fluid_intensity = fluid_intensity;
         self.scene.fluid_field = app.fluid_field_input(ctx);
         self.scene.metaball_field = app.metaball_field(ctx);
+        self.scene.offscreen_passes = app.offscreen_passes(ctx);
 
         let layout_start = std::time::Instant::now();
         let mut artifacts = self.layout_pipe.evaluate_and_emit(

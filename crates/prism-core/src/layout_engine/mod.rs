@@ -471,6 +471,8 @@ impl LayoutPipeline {
                 opacity: div_comp.opacity.clamp(0.0, 1.0),
                 needs_live_backdrop: mat.needs_live_backdrop,
                 padding_px: pad_phys,
+                offscreen_t3: mat.offscreen_t3,
+                offscreen_t4: mat.offscreen_t4,
             });
         }
 

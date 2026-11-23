@@ -77,6 +77,7 @@ fn demo_holo_renders_non_uniform_rounded_pixels_and_clips_corners() {
         opacity: 1.0,
         needs_live_backdrop: false,
         padding_px: 0.0,
+        ..Default::default()
     });
 
     let rgba = session
@@ -152,6 +153,7 @@ fn demo_refract_lens_samples_live_base_layer_content() {
             opacity: 1.0,
             needs_live_backdrop: true,
             padding_px: 0.0,
+            ..Default::default()
         });
         scene
     };
