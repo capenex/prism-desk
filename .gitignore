@@ -1,5 +1,6 @@
 # Rust / Cargo build outputs
 /target/
+**/target/
 **/*.rs.bk
 
 # Native binaries, debug symbols, demo videos & crash logs

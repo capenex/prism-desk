@@ -58,8 +58,13 @@ pub struct TimestampSnapshot {
 }
 
 pub fn default_workspace_dir() -> PathBuf {
-    let preferred = PathBuf::from(r"E:\antigravity\prism-desk");
-    if preferred.exists() { preferred } else { std::env::current_dir().unwrap_or(preferred) }
+    if let Some(env_dir) = std::env::var_os("PRISM_WORKSPACE")
+        .map(PathBuf::from)
+        .filter(|d| d.exists())
+    {
+        return env_dir;
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 fn resolve_prism_coder_target() -> String {
@@ -319,8 +324,13 @@ pub fn launch_external_target(target: &str) -> Result<(), String> {
 }
 
 pub fn run_quota_script() -> Result<String, String> {
+    let script_path = std::env::var("PRISM_QUOTA_SCRIPT")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "未配置 PRISM_QUOTA_SCRIPT 环境变量".to_string())?;
     let mut cmd = Command::new("python");
-    cmd.arg(r"e:\antigravity\check_quota.py");
+    cmd.arg(&script_path);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     let out = cmd.output().map_err(|e| format!("无法执行 python: {e}"))?;

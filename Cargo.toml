@@ -2,17 +2,20 @@
 resolver = "2"
 members = [
     "crates/prism-math",
+    "crates/prism-build",
     "crates/prism-platform-win32",
     "crates/prism-renderer-d3d11",
     "crates/prism-core",
     "crates/prism-webview-bridge",
     "crates/prism-kit",
     "crates/prism-typst",
+    "crates/prism-desk",
     "apps/prism-mvp",
     "apps/lumina-md",
     "apps/prism-agent",
     "apps/prism-spotlight",
 ]
+exclude = ["templates/starter"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,11 +24,14 @@ license = "MIT"
 
 [workspace.dependencies]
 prism-math = { path = "crates/prism-math" }
+prism-build = { path = "crates/prism-build" }
 prism-platform-win32 = { path = "crates/prism-platform-win32" }
 prism-renderer-d3d11 = { path = "crates/prism-renderer-d3d11" }
 prism-core = { path = "crates/prism-core" }
 prism-webview-bridge = { path = "crates/prism-webview-bridge" }
 prism-kit = { path = "crates/prism-kit" }
+prism-typst = { path = "crates/prism-typst" }
+prism-desk = { path = "crates/prism-desk" }
 
 taffy = { version = "0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 bitflags = "2.13.2"

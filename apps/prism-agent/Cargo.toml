@@ -16,3 +16,6 @@ prism-renderer-d3d11.workspace = true
 prism-kit.workspace = true
 prism-webview-bridge.workspace = true
 png.workspace = true
+
+[build-dependencies]
+prism-build.workspace = true

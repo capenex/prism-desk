@@ -111,16 +111,16 @@ pub(crate) fn resolve_workspace_root(workspace_override: Option<PathBuf>) -> Pat
     if let Some(dir) = workspace_override.filter(|d| d.is_dir()) {
         return fs::canonicalize(&dir).unwrap_or(dir);
     }
+    if let Some(env_dir) = std::env::var_os("PRISM_WORKSPACE")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+    {
+        return fs::canonicalize(&env_dir).unwrap_or(env_dir);
+    }
     if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("Cargo.toml").is_file() && cwd.join("crates").is_dir() {
-            return cwd;
-        }
+        return cwd;
     }
-    let fb = PathBuf::from(r"E:\antigravity\prism-desk");
-    if fb.join("Cargo.toml").is_file() {
-        return fb;
-    }
-    std::env::current_dir().unwrap_or(fb)
+    PathBuf::from(".")
 }
 
 pub(crate) fn build_seed_turns(ws_name: &str, files: &[WorkspaceFile], config: &AgentConfig) -> Vec<ChatTurn> {

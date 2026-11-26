@@ -1091,6 +1091,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "lumina-md"
 version = "0.1.0"
 dependencies = [
+ "prism-build",
  "prism-core",
  "prism-kit",
  "prism-math",
@@ -1419,12 +1420,17 @@ name = "prism-agent"
 version = "0.1.0"
 dependencies = [
  "png",
+ "prism-build",
  "prism-core",
  "prism-kit",
  "prism-math",
  "prism-renderer-d3d11",
  "prism-webview-bridge",
 ]
+
+[[package]]
+name = "prism-build"
+version = "0.1.0"
 
 [[package]]
 name = "prism-core"
@@ -1434,6 +1440,17 @@ dependencies = [
  "prism-platform-win32",
  "prism-renderer-d3d11",
  "taffy",
+]
+
+[[package]]
+name = "prism-desk"
+version = "0.1.0"
+dependencies = [
+ "prism-core",
+ "prism-kit",
+ "prism-math",
+ "prism-typst",
+ "prism-webview-bridge",
 ]
 
 [[package]]
@@ -1453,6 +1470,7 @@ version = "0.1.0"
 name = "prism-mvp"
 version = "0.1.0"
 dependencies = [
+ "prism-build",
  "prism-core",
  "prism-kit",
  "prism-math",

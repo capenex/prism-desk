@@ -1,0 +1,19 @@
+[package]
+name = "prism-desk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified facade crate for the Prism-Desk AI-first pure-GPU Windows UI framework"
+
+[features]
+default = []
+typst = ["dep:prism-typst"]
+webview = ["dep:prism-webview-bridge"]
+full = ["typst", "webview"]
+
+[dependencies]
+prism-math.workspace = true
+prism-core.workspace = true
+prism-kit.workspace = true
+prism-typst = { workspace = true, optional = true }
+prism-webview-bridge = { workspace = true, optional = true }

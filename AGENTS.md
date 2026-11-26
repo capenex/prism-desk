@@ -31,7 +31,7 @@
 
 ## 三、开发与提交红线
 
-- **工具链**：本机 MinGW 路径 `D:\ds workspace\tools\w64devkit\bin`，执行 `cargo` / `objdump` 前务必置入 `PATH` 首位。
+- **工具链**：支持 Windows `x86_64-pc-windows-msvc` 与 `x86_64-pc-windows-gnu`（MinGW-w64 / w64devkit）；GNU 工具链下请确保 `windres.exe` 与 `objdump.exe` 位于 `PATH` 中，或通过 `WINDRES` 环境变量指定路径。
 - **反臃肿红线**：常规单源文件目标 `<= 450` 行、硬上限 `<= 650` 行；严禁循环依赖与同包叶模块网状互引；非测试代码 `0 .unwrap()`。
 - **零 DLL 与无头验收**：
   - 提交前必过 `cargo clippy --workspace --lib -- -D warnings`、`cargo test --workspace`；

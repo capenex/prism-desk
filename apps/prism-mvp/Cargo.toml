@@ -14,3 +14,6 @@ prism-math.workspace = true
 prism-core.workspace = true
 prism-kit.workspace = true
 prism-webview-bridge.workspace = true
+
+[build-dependencies]
+prism-build.workspace = true

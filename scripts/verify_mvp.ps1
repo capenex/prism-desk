@@ -294,8 +294,11 @@ function Resolve-ObjdumpPath {
     if ($null -ne $cmd) {
         return $cmd.Source
     }
-    $candidates = @(
-        "D:\ds workspace\tools\w64devkit\bin\objdump.exe",
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:W64DEVKIT_BIN)) {
+        $candidates += (Join-Path $env:W64DEVKIT_BIN "objdump.exe")
+    }
+    $candidates += @(
         "C:\w64devkit\bin\objdump.exe",
         "C:\msys64\mingw64\bin\objdump.exe"
     )
